@@ -174,6 +174,59 @@ if (!function_exists('sanitize_css_style')) {
 // ─────────────────────────────────────────────────────────────
 //  Secure file-upload validation
 // ─────────────────────────────────────────────────────────────
+if (!function_exists('ini_size_to_bytes')) {
+    /**
+     * Convert a PHP ini size value to bytes.
+     *
+     * PHP ini sizes are usually written in shorthand ("512M", "2G", "1K")
+     * — casting those straight to int yields the number of MEGABYTES or
+     * GIGABYTES, not bytes, which silently turns a 2G upload ceiling into
+     * a 2-byte one. This parses the suffix properly.
+     *
+     * @return int Byte count, or 0 when the value is empty/unparseable.
+     */
+    function ini_size_to_bytes(?string $value): int
+    {
+        $value = trim((string)$value);
+        if ($value === '') {
+            return 0;
+        }
+        if (!preg_match('/^(\d+(?:\.\d+)?)\s*([kmgt]?)b?$/i', $value, $m)) {
+            return 0;
+        }
+        $factor = match (strtolower($m[2])) {
+            't' => 1024 ** 4,
+            'g' => 1024 ** 3,
+            'm' => 1024 ** 2,
+            'k' => 1024,
+            default => 1,
+        };
+        return (int)round(((float)$m[1]) * $factor);
+    }
+}
+
+if (!function_exists('upload_size_ceiling')) {
+    /**
+     * The largest upload this server accepts, in bytes.
+     *
+     * The caller's limit wins, capped by the server's own upload/post
+     * limits. Both ini values are parsed with their unit suffix ("2G" =
+     * 2 GiB), never cast straight to an integer.
+     */
+    function upload_size_ceiling(?int $maxBytes = null): int
+    {
+        $max = $maxBytes ?? ini_size_to_bytes((string)ini_get('upload_max_filesize'));
+        if ($max <= 0) {
+            $max = 8 * 1024 * 1024;
+        }
+        $postMax = ini_size_to_bytes((string)ini_get('post_max_size'));
+        if ($postMax > 0) {
+            $max = min($max, $postMax);
+        }
+        return $max;
+    }
+}
+
 if (!function_exists('validate_upload')) {
     /**
      * Validate an uploaded file against an extension + MIME allow-list and
@@ -203,11 +256,9 @@ if (!function_exists('validate_upload')) {
             return 'Invalid upload received.';
         }
 
-        $max = $maxBytes ?? (int)ini_get('upload_max_filesize');
-        if (is_string((string)ini_get('upload_max_filesize')) && $maxBytes === null) {
-            $max = (int)filter_var(ini_get('upload_max_filesize'), FILTER_VALIDATE_INT) ?: 8 * 1024 * 1024;
-        }
-        $max = min($max, (int)ini_get('post_max_size') ?: $max);
+        // Size ceiling: the caller's limit, capped by the server's own
+        // upload/post limits.
+        $max = upload_size_ceiling($maxBytes);
         if ((int)($file['size'] ?? 0) > $max) {
             return 'That file exceeds the ' . round($max / 1048576, 1) . ' MB limit.';
         }

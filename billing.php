@@ -81,7 +81,12 @@ if (isset($_GET['download_lead'])) {
     $file = ROOT_PATH . '/' . ltrim((string)$order['deliverable_path'], '/');
     $real = realpath($file);
     $base = realpath(ROOT_PATH . '/uploads/leads');
-    if ($real === false || $base === false || !str_starts_with($real, $base) || !is_file($real)) {
+    // Containment check includes the directory separator so a sibling folder
+    // such as "uploads/leads-public" can never pass the prefix test.
+    $insideBase = $real !== false
+        && $base !== false
+        && str_starts_with($real, $base . DIRECTORY_SEPARATOR);
+    if (!$insideBase || !is_file($real)) {
         set_flash('error', 'The lead list file is missing — contact support with order #' . $orderId . '.');
         redirect(url('billing'));
     }

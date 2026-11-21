@@ -24,6 +24,7 @@ $navItems = [
 
     // Revenue
     ['icon' => 'ph-currency-dollar',  'label' => 'Pricing Plans',   'file' => 'pricing.php',         'section' => 'Revenue'],
+    ['icon' => 'ph-list-checks',      'label' => 'Lead Orders',     'file' => 'lead-orders.php',     'section' => 'Revenue'],
     ['icon' => 'ph-megaphone',        'label' => 'Campaigns',       'file' => 'campaigns.php',       'section' => 'Revenue'],
     ['icon' => 'ph-hand-coins',       'label' => 'Payouts',         'file' => 'payouts.php',         'section' => 'Revenue'],
     ['icon' => 'ph-receipt',          'label' => 'Transactions',    'file' => 'transactions.php',    'section' => 'Revenue'],
@@ -172,6 +173,9 @@ $navItems = [
     <?php endif; ?>
     <?php if ($flashError = get_flash('error')): ?>
         <div class="flash-msg flash-error"><i class="ph-bold ph-x-circle"></i> <?= e($flashError) ?> <button type="button" class="flash-close" aria-label="Dismiss"><i class="ph-bold ph-x"></i></button></div>
+    <?php endif; ?>
+    <?php if ($flashWarning = get_flash('warning')): ?>
+        <div class="flash-msg flash-warning"><i class="ph-bold ph-warning"></i> <?= e($flashWarning) ?> <button type="button" class="flash-close" aria-label="Dismiss"><i class="ph-bold ph-x"></i></button></div>
     <?php endif; ?>
 
     <script src="<?= BASE_URL ?>/assets/js/admin-app.js?v=5"></script>

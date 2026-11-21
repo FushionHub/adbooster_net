@@ -379,6 +379,17 @@ HTML;
                     </div>
                     <p style="color:#94a3b8;font-size:13px;">You can re-open or download this invoice at any time from Billing → Transaction History.</p>',
             ],
+            'lead_list_ready' => [
+                'subject' => 'Your {{leads_count}} lead list is ready to download',
+                'body' => '
+                    <h2>Your Lead List Is Ready 📋</h2>
+                    <p>Hi {{name}},</p>
+                    <p>Your order <b>#{{order_id}}</b> — <b>{{leads_count}}</b> verified leads — has been delivered. Download the CSV from your Billing page:</p>
+                    <div style="text-align:center;">
+                        <a href="{{download_link}}" class="btn-action">Download Lead List &rarr;</a>
+                    </div>
+                    <p style="color:#94a3b8;font-size:13px;">The file is served straight from your account — only you can download it.</p>',
+            ],
             'password_reset' => [
                 'subject' => 'Password Reset Verification Code - Adsbooster',
                 'body' => '

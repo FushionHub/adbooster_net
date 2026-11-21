@@ -38,6 +38,7 @@ class Notifier
         'ad_launched',
         'ad_published',
         'ad_failed',
+        'lead_list_ready',
     ];
 
     /**
@@ -157,6 +158,7 @@ class Notifier
             'ad_launched'        => 'Ad campaign queued',
             'ad_published'       => 'Ad campaign is live',
             'ad_failed'          => 'Ad campaign failed to launch',
+            'lead_list_ready'    => 'Your lead list is ready',
             default              => 'Notification',
         };
     }

@@ -958,6 +958,7 @@ textarea.form-control-admin { resize: vertical; min-height: 78px; line-height: 1
 .flash-success { background: var(--admin-green-dim); color: var(--admin-green); border-color: rgba(200,255,0,.25); }
 html[data-theme="light"] .flash-success { border-color: rgba(94,132,0,.3); }
 .flash-error { background: var(--admin-red-dim); color: var(--admin-red); border-color: rgba(229,96,79,.25); }
+.flash-warning { background: var(--admin-amber-dim); color: var(--admin-amber); border-color: rgba(229,180,79,.28); }
 .flash-info { background: var(--admin-blue-dim); color: var(--admin-blue); border-color: rgba(92,159,214,.25); }
 .flash-msg i { font-size: 1.05rem; flex-shrink: 0; }
 .flash-msg .flash-close {
