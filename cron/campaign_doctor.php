@@ -24,6 +24,7 @@ require_once __DIR__ . '/../config/db.php';
 // The bootstrap carries the admin-tunable naira exchange rate and the
 // currency helpers used by the health checks below.
 require_once __DIR__ . '/../config/site_setting_and_config.php';
+require_once __DIR__ . '/../modules/rate_sheet.php';
 
 $jobName = 'campaign_doctor';
 $logId = null;
@@ -45,6 +46,73 @@ try {
 
     $flagged = 0;
     $autoApplied = 0;
+
+    // ── Expired prepaid commitments ────────────────────────────────
+    // A daily campaign is prepaid: the wallet committed daily × days up
+    // front, and the campaign is meant to run for exactly that window. When
+    // the window closes the campaign must STOP — otherwise it keeps
+    // spending beyond the money the user committed (the network would
+    // still bill it).
+    //
+    // The stop is performed on the AD NETWORK FIRST (the worker pauses the
+    // live campaign through Zernio and only then persists the status), so
+    // the local row never claims a pause the gateway has not applied.
+    $expiredStopped = 0;
+    try {
+        require_once __DIR__ . '/../modules/AsyncQueue.php';
+        $liveCampaigns = db()->fetchAll(
+            "SELECT id, user_id, zernio_campaign_id, budget_type, targeting_spec
+               FROM ad_campaigns
+              WHERE status = 'active'
+                AND zernio_campaign_id IS NOT NULL
+                AND zernio_campaign_id <> ''"
+        );
+        $now = time();
+        foreach ($liveCampaigns as $live) {
+            $liveSpec = json_decode((string)($live['targeting_spec'] ?? '{}'), true);
+            if (!is_array($liveSpec)) {
+                continue;
+            }
+            // Lifetime budgets are bounded by SPEND, not by a date — they are
+            // never expired by the clock. The row's budget_type is
+            // authoritative; the spec copy is only a fallback for legacy rows.
+            $budgetType = RateSheet::normalizeBudgetType((string)(
+                $live['budget_type']
+                ?? ($liveSpec['budget_type'] ?? 'daily')
+            ));
+            if ($budgetType === 'lifetime') {
+                continue;
+            }
+            $endsAt = trim((string)($liveSpec['commitment_ends_at'] ?? ''));
+            if ($endsAt === '') {
+                continue; // No prepaid window — nothing to expire.
+            }
+            $endsTs = strtotime($endsAt);
+            if ($endsTs === false || $endsTs > $now) {
+                continue;
+            }
+            $job = AsyncQueue::pushSuperseding((int)$live['user_id'], 'zernio_toggle_status', [
+                'internal_campaign_id' => (int)$live['id'],
+                'zernio_campaign_id'   => (string)$live['zernio_campaign_id'],
+                'target_status'        => 'paused',
+                'reason'               => 'prepaid commitment ended',
+            ], null, 'campaign-toggle:' . (int)$live['id']);
+            if (($job['status'] ?? '') === 'created' || ($job['status'] ?? '') === 'updated') {
+                $expiredStopped++;
+                db()->insert('campaign_run_logs', [
+                    'campaign_id' => (int)$live['id'],
+                    'action'      => 'commitment_expired_pause',
+                    'details'     => json_encode([
+                        'commitment_ends_at' => $endsAt,
+                        'job_id'             => (int)($job['job_id'] ?? 0),
+                    ]),
+                    'created_at'  => date('Y-m-d H:i:s'),
+                ]);
+            }
+        }
+    } catch (\Throwable $e) {
+        error_log('campaign_doctor: commitment expiry pass failed: ' . $e->getMessage());
+    }
 
     foreach ($campaigns as $campaign) {
         try {
@@ -99,10 +167,10 @@ try {
     db()->update('cron_run_logs', [
         'finished_at' => $finishedAt,
         'status'      => 'success',
-        'notes'       => "Scanned: " . count($campaigns) . " campaigns. Flagged: {$flagged}, Auto-applied: {$autoApplied}",
+        'notes'       => "Scanned: " . count($campaigns) . " campaigns. Flagged: {$flagged}, Auto-applied: {$autoApplied}, Expired commitments paused: {$expiredStopped}",
     ], 'id = ?', [$logId]);
 
-    echo "campaign_doctor completed. Flagged: {$flagged}, Auto-applied: {$autoApplied}\n";
+    echo "campaign_doctor completed. Flagged: {$flagged}, Auto-applied: {$autoApplied}, Expired commitments paused: {$expiredStopped}\n";
 
 } catch (\Throwable $e) {
     error_log("campaign_doctor: " . $e->getMessage());

@@ -193,6 +193,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($old['campaign_name'] === '') $errors[] = 'Campaign name is required.';
         if ($old['objective'] === '') $errors[] = 'Please select an objective.';
         if (!is_numeric($old['budget_amount']) || (float)$old['budget_amount'] <= 0) $errors[] = 'Please enter a valid budget amount.';
+        if (!RateSheet::isValidBudgetType($old['budget_type'])) $errors[] = 'Choose a valid budget structure (daily or lifetime).';
 
         // Timeline: how many days the committed money is paced over. Any of
         // the published options is valid; the number of leads the budget buys
@@ -213,9 +214,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // lifetime budget commits its full amount. Campaigns auto-stop when
         // the commitment is spent, and topping up extends the run.
         $budgetAmount = round((float)($old['budget_amount'] ?? 0), 2);
-        $estimatedCost = ($old['budget_type'] === 'lifetime')
-            ? $budgetAmount
-            : round($budgetAmount * $campaignDays, 2);
+        $estimatedCost = RateSheet::committedCampaignCost(
+            $budgetAmount,
+            RateSheet::normalizeBudgetType($old['budget_type']),
+            $campaignDays
+        );
+
+        // The network rejects campaigns below its minimum spend (≈$1), so the
+        // floor is enforced HERE — server-side — instead of letting a tiny
+        // naira budget become a $10/day campaign at the gateway.
+        $minimumBudget = RateSheet::minimumDailyBudgetNgn();
+        if ($budgetAmount > 0 && $budgetAmount < $minimumBudget) {
+            $errors[] = 'The budget must be at least ' . price_ngn_fmt($minimumBudget)
+                . ' — the ad network does not accept campaigns below that.';
+        }
 
         if (empty($errors)) {
             if ($adCredits < $estimatedCost) {
@@ -242,31 +254,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     try {
                         db()->query("BEGIN");
 
-                        $newBalance = $adCredits - $estimatedCost;
-                        db()->update('users', ['ad_credits' => $newBalance], 'id = ?', [$userId]);
+                        // The debit is CONDITIONAL: the wallet is debited by
+                        // the committed amount only when the balance still
+                        // covers it. Writing a previously-read absolute
+                        // balance would let two concurrent launches both
+                        // succeed while only one charge survived (and would
+                        // overwrite a concurrent top-up).
+                        $affected = db()->query(
+                            "UPDATE users
+                                SET ad_credits = ad_credits - ?
+                              WHERE id = ? AND ad_credits >= ?",
+                            [$estimatedCost, $userId, $estimatedCost]
+                        )->rowCount();
+                        if ($affected < 1) {
+                            throw new \RuntimeException('insufficient ad credits');
+                        }
 
+                        $budgetType = RateSheet::normalizeBudgetType($old['budget_type']);
+                        // One definition of the commitment + pacing record (the
+                        // launcher, the API, the edit page and the worker all
+                        // use it), so the wallet debit, the gateway pacing and
+                        // the expiry pass can never disagree.
+                        $targetingSpec = array_merge([
+                            'age_min'   => (int)$old['age_min'],
+                            'age_max'   => (int)$old['age_max'],
+                            'geo'       => $old['geo'],
+                            'interests' => $old['interests'],
+                        ], RateSheet::commitmentSpec(
+                            $budgetAmount,
+                            $budgetType,
+                            $campaignDays,
+                            null,
+                            $estimatedCost
+                        ));
+                        // The exact wallet debit for THIS campaign (₦) — the
+                        // launch worker refunds it (once) if the ad network
+                        // permanently rejects the launch.
+                        $targetingSpec['launch_fee_ngn'] = $estimatedCost;
                         $campaignId = db()->insert('ad_campaigns', [
                             'user_id'            => $userId,
                             'campaign_name'      => $old['campaign_name'],
                             'campaign_type'      => $reqPlatforms[0] ?? 'meta',
                             'objective'          => $old['objective'],
-                            'budget_type'        => $old['budget_type'],
+                            'budget_type'        => $budgetType,
                             'budget_amount'      => $budgetAmount,
-                            'targeting_spec'     => json_encode([
-                                'age_min'   => (int)$old['age_min'],
-                                'age_max'   => (int)$old['age_max'],
-                                'geo'       => $old['geo'],
-                                'interests' => $old['interests'],
-                                // Budget pacing: the exact timeline the user
-                                // picked and the resulting daily spend. Leads
-                                // are rate-driven; the timeline only paces.
-                                'campaign_days'      => $campaignDays,
-                                'daily_budget_ngn'   => RateSheet::dailyBudget($estimatedCost, $campaignDays),
-                                // The exact wallet debit for THIS campaign (₦) —
-                                // the launch worker refunds it (once) if the ad
-                                // network permanently rejects the launch.
-                                'launch_fee_ngn' => $estimatedCost,
-                            ]),
+                            'targeting_spec'     => json_encode($targetingSpec),
                             'headline'           => $old['headline'],
                             'primary_text'       => $old['primary_text'],
                             'destination_url'    => $old['destination_url'],
@@ -356,6 +388,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         error_log("Create ad failed: " . $e->getMessage());
                         if ($e->getMessage() === 'queue-unavailable') {
                             $errors[] = 'The background queue is unavailable, so the campaign was not created. No ad credits were taken.';
+                        } elseif ($e->getMessage() === 'insufficient ad credits') {
+                            $errors[] = 'Insufficient ad credits. You need ' . price_ngn_fmt($estimatedCost)
+                                . ' to run this campaign — your wallet did not cover it, so nothing was charged.';
                         } else {
                             $errors[] = 'Failed to create campaign: ' . $e->getMessage();
                         }
@@ -366,9 +401,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$estimatedCost = ($old['budget_type'] === 'lifetime')
-    ? (float)$old['budget_amount']
-    : (float)$old['budget_amount'] * max(1, (int)$old['campaign_days']);
+$estimatedCost = RateSheet::committedCampaignCost(
+    (float)$old['budget_amount'],
+    RateSheet::normalizeBudgetType($old['budget_type']),
+    max(1, (int)$old['campaign_days'])
+);
 
 // Rate-sheet projection for the initial render: how many leads the committed
 // budget buys at the published per-1k-leads rate. Every number comes from
@@ -413,7 +450,7 @@ require_once __DIR__ . '/includes/app_header.php';
     <div class="row g-4">
         <!-- Form Column (Left) -->
         <div class="col-xl-7 col-lg-7">
-            <div class="card-dark p-4 rounded-4" style="background:#0d1524 !important; border:1px solid rgba(255,255,255,0.08) !important;">
+            <div class="card-dark p-4 rounded-4" style="background:var(--surface-card, #141416) !important; border:1px solid var(--border, #26262b) !important;">
                 <form method="POST" action="<?= url('create-ad') ?>" enctype="multipart/form-data" id="adForm">
                     <?= csrf_field() ?>
                     <input type="hidden" name="existing_media_url" id="inp_existing_media_url" value="<?= e($old['media_url']) ?>">
@@ -426,7 +463,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             <?php foreach ($dispatchPlatforms as $pId => $pInfo):
                                 $isConnected = in_array($pId, $connectedPlatforms, true);
                             ?>
-                            <label class="ad-net-chip" data-net="<?= e($pId) ?>" style="display:flex;align-items:center;gap:8px;padding:11px 14px;border-radius:12px;cursor:pointer;border:1px solid rgba(255,255,255,0.10);background:#080c14;transition:all 0.2s;user-select:none;">
+                            <label class="ad-net-chip" data-net="<?= e($pId) ?>" style="display:flex;align-items:center;gap:8px;padding:11px 14px;border-radius:12px;cursor:pointer;border:1px solid rgba(255,255,255,0.10);background:var(--bg, #0e0e10);transition:all 0.2s;user-select:none;">
                                 <input type="checkbox" name="platforms[]" value="<?= e($pId) ?>" <?= in_array($pId, ['meta','tiktok']) ? 'checked' : '' ?> style="display:none;" onchange="toggleNetChip(this)">
                                 <i class="ph <?= $pInfo['icon'] ?>" style="font-size:19px;color:<?= $pInfo['color'] ?>;"></i>
                                 <span style="color:#fff;font-weight:600;font-size:12.5px;"><?= e($pInfo['label']) ?></span>
@@ -447,11 +484,11 @@ require_once __DIR__ . '/includes/app_header.php';
                     <div class="row g-3 mb-4">
                         <div class="col-md-7">
                             <label for="campaign_name" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Campaign Name</label>
-                            <input type="text" id="campaign_name" name="campaign_name" class="form-control" value="<?= e($old['campaign_name'] ?: 'Summer Scale Campaign') ?>" required placeholder="e.g. Summer Growth Campaign 2026" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                            <input type="text" id="campaign_name" name="campaign_name" class="form-control" value="<?= e($old['campaign_name'] ?: 'Summer Scale Campaign') ?>" required placeholder="e.g. Summer Growth Campaign 2026" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
                         </div>
                         <div class="col-md-5">
                             <label for="objective" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Objective</label>
-                            <select id="objective" name="objective" class="form-select" required style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                            <select id="objective" name="objective" class="form-select" required style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
                                 <option value="traffic" <?= $old['objective'] === 'traffic' ? 'selected' : '' ?>>Website Traffic</option>
                                 <option value="leads" <?= $old['objective'] === 'leads' ? 'selected' : '' ?>>Lead Generation</option>
                                 <option value="conversions" <?= $old['objective'] === 'conversions' ? 'selected' : '' ?>>Sales &amp; Conversions</option>
@@ -465,18 +502,18 @@ require_once __DIR__ . '/includes/app_header.php';
                     <div class="row g-3 mb-4">
                         <div class="col-md-4">
                             <label for="budget_type" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Budget Structure</label>
-                            <select id="budget_type" name="budget_type" class="form-select" onchange="updateEstimate()" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                            <select id="budget_type" name="budget_type" class="form-select" onchange="updateEstimate()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
                                 <option value="daily" <?= $old['budget_type'] === 'daily' ? 'selected' : '' ?>>Daily budget</option>
                                 <option value="lifetime" <?= $old['budget_type'] === 'lifetime' ? 'selected' : '' ?>>Lifetime budget</option>
                             </select>
                         </div>
                         <div class="col-md-4">
                             <label for="budget_amount" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Budget Amount (₦ NGN)</label>
-                            <input type="number" id="budget_amount" name="budget_amount" step="1" min="1500" class="form-control" value="<?= e($old['budget_amount']) ?>" required placeholder="15000" oninput="updateEstimate()" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                            <input type="number" id="budget_amount" name="budget_amount" step="1" min="1500" class="form-control" value="<?= e($old['budget_amount']) ?>" required placeholder="15000" oninput="updateEstimate()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
                         </div>
                         <div class="col-md-4">
                             <label for="campaign_days" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Timeline (how long the money lasts)</label>
-                            <select id="campaign_days" name="campaign_days" class="form-select" onchange="updateEstimate()" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                            <select id="campaign_days" name="campaign_days" class="form-select" onchange="updateEstimate()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
                                 <?php foreach (RateSheet::durationOptions() as $daysOption): ?>
                                     <option value="<?= $daysOption ?>" <?= (int)$old['campaign_days'] === $daysOption ? 'selected' : '' ?>>
                                         <?= $daysOption === 1 ? '1 day' : $daysOption . ' days' ?>
@@ -487,7 +524,7 @@ require_once __DIR__ . '/includes/app_header.php';
                     </div>
 
                     <!-- Targeting Details -->
-                    <div style="background:#080c14;border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:18px;margin-bottom:28px;">
+                    <div style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:18px;margin-bottom:28px;">
                         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
                             <label class="form-label mb-0" style="font-weight:700;color:#fff;font-size:13px;">
                                 <i class="ph-bold ph-users text-accent me-1"></i> Audience &amp; Geographic Targeting
@@ -495,7 +532,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             <?php if (!empty($userAudiences)): ?>
                                 <div class="d-flex align-items-center gap-2">
                                     <span class="text-white-50 font-size-11">Load Saved:</span>
-                                    <select id="sel_saved_audience" class="form-select form-select-sm py-1 px-2 font-size-11" style="background:#0d1524;border:1px solid rgba(255,255,255,0.15);color:#fff;width:auto;" onchange="applySavedAudience(this)">
+                                    <select id="sel_saved_audience" class="form-select form-select-sm py-1 px-2 font-size-11" style="background:var(--surface-card, #141416);border:1px solid rgba(255,255,255,0.15);color:#fff;width:auto;" onchange="applySavedAudience(this)">
                                         <option value="">-- Pick Saved Segment --</option>
                                         <?php foreach ($userAudiences as $seg): ?>
                                             <option value="<?= e($seg['criteria'] ?? '') ?>"><?= e($seg['name']) ?></option>
@@ -509,19 +546,19 @@ require_once __DIR__ . '/includes/app_header.php';
                         <div class="row g-3">
                             <div class="col-md-3">
                                 <label class="form-label" style="font-size:11px;color:var(--fg3);">Min Age</label>
-                                <input type="number" id="age_min" name="age_min" min="13" max="65" class="form-control" value="<?= e($old['age_min']) ?>" style="background:#0d1524;border:1px solid rgba(255,255,255,0.08);color:#fff;">
+                                <input type="number" id="age_min" name="age_min" min="13" max="65" class="form-control" value="<?= e($old['age_min']) ?>" style="background:var(--surface-card, #141416);border:1px solid rgba(255,255,255,0.08);color:#fff;">
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label" style="font-size:11px;color:var(--fg3);">Max Age</label>
-                                <input type="number" id="age_max" name="age_max" min="13" max="65" class="form-control" value="<?= e($old['age_max']) ?>" style="background:#0d1524;border:1px solid rgba(255,255,255,0.08);color:#fff;">
+                                <input type="number" id="age_max" name="age_max" min="13" max="65" class="form-control" value="<?= e($old['age_max']) ?>" style="background:var(--surface-card, #141416);border:1px solid rgba(255,255,255,0.08);color:#fff;">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label" style="font-size:11px;color:var(--fg3);">Locations</label>
-                                <input type="text" id="geo" name="geo" class="form-control" value="<?= e($old['geo']) ?>" placeholder="e.g. United States, United Kingdom" style="background:#0d1524;border:1px solid rgba(255,255,255,0.08);color:#fff;">
+                                <input type="text" id="geo" name="geo" class="form-control" value="<?= e($old['geo']) ?>" placeholder="e.g. United States, United Kingdom" style="background:var(--surface-card, #141416);border:1px solid rgba(255,255,255,0.08);color:#fff;">
                             </div>
                             <div class="col-12">
                                 <label class="form-label" style="font-size:11px;color:var(--fg3);">Interests &amp; Keywords</label>
-                                <input type="text" id="interests" name="interests" class="form-control" value="<?= e($old['interests']) ?>" placeholder="e.g. E-commerce, Fitness, Real Estate" style="background:#0d1524;border:1px solid rgba(255,255,255,0.08);color:#fff;">
+                                <input type="text" id="interests" name="interests" class="form-control" value="<?= e($old['interests']) ?>" placeholder="e.g. E-commerce, Fitness, Real Estate" style="background:var(--surface-card, #141416);border:1px solid rgba(255,255,255,0.08);color:#fff;">
                             </div>
                         </div>
                     </div>
@@ -532,7 +569,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             <i class="ph-bold ph-sparkle text-warning me-1"></i> AI Ad Copywriter <span style="font-weight:500;color:var(--fg3);font-size:11px;">(Groq LPU · 1 credit)</span>
                         </label>
                         <div class="d-flex gap-2">
-                            <input type="text" id="ai_brief" class="form-control" placeholder="e.g. Cloud-knit running shoes, 40% off first pair, free shipping" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:11px 14px;">
+                            <input type="text" id="ai_brief" class="form-control" placeholder="e.g. Cloud-knit running shoes, 40% off first pair, free shipping" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:11px 14px;">
                             <button type="button" id="btn-ai-copy" class="btn btn-sm btn-accent rounded-pill px-3 text-nowrap" onclick="generateAdCopy()" style="font-weight:700;">
                                 <i class="ph-bold ph-magic-wand me-1"></i> Write my ad
                             </button>
@@ -542,17 +579,17 @@ require_once __DIR__ . '/includes/app_header.php';
 
                     <div style="margin-bottom:24px;">
                         <label for="headline" class="form-label" style="font-weight:700;color:#fff;font-size:13px;">Ad Headline</label>
-                        <input type="text" id="headline" name="headline" maxlength="150" class="form-control" value="<?= e($old['headline']) ?>" required placeholder="Grab attention with a powerful headline..." oninput="updateLivePreview()" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                        <input type="text" id="headline" name="headline" maxlength="150" class="form-control" value="<?= e($old['headline']) ?>" required placeholder="Grab attention with a powerful headline..." oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
                     </div>
 
                     <div style="margin-bottom:24px;">
                         <label for="primary_text" class="form-label" style="font-weight:700;color:#fff;font-size:13px;">Primary Ad Text / Caption</label>
-                        <textarea id="primary_text" name="primary_text" rows="4" class="form-control" required placeholder="Describe your product or offer compellingly..." oninput="updateLivePreview()" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;"><?= e($old['primary_text']) ?></textarea>
+                        <textarea id="primary_text" name="primary_text" rows="4" class="form-control" required placeholder="Describe your product or offer compellingly..." oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;"><?= e($old['primary_text']) ?></textarea>
                     </div>
 
                     <div style="margin-bottom:24px;">
                         <label for="destination_url" class="form-label" style="font-weight:700;color:#fff;font-size:13px;">Destination Landing Page URL</label>
-                        <input type="url" id="destination_url" name="destination_url" class="form-control" value="<?= e($old['destination_url']) ?>" required placeholder="https://yourwebsite.com/offer" oninput="updateLivePreview()" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                        <input type="url" id="destination_url" name="destination_url" class="form-control" value="<?= e($old['destination_url']) ?>" required placeholder="https://yourwebsite.com/offer" oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
                     </div>
 
                     <!-- Creative Media Selector (AI Library or Upload) -->
@@ -564,7 +601,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             </button>
                         </div>
                         
-                        <div id="selectedCreativeCard" class="p-3 rounded-3 mb-2" style="background:#080c14;border:1px solid rgba(200,255,0,0.3);<?= empty($old['media_url']) ? 'display:none;' : '' ?>">
+                        <div id="selectedCreativeCard" class="p-3 rounded-3 mb-2" style="background:var(--bg, #0e0e10);border:1px solid rgba(200,255,0,0.3);<?= empty($old['media_url']) ? 'display:none;' : '' ?>">
                             <div class="d-flex align-items-center justify-content-between">
                                 <div class="d-flex align-items-center gap-3">
                                     <div class="rounded-2 overflow-hidden bg-black" style="width:54px;height:54px;">
@@ -581,7 +618,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             </div>
                         </div>
 
-                        <div style="border:2px dashed rgba(255,255,255,0.15);border-radius:12px;padding:20px;text-align:center;background:#080c14;cursor:pointer;position:relative;" onclick="document.getElementById('creative').click()">
+                        <div style="border:2px dashed rgba(255,255,255,0.15);border-radius:12px;padding:20px;text-align:center;background:var(--bg, #0e0e10);cursor:pointer;position:relative;" onclick="document.getElementById('creative').click()">
                             <i class="ph ph-upload-simple" style="font-size:28px;color:var(--accent);margin-bottom:6px;"></i>
                             <div style="font-weight:600;color:#fff;font-size:13.5px;">Or Upload New File From Device</div>
                             <span style="font-size:11.5px;color:var(--fg3);">JPG, PNG, WebP, GIF, MP4, MOV (Max 50MB)</span>
@@ -590,22 +627,26 @@ require_once __DIR__ . '/includes/app_header.php';
                     </div>
 
                     <!-- Balance Summary Card -->
-                    <div style="background:rgba(200,255,0,0.06);border:1px solid rgba(200,255,0,0.25);border-radius:12px;padding:18px 24px;margin-bottom:24px;">
+                    <div class="money-summary" style="background:rgba(200,255,0,0.06);border:1px solid rgba(200,255,0,0.25);border-radius:12px;padding:18px 24px;margin-bottom:24px;">
                         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                             <span style="color:var(--fg2);font-size:13px;">Available Ad Credits:</span>
-                            <span style="color:#fff;font-weight:700;font-size:15px;"><?= price_ngn_fmt($adCredits) ?></span>
+                            <span class="money-num" style="color:#fff;font-weight:700;font-size:15px;"><?= price_ngn_fmt($adCredits) ?></span>
                         </div>
                         <div style="display:flex;align-items:center;justify-content:space-between;">
-                            <span style="color:var(--fg2);font-size:13px;">Estimated Campaign Cost:</span>
-                            <span style="color:var(--accent);font-weight:700;font-size:17px;" id="estCost"><?= price_ngn_fmt($estimatedCost) ?></span>
+                            <span style="color:var(--fg2);font-size:13px;">Committed Campaign Cost:</span>
+                            <span class="money-num" style="color:var(--accent);font-weight:700;font-size:17px;" id="estCost"><?= price_ngn_fmt($estimatedCost) ?></span>
                         </div>
                         <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;">
-                            <span style="color:var(--fg2);font-size:12px;">Leads this budget buys:</span>
-                            <span style="color:var(--fg);font-weight:600;font-size:12px;" id="estLeads"><?= number_format($rateProjection['leads']) ?> leads</span>
+                            <span style="color:var(--fg2);font-size:12px;">Leads this budget buys <span style="color:var(--fg3);">(projected)</span>:</span>
+                            <span class="money-num" style="color:var(--fg);font-weight:600;font-size:12px;" id="estLeads"><?= number_format($rateProjection['leads']) ?> leads</span>
                         </div>
                         <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
-                            <span style="color:var(--fg2);font-size:12px;">Daily pacing (<span id="estDaysLabel"><?= (int)$old['campaign_days'] ?></span> days):</span>
-                            <span style="color:var(--fg);font-weight:600;font-size:12px;" id="estDaily"><?= price_ngn_fmt($rateProjection['daily_budget_ngn']) ?> / day</span>
+                            <span style="color:var(--fg2);font-size:12px;">Delivery pace <span style="color:var(--fg3);">(projected)</span>:</span>
+                            <span class="money-num" style="color:var(--fg);font-weight:600;font-size:12px;" id="estLeadPace"><?= number_format((int)floor($rateProjection['leads'] / max(1, (int)$old['campaign_days']))) ?> leads / day</span>
+                        </div>
+                        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
+                            <span style="color:var(--fg2);font-size:12px;">Pacing (<span id="estDaysLabel"><?= (int)$old['campaign_days'] ?></span> days):</span>
+                            <span class="money-num" style="color:var(--fg);font-weight:600;font-size:12px;" id="estDaily"><?= price_ngn_fmt($rateProjection['daily_budget_ngn']) ?> / day</span>
                         </div>
                         <div style="font-size:11px;color:var(--fg3);margin-top:8px;line-height:1.5;">
                             <i class="ph-bold ph-info"></i>
@@ -642,16 +683,16 @@ require_once __DIR__ . '/includes/app_header.php';
                 </div>
 
                 <!-- Smartphone Mockup Wrapper -->
-                <div style="background:#020617;border:3px solid #1e293b;border-radius:36px;box-shadow:0 20px 40px rgba(0,0,0,0.6);padding:14px;max-width:380px;margin:0 auto;position:relative;">
+                <div style="background:var(--bg, #0e0e10);border:3px solid var(--bg3, #1a1a1e);border-radius:36px;box-shadow:0 20px 40px rgba(0,0,0,0.6);padding:14px;max-width:380px;margin:0 auto;position:relative;">
                     <!-- Phone Speaker Notch -->
-                    <div style="width:100px;height:4px;background:#334155;border-radius:10px;margin:4px auto 14px;"></div>
+                    <div style="width:100px;height:4px;background:var(--bg4, #26262b);border-radius:10px;margin:4px auto 14px;"></div>
 
                     <!-- Screen Inner -->
-                    <div style="background:#0f172a;border-radius:24px;overflow:hidden;border:1px solid rgba(255,255,255,0.06);">
+                    <div style="background:var(--bg2, #121214);border-radius:24px;overflow:hidden;border:1px solid rgba(255,255,255,0.06);">
                         <!-- Ad Header -->
                         <div style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.04);">
                             <div style="display:flex;align-items:center;gap:10px;">
-                                <div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg, var(--accent), #10b981);display:flex;align-items:center;justify-content:center;color:#080c14;font-weight:700;font-size:13px;">
+                                <div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg, var(--accent), var(--accent2));display:flex;align-items:center;justify-content:center;color:var(--bg, #0e0e10);font-weight:700;font-size:13px;">
                                     <?= strtoupper(substr($userData['full_name'] ?? 'B', 0, 1)) ?>
                                 </div>
                                 <div>
@@ -670,7 +711,7 @@ require_once __DIR__ . '/includes/app_header.php';
                         </div>
 
                         <!-- Creative Media Container (Image or Video) -->
-                        <div id="prevMediaBox" style="width:100%;height:220px;background:#1e293b;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;">
+                        <div id="prevMediaBox" style="width:100%;height:220px;background:var(--bg3, #1a1a1e);display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;">
                             <img id="prevImg" src="<?= e($old['media_url']) ?>" alt="Ad Creative Preview" style="width:100%;height:100%;object-fit:cover;<?= ($old['media_url'] && $old['media_type'] === 'image') ? 'display:block;' : 'display:none;' ?>">
                             
                             <video id="prevVideo" src="<?= e($old['media_url']) ?>" poster="<?= BASE_URL ?>/<?= e($old['media_thumb']) ?>" controls loop muted style="width:100%;height:100%;object-fit:cover;<?= ($old['media_url'] && $old['media_type'] === 'video') ? 'display:block;' : 'display:none;' ?>"></video>
@@ -682,7 +723,7 @@ require_once __DIR__ . '/includes/app_header.php';
                         </div>
 
                         <!-- Ad CTA Bar -->
-                        <div style="padding:12px 14px;background:#0d1524;border-top:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                        <div style="padding:12px 14px;background:var(--surface-card, #141416);border-top:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:space-between;gap:10px;">
                             <div style="flex:1;min-width:0;">
                                 <div style="font-size:10px;color:var(--fg3);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="prevDomain">
                                     ADSBOOSTER.NET
@@ -698,7 +739,7 @@ require_once __DIR__ . '/includes/app_header.php';
                     </div>
 
                     <!-- Bottom Bar -->
-                    <div style="width:120px;height:4px;background:#334155;border-radius:10px;margin:14px auto 4px;"></div>
+                    <div style="width:120px;height:4px;background:var(--bg4, #26262b);border-radius:10px;margin:14px auto 4px;"></div>
                 </div>
             </div>
         </div>
@@ -708,7 +749,7 @@ require_once __DIR__ . '/includes/app_header.php';
 <!-- Modal: Asset Picker from AI Library -->
 <div class="modal fade" id="assetLibraryModal" tabindex="-1" aria-labelledby="assetLibraryModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content border-0 rounded-4" style="background:#0d1524;border:1px solid rgba(255,255,255,0.1) !important;">
+        <div class="modal-content border-0 rounded-4" style="background:var(--surface-card, #141416);border:1px solid rgba(255,255,255,0.1) !important;">
             <div class="modal-header border-secondary border-opacity-10 pb-3">
                 <h5 class="modal-title text-white fw-bold d-flex align-items-center gap-2" id="assetLibraryModalLabel">
                     <i class="ph-bold ph-squares-four text-accent"></i> Choose from Generated AI Media Library
@@ -811,7 +852,7 @@ function toggleNetChip(input) {
     const chip = input.closest('.ad-net-chip');
     if (!chip) return;
     chip.style.borderColor = input.checked ? 'var(--accent)' : 'rgba(255,255,255,0.10)';
-    chip.style.background  = input.checked ? 'rgba(200,255,0,0.08)' : '#080c14';
+    chip.style.background  = input.checked ? 'rgba(200,255,0,0.08)' : 'var(--bg, #0e0e10)';
 
     const pill = document.getElementById('previewNetworkPill');
     if (pill) {
@@ -862,7 +903,7 @@ async function generateAdCopy() {
 
 function toastMsg(msg, sub) {
     const wrap = document.createElement('div');
-    wrap.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:99999;background:#0d1524;border:1px solid rgba(196,240,0,.45);border-radius:12px;padding:14px 18px;color:#fff;font-size:13.5px;box-shadow:0 10px 40px rgba(0,0,0,.5);max-width:340px;';
+    wrap.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:99999;background:var(--surface-card, #141416);border:1px solid rgba(196,240,0,.45);border-radius:12px;padding:14px 18px;color:#fff;font-size:13.5px;box-shadow:0 10px 40px rgba(0,0,0,.5);max-width:340px;';
     wrap.innerHTML = '<b style="color:#c8ff00;display:block;margin-bottom:2px;">' + msg + '</b>' + (sub ? '<span style="color:#94a3b8;font-size:12px;">' + sub + '</span>' : '');
     document.body.appendChild(wrap);
     setTimeout(() => { wrap.style.opacity = '0'; wrap.style.transition = 'opacity .3s'; setTimeout(() => wrap.remove(), 320); }, 4200);
@@ -878,22 +919,41 @@ function updateEstimate() {
     const daysEl = document.getElementById('campaign_days');
     const days = Math.max(1, parseInt(daysEl ? daysEl.value : '30', 10) || 30);
     // A daily budget commits daily × timeline days; a lifetime budget commits
-    // its full amount. Leads are rate-driven either way.
+    // its full amount and runs until the money is spent. Leads are
+    // rate-driven either way.
     const total = (type === 'lifetime') ? amount : amount * days;
     document.getElementById('estCost').textContent = '₦' + total.toLocaleString('en-US', { maximumFractionDigits: 0 });
 
     // Leads the committed budget buys at the published rate. Rounded DOWN so
     // the page never promises more leads than the money pays for.
+    const rate = <?= (float) RateSheet::ratePer1kLeads('campaign') ?>;
+    const leads = rate > 0 ? Math.floor((total / rate) * 1000) : 0;
     const leadsEl = document.getElementById('estLeads');
     if (leadsEl) {
-        const rate = <?= (float) RateSheet::ratePer1kLeads('campaign') ?>;
-        const leads = rate > 0 ? Math.floor((total / rate) * 1000) : 0;
         leadsEl.textContent = leads.toLocaleString('en-US') + ' leads';
     }
 
+    // Leads per day over the chosen timeline — the pacing view of the same
+    // number, so the user can see what each timeline does to delivery.
+    const leadPaceEl = document.getElementById('estLeadPace');
+    if (leadPaceEl) {
+        const perDay = Math.floor(leads / days);
+        leadPaceEl.textContent = perDay.toLocaleString('en-US') + ' leads / day';
+    }
+
+    // Daily pacing: a daily budget spends `amount` per day; a lifetime budget
+    // has no daily cap — it runs until the money is spent (showing an
+    // invented "per day" figure for a lifetime budget would be a lie).
     const dailyEl = document.getElementById('estDaily');
+    const dailyLabel = document.getElementById('estDailyLabel');
     if (dailyEl) {
-        dailyEl.textContent = '₦' + (total / days).toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' / day';
+        if (type === 'lifetime') {
+            dailyEl.textContent = 'runs until spent';
+            if (dailyLabel) dailyLabel.textContent = 'Lifetime budget';
+        } else {
+            dailyEl.textContent = '₦' + amount.toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' / day';
+            if (dailyLabel) dailyLabel.textContent = days + ' days';
+        }
     }
     const daysLabel = document.getElementById('estDaysLabel');
     if (daysLabel) daysLabel.textContent = days;

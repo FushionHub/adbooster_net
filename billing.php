@@ -454,7 +454,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             <?php if ($isOneOffPlan): ?>
                                 <input type="hidden" name="cycle" value="monthly">
                             <?php else: ?>
-                                <select name="cycle" class="form-control" style="background:#0d1524;border:1px solid var(--border);color:var(--fg);font-size:12.5px;margin-bottom:8px;">
+                                <select name="cycle" class="form-control" style="background:var(--surface-card, #141416);border:1px solid var(--border);color:var(--fg);font-size:12.5px;margin-bottom:8px;">
                                     <option value="monthly" <?= $selectedCycle === 'monthly' ? 'selected' : '' ?>>Monthly — <?= e(price_ngn_fmt($planNgn)) ?></option>
                                     <option value="yearly" <?= $selectedCycle === 'yearly' ? 'selected' : '' ?>>Yearly — <?= e(price_ngn_fmt(round($planNgn * 12 * 0.75, 2))) ?> (save 25%)</option>
                                 </select>

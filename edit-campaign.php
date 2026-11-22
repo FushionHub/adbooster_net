@@ -1,6 +1,8 @@
 <?php declare(strict_types=1);
 require_once __DIR__ . '/config/site_setting_and_config.php';
 require_once __DIR__ . '/modules/ThirdPartyGateway.php';
+require_once __DIR__ . '/modules/AsyncQueue.php';
+require_once __DIR__ . '/modules/rate_sheet.php';
 
 $pageTitle = 'Edit Campaign — ' . get_setting('site_name', 'Adsbooster.net');
 
@@ -66,6 +68,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if (!is_numeric($budgetAmount) || (float)$budgetAmount <= 0) {
             $errors[] = 'Please enter a valid budget amount.';
+        } elseif ((float)$budgetAmount < RateSheet::minimumDailyBudgetNgn()) {
+            $errors[] = 'The budget must be at least ' . price_ngn_fmt(RateSheet::minimumDailyBudgetNgn())
+                . ' — the ad network does not accept campaigns below that.';
         }
         if (!in_array($status, $allowedStatuses, true)) {
             $errors[] = 'Please select a valid status.';
@@ -117,13 +122,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // campaign commits is daily × timeline days (a lifetime budget
                 // commits its full amount) — the same number the launcher
                 // debited and the worker refunds if the launch is rejected.
-                $campaignDays    = max(1, min(365, (int)($spec['campaign_days'] ?? 30)));
-                $oldBudgetType   = (string)($campaign['budget_type'] ?? 'daily');
+                require_once __DIR__ . '/modules/rate_sheet.php';
+
+                $campaignDays    = (int)($_POST['campaign_days'] ?? ($spec['campaign_days'] ?? 30));
+                if (!in_array($campaignDays, RateSheet::durationOptions(), true)) {
+                    $campaignDays = max(1, (int)($spec['campaign_days'] ?? 30));
+                }
+                $oldBudgetType   = RateSheet::normalizeBudgetType((string)($campaign['budget_type'] ?? 'daily'));
                 $oldBudgetAmount = (float)($campaign['budget_amount'] ?? 0);
-                $oldCommitted    = RateSheet::committedCampaignCost($oldBudgetAmount, $oldBudgetType, $campaignDays);
-                $newCommitted    = RateSheet::committedCampaignCost((float)$budgetAmount, $budgetType, $campaignDays);
-                $walletDelta     = round($newCommitted - $oldCommitted, 2);
-                $budgetChanged   = abs($walletDelta) >= 0.01;
+
+                // The wallet delta is computed from the REMAINING commitment
+                // (the same rule the worker applies): a campaign that has run
+                // for a few days may only be re-priced for the days left.
+                $isLive       = !empty($campaign['zernio_campaign_id']);
+                $change       = RateSheet::budgetChangeDelta(
+                    $campaign,
+                    $spec,
+                    (float)$budgetAmount,
+                    $budgetType,
+                    $campaignDays,
+                    $isLive ? AsyncQueue::campaignSpendNgn((int)$campaignId) : null
+                );
+                if (!empty($change['expired'])) {
+                    $errors[] = 'The prepaid commitment for this campaign has ended, so its budget can no longer be changed. Start a new campaign to spend more.';
+                }
+                $walletDelta     = (float)$change['delta_ngn'];
+                $newCommitted    = (float)$change['new_remaining_ngn'];
+
+                // A budget change is more than a wallet movement: the amount,
+                // the budget STRUCTURE and the timeline can all change while
+                // the committed amount stays the same (daily ₦15,000 × 30
+                // days == lifetime ₦450,000). The wallet delta decides
+                // whether money moves; this decides whether the campaign
+                // changes at all.
+                $currentDays     = (int)($spec['campaign_days'] ?? 30);
+                $structureChanged = ($budgetType !== $oldBudgetType)
+                    || (round((float)$budgetAmount, 2) !== round($oldBudgetAmount, 2))
+                    || ($campaignDays !== $currentDays);
+                $budgetChanged   = $structureChanged || abs($walletDelta) >= 0.01;
 
                 // Preserve every key already in the spec (launch fee, refund
                 // marker, gateway routing, timeline). The editable targeting
@@ -135,10 +171,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $newSpec['geo']       = $geo;
                 $newSpec['interests'] = $interests;
 
-                $isLive       = !empty($campaign['zernio_campaign_id']);
                 $budgetJobId  = 0;
 
-                if ($budgetChanged && $isLive) {
+                if ($budgetChanged && $isLive && empty($errors)) {
                     // A live campaign is changed on the ad network FIRST: the
                     // gateway confirms the new budget, and only then do the
                     // local row and the wallet follow (worker-side).
@@ -151,7 +186,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if (!class_exists('AsyncQueue')) {
                             require_once __DIR__ . '/modules/AsyncQueue.php';
                         }
-                        $budgetJobId = AsyncQueue::push((int)$userId, 'zernio_set_budget', [
+                        // A newer budget request SUPERSEDES an older pending
+                        // one (same queue key) instead of being dropped.
+                        $budgetJob = AsyncQueue::pushSuperseding((int)$userId, 'zernio_set_budget', [
                             'internal_campaign_id' => (int)$campaignId,
                             'zernio_campaign_id'   => (string)$campaign['zernio_campaign_id'],
                             'new_budget_ngn'       => (float)$budgetAmount,
@@ -159,9 +196,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'campaign_days'        => $campaignDays,
                             'change_token'         => bin2hex(random_bytes(8)),
                         ], null, 'campaign-budget:' . (int)$campaignId);
+                        $budgetJobId = (int)($budgetJob['job_id'] ?? 0);
 
                         if ($budgetJobId <= 0) {
                             $errors[] = 'The background queue is unavailable, so the budget change was not applied.';
+                        } elseif (($budgetJob['status'] ?? '') === 'busy') {
+                            $errors[] = 'A budget change for this campaign is already being processed. Wait for it to finish, then try again.';
+                            $budgetJobId = 0;
                         }
                     }
                 }
@@ -183,8 +224,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         // reads the row when it runs).
                         $campaignUpdate['budget_type']      = $budgetType;
                         $campaignUpdate['budget_amount']    = (float)$budgetAmount;
-                        $newSpec['launch_fee_ngn']   = $newCommitted;
-                        $newSpec['daily_budget_ngn'] = RateSheet::dailyBudget($newCommitted, $campaignDays);
+                        // One definition of the commitment + pacing record
+                        // (shared with the launcher, the API and the worker).
+                        $newSpec = array_merge($newSpec, RateSheet::commitmentSpec(
+                            (float)$budgetAmount,
+                            $budgetType,
+                            $campaignDays,
+                            $newSpec['commitment_started_at'] ?? null,
+                            $newCommitted
+                        ));
+                        $newSpec['launch_fee_ngn']       = $newCommitted;
                         $campaignUpdate['targeting_spec'] = json_encode($newSpec);
 
                         db()->query("BEGIN");

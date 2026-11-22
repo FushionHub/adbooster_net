@@ -99,7 +99,163 @@ final class RateSheetTest extends TestCase
 
     public function testDurationOptionsCoverTheOfferedTimelines(): void
     {
-        $this->assertSame([1, 3, 7, 14, 21, 30, 60, 90, 120, 365], RateSheet::durationOptions());
+        // The published pacing options: short bursts through a full year.
+        // 28 and 30 are both offered because a 4-week and a 4-week-plus-2
+        // month window are different asks from the same money.
+        $this->assertSame(
+            [1, 3, 7, 14, 21, 28, 30, 60, 90, 120, 365],
+            RateSheet::durationOptions()
+        );
+    }
+
+    public function testBudgetPacingSeparatesDailyFromLifetime(): void
+    {
+        $daily = RateSheet::budgetPacing(15000.0, 'daily', 30);
+        $this->assertSame(15000.0, $daily['daily_budget_ngn']);
+        $this->assertSame(0.0, $daily['lifetime_budget_ngn']);
+        $this->assertSame(450000.0, $daily['committed_ngn']);
+
+        $lifetime = RateSheet::budgetPacing(15000.0, 'lifetime', 30);
+        $this->assertSame(0.0, $lifetime['daily_budget_ngn']);
+        $this->assertSame(15000.0, $lifetime['lifetime_budget_ngn']);
+        $this->assertSame(15000.0, $lifetime['committed_ngn']);
+    }
+
+    public function testBudgetChangeDeltaUsesTheRemainingCommitment(): void
+    {
+        // A campaign that started 10 days into a 30-day window has 20 days
+        // left: only those 20 days may be re-priced.
+        $campaign = [
+            'budget_type'   => 'daily',
+            'budget_amount' => 15000.0,
+            'zernio_campaign_id' => 'zern_test_1',
+        ];
+        $spec = [
+            'campaign_days'        => 30,
+            'daily_budget_ngn'     => 15000.0,
+            'commitment_started_at' => date('Y-m-d H:i:s', time() - (10 * 86400)),
+        ];
+        $change = RateSheet::budgetChangeDelta($campaign, $spec, 20000.0, 'daily', 30);
+        $this->assertSame(20, $change['remaining_days']);
+        $this->assertSame(300000.0, $change['old_remaining_ngn']);
+        $this->assertSame(400000.0, $change['new_remaining_ngn']);
+        $this->assertSame(100000.0, $change['delta_ngn']);
+    }
+
+    public function testBudgetChangeDeltaBeforeLaunchUsesTheWholeTimeline(): void
+    {
+        $campaign = [
+            'budget_type'   => 'daily',
+            'budget_amount' => 15000.0,
+            'zernio_campaign_id' => null,
+        ];
+        $spec = ['campaign_days' => 30];
+        $change = RateSheet::budgetChangeDelta($campaign, $spec, 20000.0, 'daily', 30);
+        $this->assertSame(450000.0, $change['old_remaining_ngn']);
+        $this->assertSame(600000.0, $change['new_remaining_ngn']);
+        $this->assertSame(150000.0, $change['delta_ngn']);
+    }
+
+    public function testExpiredCommitmentCannotBeRepriced(): void
+    {
+        // A 30-day daily campaign that started 31 days ago has nothing left
+        // to re-price: the money is spent, so a budget edit must be refused
+        // rather than silently re-opening the wallet.
+        $campaign = [
+            'budget_type'   => 'daily',
+            'budget_amount' => 15000.0,
+            'zernio_campaign_id' => 'zern_test_expired',
+        ];
+        $spec = [
+            'campaign_days'        => 30,
+            'daily_budget_ngn'     => 15000.0,
+            'commitment_started_at' => date('Y-m-d H:i:s', time() - (31 * 86400)),
+        ];
+        $change = RateSheet::budgetChangeDelta($campaign, $spec, 20000.0, 'daily', 30);
+        $this->assertTrue($change['expired']);
+        $this->assertSame(0, $change['remaining_days']);
+        $this->assertSame(0.0, $change['delta_ngn']);
+    }
+
+    public function testLifetimeCommitmentIsBoundedBySpendNotByTheClock(): void
+    {
+        $campaign = [
+            'budget_type'   => 'lifetime',
+            'budget_amount' => 100000.0,
+            'zernio_campaign_id' => 'zern_test_lifetime',
+        ];
+        $spec = [
+            'campaign_days'        => 30,
+            'lifetime_budget_ngn'  => 100000.0,
+            'commitment_started_at' => date('Y-m-d H:i:s', time() - (90 * 86400)),
+        ];
+        // 30% already spent → 70% of the commitment is still unspent, even
+        // though 90 days have passed.
+        $change = RateSheet::budgetChangeDelta($campaign, $spec, 100000.0, 'lifetime', 30, 30000.0);
+        $this->assertFalse($change['expired']);
+        $this->assertSame(70000.0, $change['old_remaining_ngn']);
+        $this->assertSame(100000.0, $change['new_remaining_ngn']);
+        $this->assertSame(30000.0, $change['delta_ngn']);
+    }
+
+    public function testCommitmentWindowIsDerivedFromTheTimeline(): void
+    {
+        $window = RateSheet::commitmentWindow(30, '2026-01-01 00:00:00');
+        $this->assertSame(30, $window['days']);
+        $this->assertSame('2026-01-01 00:00:00', $window['started_at']);
+        $this->assertSame('2026-01-31 00:00:00', $window['ends_at']);
+    }
+
+    public function testDailyCommitmentSpecCarriesTheTimelineEnd(): void
+    {
+        $spec = RateSheet::commitmentSpec(15000.0, 'daily', 30, '2026-01-01 00:00:00');
+        $this->assertSame('daily', $spec['budget_type']);
+        $this->assertSame(30, $spec['campaign_days']);
+        $this->assertSame(15000.0, $spec['daily_budget_ngn']);
+        $this->assertSame(0.0, $spec['lifetime_budget_ngn']);
+        $this->assertSame(450000.0, $spec['committed_ngn']);
+        $this->assertSame('2026-01-01 00:00:00', $spec['commitment_started_at']);
+        $this->assertSame('2026-01-31 00:00:00', $spec['commitment_ends_at']);
+    }
+
+    public function testLifetimeCommitmentSpecHasNoEndDate(): void
+    {
+        // A lifetime budget is bounded by SPEND: it must never carry a date
+        // the expiry pass could use to pause the campaign.
+        $spec = RateSheet::commitmentSpec(450000.0, 'lifetime', 30, '2026-01-01 00:00:00');
+        $this->assertSame('lifetime', $spec['budget_type']);
+        $this->assertSame(0.0, $spec['daily_budget_ngn']);
+        $this->assertSame(450000.0, $spec['lifetime_budget_ngn']);
+        $this->assertSame(450000.0, $spec['committed_ngn']);
+        $this->assertArrayNotHasKey('commitment_ends_at', $spec);
+    }
+
+    public function testCommitmentSpecCanRecordTheRemainingCommitment(): void
+    {
+        // A live budget edit stores the REMAINING commitment, not the whole
+        // timeline — the elapsed days were already paced.
+        $spec = RateSheet::commitmentSpec(20000.0, 'daily', 30, '2026-01-01 00:00:00', 400000.0);
+        $this->assertSame(400000.0, $spec['committed_ngn']);
+        $this->assertSame(20000.0, $spec['daily_budget_ngn']);
+        $this->assertSame('2026-01-31 00:00:00', $spec['commitment_ends_at']);
+    }
+
+    public function testBudgetTypeValidationRejectsUnknownStructures(): void
+    {
+        $this->assertTrue(RateSheet::isValidBudgetType('daily'));
+        $this->assertTrue(RateSheet::isValidBudgetType(' LIFETIME '));
+        $this->assertFalse(RateSheet::isValidBudgetType('weekly'));
+        $this->assertFalse(RateSheet::isValidBudgetType(''));
+        // An unknown structure normalises to daily — it never silently
+        // becomes a lifetime commitment.
+        $this->assertSame('daily', RateSheet::normalizeBudgetType('weekly'));
+        $this->assertSame('lifetime', RateSheet::normalizeBudgetType('LIFETIME'));
+    }
+
+    public function testMinimumDailyBudgetIsNeverBelowTheNetworkFloor(): void
+    {
+        $minimum = RateSheet::minimumDailyBudgetNgn();
+        $this->assertGreaterThanOrEqual(1500.0, $minimum);
     }
 
     public function testProjectionForDurationKeepsLeadsRateDriven(): void

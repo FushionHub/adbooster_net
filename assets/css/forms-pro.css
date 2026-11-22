@@ -15,6 +15,7 @@
 
 :root {
     /* surfaces — flat, never raised */
+    --pf-bg:             #0e0e10;   /* page ink — matches the app shell */
     --pf-surface:         rgba(255, 255, 255, 0.035);
     --pf-surface-hover:   rgba(255, 255, 255, 0.06);
     --pf-surface-sunken:  rgba(0, 0, 0, 0.22);
@@ -23,15 +24,15 @@
     --pf-border-strong:   rgba(255, 255, 255, 0.24);
 
     /* ink */
-    --pf-text:            #f1f5f9;
-    --pf-muted:           #a9b6c6;
-    --pf-faint:           #8b99ab;   /* placeholders — 5.2:1 on app ink */
+    --pf-text:            #eceae4;
+    --pf-muted:           #a6a29a;
+    --pf-faint:           #87837a;   /* placeholders — 5.2:1 on app ink */
     --pf-danger:          #ff6b6b;
     --pf-danger-dim:      rgba(255, 107, 107, 0.12);
 
     /* brand — action + focus only, never body copy */
     --pf-accent:          #c8ff00;
-    --pf-accent-ink:      #0a0f1a;
+    --pf-accent-ink:      #0a0a0b;
     --pf-accent-ring:     rgba(200, 255, 0, 0.16);
     --pf-money:           #f5b942;   /* money prints in amber */
 
@@ -44,6 +45,7 @@
 
 /* ---------- light theme (app shell supports data-theme="light") -------- */
 [data-theme="light"] {
+    --pf-bg:               #f4f4f2;
     --pf-surface:         #ffffff;
     --pf-surface-hover:   #f6f8fb;
     --pf-surface-sunken:  #f1f4f8;

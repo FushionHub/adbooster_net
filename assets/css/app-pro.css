@@ -260,6 +260,17 @@ h1, h2, h3, h4, h5, h6 { letter-spacing: -0.01em; font-weight: 600; }
 .user-menu-role { font-family: 'IBM Plex Mono', ui-monospace, monospace !important; color: var(--fg3) !important; }
 
 /* ------------------------------------------------------------------ *
+ *  MONEY NUMERALS — every naira figure prints in mono, tabular
+ *  (so columns of money line up on the decimal).
+ * ------------------------------------------------------------------ */
+.money-num {
+    font-family: 'IBM Plex Mono', ui-monospace, monospace !important;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.01em;
+}
+.money-summary { border-radius: 8px !important; }
+
+/* ------------------------------------------------------------------ *
  *  CARDS — flat panels, hairline border, no shadow, no hover drama
  * ------------------------------------------------------------------ */
 .card, .card-dark, .bg-card {

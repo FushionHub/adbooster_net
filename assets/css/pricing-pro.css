@@ -447,7 +447,7 @@
 }
 .rate-field {
     width: 100%;
-    background: var(--pf-bg, #070b12);
+    background: var(--pf-bg, #0e0e10);
     border: 1px solid var(--pf-border);
     border-radius: var(--pf-radius);
     color: var(--pf-text);
@@ -509,7 +509,7 @@
 .rate-day.is-active {
     border-color: var(--pf-accent);
     background: var(--pf-accent);
-    color: #0a0f18;
+    color: #0a0a0b;
     font-weight: 600;
 }
 .rate-estimator-readout {

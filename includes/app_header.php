@@ -40,41 +40,44 @@ $_siteName = get_setting('site_name', 'Adsbooster.net');
 
 <style>
 :root, [data-theme="dark"] {
-  --bg: #080c14;
-  --bg2: #0f172a;
-  --bg3: #1a2438;
-  --bg4: #25334e;
-  --surface: #0e1626;
-  --surface-hover: #162238;
-  --surface-card: #0d1524;
-  --border: rgba(255, 255, 255, 0.08);
-  --border2: rgba(255, 255, 255, 0.15);
-  --border-accent: rgba(200, 255, 0, 0.35);
-  --fg: #f8fafc;
-  --fg2: #94a3b8;
-  --fg3: #64748b;
+  /* ── Reference palette: warm charcoal ink, not blue-black ─────────────
+     The dashboard reads as an "order book": near-black page, flat panels,
+     hairline rules, lime reserved for active/data ink and money in mono. */
+  --bg: #0e0e10;
+  --bg2: #121214;
+  --bg3: #1a1a1e;
+  --bg4: #26262b;
+  --surface: #131315;
+  --surface-hover: #1a1a1e;
+  --surface-card: #141416;
+  --border: #26262b;
+  --border2: #34343b;
+  --border-accent: rgba(200, 255, 0, 0.38);
+  --fg: #eceae4;
+  --fg2: #a6a29a;
+  --fg3: #87837a;
   --accent: #c8ff00;
-  --accent2: #b2e600;
-  --accent-dim: rgba(200, 255, 0, 0.12);
-  --accent-glow: 0 0 20px rgba(200, 255, 0, 0.25);
-  --green: #10b981;
-  --green-dim: rgba(16, 185, 129, 0.12);
-  --red: #f43f5e;
-  --red-dim: rgba(244, 63, 94, 0.12);
-  --blue: #38bdf8;
-  --blue-dim: rgba(56, 189, 248, 0.12);
-  --orange: #fb923c;
-  --orange-dim: rgba(251, 146, 60, 0.12);
-  --purple: #c084fc;
-  --purple-dim: rgba(192, 132, 252, 0.12);
+  --accent2: #a3cc00;
+  --accent-dim: rgba(200, 255, 0, 0.09);
+  --accent-glow: none;
+  --green: #b6e600;
+  --green-dim: rgba(182, 230, 0, 0.09);
+  --red: #e5604f;
+  --red-dim: rgba(229, 96, 79, 0.11);
+  --blue: #5c9fd6;
+  --blue-dim: rgba(92, 159, 214, 0.11);
+  --orange: #e8a33c;
+  --orange-dim: rgba(232, 163, 60, 0.11);
+  --purple: #b08ae0;
+  --purple-dim: rgba(176, 138, 224, 0.11);
   --sidebar: 264px;
   --topbar: 64px;
-  --radius: 14px;
-  --radius-sm: 8px;
-  --radius-lg: 20px;
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
-  --shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
-  --shadow-lg: 0 20px 50px -12px rgba(0, 0, 0, 0.7);
+  --radius: 10px;
+  --radius-sm: 6px;
+  --radius-lg: 12px;
+  --shadow-sm: none;
+  --shadow: none;
+  --shadow-lg: 0 16px 40px -20px rgba(0, 0, 0, 0.8);
   --transition-fast: 0.15s cubic-bezier(0.4, 0, 0.2, 1);
   --transition-normal: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -120,7 +123,7 @@ $_siteName = get_setting('site_name', 'Adsbooster.net');
 
 /* Universal Card & Container Overrides */
 .card, .card-dark, .bg-card {
-  background: var(--surface-card, #0d1524) !important;
+  background: var(--surface-card, #141416) !important;
   border: 1px solid var(--border, rgba(255, 255, 255, 0.08)) !important;
   color: var(--fg, #f8fafc) !important;
   border-radius: var(--radius, 14px);
@@ -135,7 +138,7 @@ $_siteName = get_setting('site_name', 'Adsbooster.net');
   margin-bottom: 6px;
 }
 .form-control, .form-select {
-  background-color: var(--bg, #080c14) !important;
+  background-color: var(--bg, #0e0e10) !important;
   border: 1px solid var(--border2, rgba(255, 255, 255, 0.15)) !important;
   color: var(--fg, #f8fafc) !important;
   border-radius: var(--radius-sm, 8px);
@@ -149,16 +152,16 @@ $_siteName = get_setting('site_name', 'Adsbooster.net');
   color: var(--fg3, #64748b) !important;
 }
 .input-group-text {
-  background-color: var(--bg3, #1a2438) !important;
+  background-color: var(--bg3, #1a1a1e) !important;
   border-color: var(--border2, rgba(255, 255, 255, 0.15)) !important;
   color: var(--fg2, #94a3b8) !important;
 }
-.text-white-75 { color: #cbd5e1 !important; }
-.text-white-50 { color: #94a3b8 !important; }
+.text-white-75 { color: #d4d4d8 !important; }
+.text-white-50 { color: #a6a29a !important; }
 /* Bootstrap's default muted gray (#6c757d) is unreadable on the dark
    app background — pin both muted classes to the readable slate. */
 .text-muted, .text-secondary {
-  color: #94a3b8 !important;
+  color: #a6a29a !important;
 }
 [data-theme="light"] .text-muted, [data-theme="light"] .text-secondary {
   color: #475569 !important;
@@ -206,7 +209,7 @@ a:hover { color: var(--accent2); }
 /* SIDEBAR */
 .sidebar {
   width: var(--sidebar);
-  background: linear-gradient(180deg, #0b111e 0%, #070b13 100%);
+  background: linear-gradient(180deg, #101012 0%, #0b0b0c 100%);
   border-right: 1px solid var(--border);
   position: fixed;
   top: 0;
@@ -398,12 +401,12 @@ a:hover { color: var(--accent2); }
 
 .nav-item.active {
   background: var(--accent);
-  color: #05080f;
+  color: #0a0a0b;
   font-weight: 700;
-  box-shadow: 0 4px 16px rgba(200, 255, 0, 0.25);
+  box-shadow: none;
 }
 
-.nav-item.active i { color: #05080f !important; }
+.nav-item.active i { color: #0a0a0b !important; }
 .nav-item i {
   font-size: 19px;
   width: 22px;
@@ -452,7 +455,7 @@ a:hover { color: var(--accent2); }
 /* TOPBAR */
 .topbar {
   height: var(--topbar);
-  background: rgba(8, 12, 20, 0.85);
+  background: rgba(14, 14, 16, 0.92);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border-bottom: 1px solid var(--border);
@@ -717,7 +720,7 @@ a:hover { color: var(--accent2); }
   color: var(--fg2);
   flex-shrink: 0;
 }
-.currency-item.active .currency-item-icon { background: var(--accent); color: #0a0f1a; }
+.currency-item.active .currency-item-icon { background: var(--accent); color: #0a0a0b; }
 .currency-item-body { display: flex; flex-direction: column; gap: 1px; }
 .currency-item-body strong {
   font-size: 13.5px;
@@ -781,7 +784,7 @@ a:hover { color: var(--accent2); }
   height: 32px;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--accent) 0%, #a2d600 100%);
-  color: #05080f;
+  color: #0a0a0b;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -952,7 +955,7 @@ a:hover { color: var(--accent2); }
 
 /* FORMS */
 .form-control, .form-select {
-  background: #090e18 !important;
+  background: #0e0e10 !important;
   border: 1px solid var(--border) !important;
   color: var(--fg) !important;
   border-radius: var(--radius-sm) !important;
@@ -963,7 +966,7 @@ a:hover { color: var(--accent2); }
 .form-control:focus, .form-select:focus {
   border-color: var(--accent) !important;
   box-shadow: 0 0 0 3px rgba(200, 255, 0, 0.15) !important;
-  background: #0d1524 !important;
+  background: #121214 !important;
 }
 .form-control::placeholder { color: var(--fg3) !important; }
 .form-label { font-size: 13px; font-weight: 600; color: var(--fg); margin-bottom: 6px; }
@@ -975,8 +978,8 @@ textarea.form-control { min-height: 110px; resize: vertical; }
 
 /* BUTTONS */
 .btn-accent {
-  background: linear-gradient(135deg, var(--accent) 0%, #b2e600 100%);
-  color: #05080f;
+  background: linear-gradient(135deg, var(--accent) 0%, #a3cc00 100%);
+  color: #0a0a0b;
   border: none;
   border-radius: var(--radius-sm);
   padding: 10px 22px;
@@ -1194,7 +1197,7 @@ textarea.form-control { min-height: 110px; resize: vertical; }
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(3, 6, 12, 0.75);
+  background: rgba(0, 0, 0, 0.78);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   z-index: 1040;
@@ -1210,12 +1213,12 @@ body.nav-open { overflow: hidden; touch-action: none; }
 /* GLOBAL DARK MODAL STYLING */
 .modal-backdrop.show {
   opacity: 0.8 !important;
-  background-color: #030712 !important;
+  background-color: #000000 !important;
   backdrop-filter: blur(8px) !important;
   -webkit-backdrop-filter: blur(8px) !important;
 }
 .modal-content {
-  background: #0d1524 !important;
+  background: #141416 !important;
   color: #f8fafc !important;
   border: 1px solid rgba(255, 255, 255, 0.15) !important;
   border-radius: var(--radius-lg) !important;
@@ -1233,7 +1236,7 @@ body.nav-open { overflow: hidden; touch-action: none; }
   opacity: 0.75 !important;
 }
 .btn-close:hover { opacity: 1 !important; }
-.modal-body { padding: 24px !important; background: #0d1524 !important; }
+.modal-body { padding: 24px !important; background: #141416 !important; }
 .modal-footer {
   border-top: 1px solid var(--border) !important;
   padding: 16px 24px !important;
@@ -1243,7 +1246,7 @@ body.nav-open { overflow: hidden; touch-action: none; }
 /* CKEDITOR 5 DARK THEME STYLING */
 .ck.ck-editor { width: 100% !important; }
 .ck.ck-toolbar {
-  background: #111827 !important;
+  background: #1a1a1e !important;
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0 !important;
 }
@@ -1253,7 +1256,7 @@ body.nav-open { overflow: hidden; touch-action: none; }
   color: var(--accent) !important;
 }
 .ck.ck-editor__editable_inline {
-  background: #090e18 !important;
+  background: #0e0e10 !important;
   color: var(--fg) !important;
   border: 1px solid var(--border) !important;
   border-top: none !important;
@@ -1373,13 +1376,13 @@ body.nav-open { overflow: hidden; touch-action: none; }
   width: 100% !important;
 }
 .ck.ck-editor__top .ck-sticky-panel .ck-toolbar {
-  background: #090e18 !important;
+  background: #0e0e10 !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   border-bottom: none !important;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0 !important;
 }
 .ck.ck-toolbar .ck-button, .ck.ck-dropdown__button {
-  color: #94a3b8 !important;
+  color: #a6a29a !important;
 }
 .ck.ck-toolbar .ck-button:hover, .ck.ck-toolbar .ck-button.ck-on,
 .ck.ck-dropdown__button:hover {
@@ -1387,7 +1390,7 @@ body.nav-open { overflow: hidden; touch-action: none; }
   color: var(--accent) !important;
 }
 .ck.ck-editor__main > .ck-editor__editable {
-  background: #141f33 !important;
+  background: #1a1a1e !important;
   color: #f8fafc !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   border-radius: 0 0 var(--radius-sm) var(--radius-sm) !important;
@@ -1398,7 +1401,7 @@ body.nav-open { overflow: hidden; touch-action: none; }
   box-shadow: 0 0 0 2px rgba(200, 255, 0, 0.2) !important;
 }
 .ck.ck-list {
-  background: #0d1524 !important;
+  background: #141416 !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
 }
 .ck.ck-list__item .ck-button {
@@ -1410,11 +1413,11 @@ body.nav-open { overflow: hidden; touch-action: none; }
 }
 </style>
   <!-- Public form system (shared with the marketing shell) -->
-  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/forms-pro.css?v=1">
+  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/forms-pro.css?v=2">
   <!-- User app design system ("Order Book" user shell) — loaded last, re-skins the legacy inline layer -->
-  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/app-pro.css?v=2">
+  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/app-pro.css?v=3">
 <?php if (($_appPage ?? '') === 'pricing-plan'): ?>
-  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/pricing-pro.css?v=2">
+  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/pricing-pro.css?v=3">
 <?php endif; ?>
 </head>
 <body>

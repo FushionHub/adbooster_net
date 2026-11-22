@@ -116,9 +116,22 @@ class SchemaGuard
             `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             `delivered_at` DATETIME NULL,
             PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_lead_orders_transaction` (`transaction_id`),
             KEY `idx_lead_orders_user` (`user_id`),
             KEY `idx_lead_orders_status` (`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+    ];
+
+    /**
+     * Indexes the application depends on (created on boot when missing).
+     * table => [index name => index definition]
+     */
+    private const INDEXES = [
+        // One fulfilment order per paid transaction: a retried payment
+        // callback can never open a second order for the same purchase.
+        'lead_orders' => [
+            'uq_lead_orders_transaction' => 'UNIQUE KEY `uq_lead_orders_transaction` (`transaction_id`)',
+        ],
     ];
 
     /**
@@ -135,7 +148,7 @@ class SchemaGuard
      * Bumped whenever a hand-written data migration below changes, so the
      * on-disk probe cache is invalidated and the migration runs again.
      */
-    private const MIGRATIONS_VERSION = 2;
+    private const MIGRATIONS_VERSION = 3;
 
     private static bool $done = false;
 
@@ -235,6 +248,9 @@ class SchemaGuard
                 }
             }
 
+            // Indexes (created after the tables/columns exist).
+            self::ensureIndexes($pdo);
+
             // Hand-written data migrations (NGN pricing, product catalogue).
             self::migratePricingPlans($pdo);
         } catch (\Throwable $e) {
@@ -261,6 +277,60 @@ class SchemaGuard
              WHERE table_schema = DATABASE() AND table_name = ?"
         );
         $stmt->execute([$table]);
+        return (int)$stmt->fetchColumn() > 0;
+    }
+
+    /**
+     * Create the indexes the application relies on when they are missing.
+     *
+     * The lead_orders unique index is what makes payment completion
+     * exactly-once at the database level: one fulfilment order per paid
+     * transaction. Legacy duplicates (created before the index existed) keep
+     * their order row but lose the transaction link, so no paid order is
+     * ever silently deleted.
+     */
+    private static function ensureIndexes(\PDO $pdo): void
+    {
+        foreach (self::INDEXES as $table => $indexes) {
+            if (!self::tableExists($pdo, $table)) {
+                continue;
+            }
+            foreach ($indexes as $name => $definition) {
+                if (self::indexExists($pdo, $table, $name)) {
+                    continue;
+                }
+                try {
+                    if ($table === 'lead_orders') {
+                        // Drop duplicate transaction links (keep the oldest row).
+                        $pdo->exec(
+                            "UPDATE `lead_orders` SET `transaction_id` = NULL
+                              WHERE `transaction_id` IS NOT NULL
+                                AND `id` NOT IN (
+                                    SELECT `keep_id` FROM (
+                                        SELECT MIN(`id`) AS `keep_id`
+                                          FROM `lead_orders`
+                                         WHERE `transaction_id` IS NOT NULL
+                                         GROUP BY `transaction_id`
+                                    ) AS `duplicates`
+                                )"
+                        );
+                    }
+                    $pdo->exec("ALTER TABLE `{$table}` ADD {$definition}");
+                    error_log("SchemaGuard: added index {$table}.{$name}");
+                } catch (\Throwable $e) {
+                    error_log("SchemaGuard: index {$table}.{$name} failed: " . $e->getMessage());
+                }
+            }
+        }
+    }
+
+    private static function indexExists(\PDO $pdo, string $table, string $index): bool
+    {
+        $stmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM information_schema.statistics
+             WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?"
+        );
+        $stmt->execute([$table, $index]);
         return (int)$stmt->fetchColumn() > 0;
     }
 
@@ -309,24 +379,27 @@ class SchemaGuard
             return;
         }
 
-        // ── 1. Legacy ad-credit bundles were USD-canonical too ────────────
+        // ── 1. Legacy price sheet + credit bundles were USD-canonical ─────
         // ad_credits_included is INT; ₦186,000 still fits comfortably.
         $rate = self::ngnPerUsdRate();
 
+        // The migration runs as ONE atomic statement inside a transaction:
+        // the credits and the naira price move together, so a failure can
+        // never leave a plan with multiplied credits and a NULL naira price
+        // (which a later retry would multiply a second time).
+        $pdo->beginTransaction();
         try {
             $pdo->exec(
                 'UPDATE `pricing_plans`
-                    SET `ad_credits_included` = ROUND(`ad_credits_included` * ' . $rate . ')
+                    SET `ad_credits_included` = ROUND(`ad_credits_included` * ' . $rate . '),
+                        `price_ngn` = `price` * ' . $rate . '
                   WHERE `price_ngn` IS NULL
+                    AND `price` IS NOT NULL
+                    AND `price` > 0
                     AND `ad_credits_included` IS NOT NULL
                     AND `ad_credits_included` > 0'
             );
-        } catch (\Throwable $e) {
-            error_log('SchemaGuard: ad-credit currency migration failed: ' . $e->getMessage());
-        }
-
-        // ── 2. Legacy plan price → naira ──────────────────────────────────
-        try {
+            // Rows without included credits still need their naira price.
             $pdo->exec(
                 'UPDATE `pricing_plans`
                     SET `price_ngn` = `price` * ' . $rate . '
@@ -339,8 +412,16 @@ class SchemaGuard
             $pdo->exec(
                 'UPDATE `pricing_plans` SET `price` = `price_ngn` WHERE `price_ngn` IS NOT NULL'
             );
+            $pdo->commit();
         } catch (\Throwable $e) {
-            error_log('SchemaGuard: plan price currency migration failed: ' . $e->getMessage());
+            try {
+                $pdo->rollBack();
+            } catch (\Throwable $ignored) {
+                // No open transaction — nothing to undo.
+            }
+            // Rethrow: the guard must NOT cache a successful verdict for a
+            // migration that did not finish.
+            throw $e;
         }
 
         self::installLeadPackProduct($pdo);

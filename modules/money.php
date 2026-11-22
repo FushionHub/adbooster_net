@@ -42,8 +42,18 @@ function price_ngn_fmt(float $ngn): string
  */
 function money_ngn_per_usd_rate(): float
 {
+    // The rate is cached, but only for a SHORT window. A long-lived worker
+    // (cron/queue_worker.php runs as a daemon) would otherwise keep using the
+    // rate it read at boot forever, so an admin changing ngn_usd_rate would
+    // never see the new rate applied to queued campaigns. Five minutes is
+    // short enough for a settings change to take effect quickly and long
+    // enough to keep a busy request from hammering site_settings.
     static $rate = null;
-    if ($rate !== null) {
+    static $expiresAt = 0;
+    static $ttl = 300;
+
+    $now = time();
+    if ($rate !== null && $now < $expiresAt) {
         return $rate;
     }
 
@@ -61,6 +71,8 @@ function money_ngn_per_usd_rate(): float
         // Keep the default rate — a missing settings table must not break
         // the money path.
     }
+
+    $expiresAt = $now + $ttl;
 
     return $rate;
 }

@@ -122,6 +122,159 @@ class AsyncQueue
     }
 
     /**
+     * Enqueue a job that SUPERSEDES an older pending job for the same
+     * subject (e.g. a newer budget request).
+     *
+     * Plain push() silently returns the existing job id when a job for the
+     * same subject is already pending — the new payload (and its idempotency
+     * token) would never be applied, so the user's newest budget request
+     * would be dropped without a word. This variant replaces the payload of
+     * a still-pending job so the newest request wins, and reports when the
+     * older job is already being processed.
+     *
+     * @return array{status:'created'|'updated'|'busy'|'failed', job_id:int}
+     */
+    public static function pushSuperseding(
+        int $userId,
+        string $jobType,
+        array $payload,
+        ?string $scheduledAt = null,
+        ?string $subjectKey = null
+    ): array {
+        if (!in_array($jobType, self::JOB_TYPES, true)) {
+            error_log("AsyncQueue: refused unknown job type '{$jobType}'.");
+            return ['status' => 'failed', 'job_id' => 0];
+        }
+        if ($subjectKey === null) {
+            return ['status' => 'failed', 'job_id' => 0];
+        }
+
+        $scheduledAt = ($scheduledAt && strtotime($scheduledAt) !== false)
+            ? date('Y-m-d H:i:s', strtotime($scheduledAt))
+            : date('Y-m-d H:i:s');
+        $encodedPayload = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        try {
+            db()->beginTransaction();
+            try {
+                $existing = db()->fetchOne(
+                    "SELECT id, status FROM async_job_queue
+                      WHERE job_type = ? AND subject_key = ? AND status IN ('pending','processing')
+                      ORDER BY id ASC LIMIT 1 FOR UPDATE",
+                    [$jobType, $subjectKey]
+                );
+
+                if ($existing !== null) {
+                    if ((string)$existing['status'] === 'processing') {
+                        // The older job is mid-flight — the caller must tell the
+                        // user to retry instead of pretending the new request was
+                        // accepted.
+                        db()->commit();
+                        return ['status' => 'busy', 'job_id' => (int)$existing['id']];
+                    }
+                    // The update is CONDITIONAL: if the worker claimed the job
+                    // between the SELECT and the UPDATE, nothing was changed
+                    // and the request must be reported as busy.
+                    $affected = db()->query(
+                        "UPDATE async_job_queue
+                            SET payload = ?, scheduled_at = ?, attempts = 0
+                          WHERE id = ? AND status = 'pending'",
+                        [$encodedPayload, $scheduledAt, (int)$existing['id']]
+                    )->rowCount();
+                    if ($affected < 1) {
+                        db()->commit();
+                        return ['status' => 'busy', 'job_id' => (int)$existing['id']];
+                    }
+                    db()->commit();
+                    return ['status' => 'updated', 'job_id' => (int)$existing['id']];
+                }
+
+                $jobId = (int)db()->insert('async_job_queue', [
+                    'user_id'      => $userId,
+                    'job_type'     => $jobType,
+                    'subject_key'  => $subjectKey,
+                    'payload'      => $encodedPayload,
+                    'status'       => 'pending',
+                    'attempts'     => 0,
+                    'max_attempts' => 5,
+                    'scheduled_at' => $scheduledAt,
+                    'created_at'   => date('Y-m-d H:i:s'),
+                ]);
+
+                // A concurrent producer may have inserted the same key a
+                // moment ago. Auto-increment order = request order, so the
+                // HIGHEST id is the newest request and the only one that may
+                // survive: older duplicates are superseded, and if our own row
+                // is the older one we drop it and defer to the newer job.
+                $siblings = db()->fetchAll(
+                    "SELECT id FROM async_job_queue
+                      WHERE job_type = ? AND subject_key = ? AND status = 'pending'
+                      ORDER BY id ASC",
+                    [$jobType, $subjectKey]
+                );
+                $newestId = $jobId;
+                foreach ($siblings as $sibling) {
+                    $siblingId = (int)$sibling['id'];
+                    if ($siblingId > $newestId) {
+                        $newestId = $siblingId;
+                    }
+                }
+
+                if ($newestId === $jobId) {
+                    // We are the newest request — every older pending duplicate
+                    // is superseded and must not run.
+                    foreach ($siblings as $sibling) {
+                        $siblingId = (int)$sibling['id'];
+                        if ($siblingId < $jobId) {
+                            db()->delete('async_job_queue', 'id = ? AND status = ?', [$siblingId, 'pending']);
+                        }
+                    }
+                    db()->commit();
+                    return ['status' => 'created', 'job_id' => $jobId];
+                }
+
+                // Someone else's request is newer — ours is stale.
+                db()->delete('async_job_queue', 'id = ? AND status = ?', [$jobId, 'pending']);
+                db()->commit();
+                return ['status' => 'updated', 'job_id' => $newestId];
+            } catch (\Throwable $inner) {
+                if (db()->inTransaction()) {
+                    db()->rollBack();
+                }
+                throw $inner;
+            }
+        } catch (\Throwable $e) {
+            error_log('AsyncQueue::pushSuperseding failed: ' . $e->getMessage());
+            return ['status' => 'failed', 'job_id' => 0];
+        }
+    }
+
+    /**
+     * Spend-to-date for a campaign, converted to naira.
+     *
+     * The gateway reports spend in its own currency; the wallet is naira.
+     * Returns null when no spend has been reported (never a fake zero).
+     */
+    public static function campaignSpendNgn(int $campaignId): ?float
+    {
+        if ($campaignId <= 0) {
+            return null;
+        }
+        try {
+            $row = db()->fetchOne(
+                "SELECT SUM(spend) AS total FROM campaign_metrics_daily WHERE campaign_id = ?",
+                [$campaignId]
+            );
+            if ($row === null || $row['total'] === null) {
+                return null;
+            }
+            return round((float)$row['total'] * money_ngn_per_usd_rate(), 2);
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
      * Re-queue failed jobs (e.g. from sandbox-simulation holds) so a
      * configured live API key picks them up on the next worker pass.
      *
@@ -509,14 +662,29 @@ class AsyncQueue
         // The platform currency is NGN; the ad gateway bills in its own
         // currency — convert at THIS boundary only (admin-tunable rate).
         $budgetNgn = (float)($campaign['budget_amount'] ?? 0);
+        $budgetType = RateSheet::normalizeBudgetType((string)($campaign['budget_type'] ?? 'daily'));
         $budgetGateway = round($budgetNgn / money_ngn_per_usd_rate(), 2);
+
+        // The network's own minimum is enforced here: a tiny naira budget
+        // must NOT be rounded up to $10/day behind the user's back.
+        if ($budgetGateway <= 0) {
+            throw new \RuntimeException('The campaign budget converts to zero in the ad network currency — launch refused (nothing was spent).');
+        }
+        if ($budgetType === 'daily' && $budgetGateway < 1.0) {
+            throw new \RuntimeException('The daily budget converts to $' . number_format($budgetGateway, 2)
+                . ' in the ad network currency — below the network minimum of $1. Launch refused (nothing was spent).');
+        }
 
         $res = ThirdPartyGateway::launchPaidCampaign([
             'ad_account_id'      => $adAccountId,
             'platforms'          => $platforms,
             'title'              => (string)($campaign['campaign_name'] ?? 'Adsbooster Campaign'),
             'objective'          => (string)($campaign['objective'] ?? 'conversions'),
-            'budget_amount'      => $budgetGateway > 0 ? $budgetGateway : 10,
+            'budget_amount'      => $budgetGateway,
+            // The budget STRUCTURE must reach the gateway: a lifetime budget
+            // sent as 'daily' would turn a ₦30,000 lifetime commitment into
+            // a $19.35 *daily* budget.
+            'budget_type'        => $budgetType,
             'headline'           => (string)($campaign['headline'] ?? ''),
             'primary_text'       => (string)($campaign['primary_text'] ?? ''),
             'destination_url'    => (string)($campaign['destination_url'] ?? ''),
@@ -539,25 +707,63 @@ class AsyncQueue
             // (A sandbox hold is NOT a rejection: the campaign stays
             // retryable there, so the wallet must wait for a live key.)
             if (empty($spec['credits_refunded_at'])) {
-                // launch_fee_ngn is the exact debit recorded at creation (₦).
-                // Legacy rows fall back to the budget-derived amount, also ₦.
-                $fee = (float)($spec['launch_fee_ngn'] ?? (((string)($campaign['budget_type'] ?? 'daily') === 'lifetime')
-                    ? (float)($campaign['budget_amount'] ?? 0)
-                    : ((float)($campaign['budget_amount'] ?? 0) * 30)));
-                if ($fee > 0) {
-                    try {
-                        db()->query("UPDATE users SET ad_credits = ad_credits + ? WHERE id = ?", [$fee, (int)$campaign['user_id']]);
-                        $spec['credits_refunded_at'] = date('c');
-                        $spec['credits_refunded_ngn'] = $fee;
+                try {
+                    // Lock order is always WALLET → CAMPAIGN (the same order
+                    // the launcher, the API and the edit page use), so a
+                    // concurrent edit can never deadlock this refund.
+                    db()->query("BEGIN");
+                    $campaignUserId = (int)($campaign['user_id'] ?? 0);
+                    db()->fetchOne("SELECT id FROM users WHERE id = ? FOR UPDATE", [$campaignUserId]);
+                    $locked = db()->fetchOne(
+                        "SELECT id, budget_amount, budget_type, targeting_spec
+                           FROM ad_campaigns WHERE id = ? FOR UPDATE",
+                        [$campaignId]
+                    );
+                    $lockedSpec = $locked ? (json_decode((string)($locked['targeting_spec'] ?? '{}'), true) ?: []) : [];
+                    if (!empty($lockedSpec['credits_refunded_at'])) {
+                        db()->query("COMMIT");
+                        $failReason .= ' The launch fee was already refunded.';
+                        $spec = $lockedSpec;
+                    } else {
+                        // The fee is read from the LOCKED row: a pending budget
+                        // edit may have changed the real debit since the
+                        // campaign was read at the top of this handler, and a
+                        // stale amount would refund the wrong sum.
+                        $fee = (float)($lockedSpec['launch_fee_ngn'] ?? RateSheet::committedCampaignCost(
+                            (float)($locked['budget_amount'] ?? 0),
+                            (string)($locked['budget_type'] ?? 'daily'),
+                            (int)($lockedSpec['campaign_days'] ?? 30)
+                        ));
+                        if ($fee > 0) {
+                            db()->query(
+                                "UPDATE users SET ad_credits = ad_credits + ? WHERE id = ?",
+                                [$fee, $campaignUserId]
+                            );
+                        }
+                        $lockedSpec['credits_refunded_at']   = date('c');
+                        $lockedSpec['credits_refunded_ngn'] = $fee;
                         db()->update('ad_campaigns', [
-                            'status'        => 'failed',
-                            'targeting_spec'=> json_encode($spec),
+                            'status'         => 'failed',
+                            'targeting_spec' => json_encode($lockedSpec),
                         ], 'id = ?', [$campaignId]);
-                        $failReason .= " ₦" . number_format($fee, 2) . " in ad credits has been refunded.";
-                        $log("[Worker] Campaign #{$campaignId} launch rejected — ₦{$fee} ad credits refunded.");
-                    } catch (\Throwable $refundErr) {
-                        error_log('Ad-credit refund failed for campaign ' . $campaignId . ': ' . $refundErr->getMessage());
+                        db()->query("COMMIT");
+                        // Keep the in-memory copy in step with the row: the
+                        // notification write below must NOT overwrite the
+                        // refund marker with a stale snapshot (that would let
+                        // a retry refund the wallet twice).
+                        $spec = $lockedSpec;
+                        if ($fee > 0) {
+                            $failReason .= " ₦" . number_format($fee, 2) . " in ad credits has been refunded.";
+                            $log("[Worker] Campaign #{$campaignId} launch rejected — ₦{$fee} ad credits refunded.");
+                        }
                     }
+                } catch (\Throwable $refundErr) {
+                    try {
+                        db()->query("ROLLBACK");
+                    } catch (\Throwable $ignoreRollback) {
+                        // No open transaction — nothing to undo.
+                    }
+                    error_log('Ad-credit refund failed for campaign ' . $campaignId . ': ' . $refundErr->getMessage());
                 }
             }
         }
@@ -572,8 +778,22 @@ class AsyncQueue
                         'link'          => (defined('BASE_URL') ? BASE_URL : '') . '/create-ad',
                         'time'          => date('c'),
                     ]);
-                    $spec['failure_notified_at'] = date('c');
-                    db()->update('ad_campaigns', ['targeting_spec' => json_encode($spec)], 'id = ?', [$campaignId]);
+                    // Merge the marker into the CURRENT row, never into a
+                    // stale snapshot: overwriting the spec blindly would
+                    // erase the refund marker (and any budget edit that
+                    // landed in the meantime).
+                    $current = db()->fetchOne(
+                        "SELECT targeting_spec FROM ad_campaigns WHERE id = ?",
+                        [$campaignId]
+                    );
+                    $currentSpec = $current
+                        ? (json_decode((string)($current['targeting_spec'] ?? '{}'), true) ?: [])
+                        : $spec;
+                    if (empty($currentSpec['failure_notified_at'])) {
+                        $currentSpec['failure_notified_at'] = date('c');
+                        db()->update('ad_campaigns', ['targeting_spec' => json_encode($currentSpec)], 'id = ?', [$campaignId]);
+                    }
+                    $spec = $currentSpec;
                 }
             } catch (\Throwable $mailErr) {
                 error_log('Ad-failed email failed: ' . $mailErr->getMessage());
@@ -702,15 +922,34 @@ class AsyncQueue
         $spec = json_decode((string)($campaign['targeting_spec'] ?? '{}'), true) ?: [];
         $campaignDays = max(1, min(365, (int)($payload['campaign_days'] ?? ($spec['campaign_days'] ?? 30))));
 
-        // The wallet is the spend ceiling: a daily budget commits daily ×
-        // timeline days, a lifetime budget commits its full amount.
-        $oldCommitted = RateSheet::committedCampaignCost(
-            (float)($campaign['budget_amount'] ?? 0),
-            (string)($campaign['budget_type'] ?? 'daily'),
-            $campaignDays
+        // The wallet is the spend ceiling. The delta is computed from the
+        // REMAINING commitment, not the original timeline: the elapsed days
+        // were already paced (and paid for) at the old daily amount.
+        //
+        // Spend-to-date matters whenever EITHER side of the change is a
+        // lifetime budget (a lifetime → daily conversion must be priced on
+        // the unspent remainder, not on the original lifetime amount). It is
+        // loaded for every live campaign so the worker computes exactly the
+        // same delta as the API and the edit page.
+        $spentNgn = !empty($campaign['zernio_campaign_id'])
+            ? self::campaignSpendNgn($campaignId)
+            : null;
+        $change = RateSheet::budgetChangeDelta(
+            $campaign,
+            $spec,
+            $newBudgetNgn,
+            $newBudgetType,
+            $campaignDays,
+            $spentNgn
         );
-        $newCommitted = RateSheet::committedCampaignCost($newBudgetNgn, $newBudgetType, $campaignDays);
-        $walletDelta = round($newCommitted - $oldCommitted, 2);
+
+        if ($change['expired']) {
+            throw new \RuntimeException('The prepaid commitment for this campaign has ended, so its budget can no longer be changed. Start a new campaign to spend more.');
+        }
+
+        $walletDelta = (float)$change['delta_ngn'];
+        $newCommitted = (float)$change['new_remaining_ngn'];
+        $remainingDays = (int)$change['remaining_days'];
 
         // A budget increase is only applied when the ad credits already cover
         // it. Checked BEFORE the gateway call so the live campaign can never
@@ -725,10 +964,16 @@ class AsyncQueue
             }
         }
 
+        $oldBudgetType = RateSheet::normalizeBudgetType((string)($campaign['budget_type'] ?? 'daily'));
+        $oldBudgetGateway = round((float)($campaign['budget_amount'] ?? 0) / money_ngn_per_usd_rate(), 2);
         $newBudgetGateway = round($newBudgetNgn / money_ngn_per_usd_rate(), 2);
+        if ($newBudgetGateway <= 0) {
+            throw new \RuntimeException('The new budget converts to zero in the ad network currency — change refused.');
+        }
+
         $res = ThirdPartyGateway::setCampaignBudget(
             $zernioId,
-            $newBudgetGateway > 0 ? $newBudgetGateway : 10,
+            $newBudgetGateway,
             $newBudgetType
         );
 
@@ -742,8 +987,17 @@ class AsyncQueue
 
         // Local budget persists only on gateway confirmation (Zernio holds
         // the live spend — the local row follows in ₦, never leads).
-        $spec['launch_fee_ngn']   = $newCommitted;
-        $spec['daily_budget_ngn'] = RateSheet::dailyBudget($newCommitted, $campaignDays);
+        // The commitment + pacing record comes from the SAME definition the
+        // launcher, the API and the edit page use.
+        $commitmentStartedAt = $spec['commitment_started_at'] ?? date('Y-m-d H:i:s');
+        $spec = array_merge($spec, RateSheet::commitmentSpec(
+            $newBudgetNgn,
+            $newBudgetType,
+            $campaignDays,
+            $commitmentStartedAt,
+            $newCommitted
+        ));
+        $spec['budget_remaining_days'] = $remainingDays;
 
         if ($changeToken !== '' && (string)($spec['budget_wallet_synced_token'] ?? '') !== $changeToken) {
             // The wallet adjustment and the local row move together: a retry
@@ -759,12 +1013,11 @@ class AsyncQueue
                     if ($affected < 1) {
                         // The wallet lost the race between the pre-flight
                         // check and this debit. The gateway already holds
-                        // the new budget, so the local row follows it and the
-                        // shortfall is recorded for reconciliation — never
-                        // silently ignored.
-                        $spec['wallet_shortfall_ngn'] = $walletDelta;
-                        error_log('Ad-credit shortfall on campaign ' . $campaignId . ': ₦' . number_format($walletDelta, 2)
-                            . ' could not be debited after the gateway confirmed the new budget.');
+                        // the new budget, so the gateway is restored to the
+                        // old budget and the local row is left untouched —
+                        // an unfunded campaign must never run ahead of the
+                        // money behind it.
+                        throw new \RuntimeException('wallet-debit-failed');
                     }
                 } elseif ($walletDelta < 0) {
                     db()->query(
@@ -786,6 +1039,60 @@ class AsyncQueue
                     db()->query("ROLLBACK");
                 } catch (\Throwable $ignoreRollback) {
                     // No open transaction — nothing to undo.
+                }
+                if ($walletErr->getMessage() === 'wallet-debit-failed') {
+                    // Compensate the gateway: put the campaign back on the
+                    // budget the wallet can actually fund. The compensation
+                    // is VERIFIED — a gateway that answers with an error (or
+                    // from its sandbox) has NOT been restored, and that must
+                    // never be reported as a successful rollback.
+                    $compensated = false;
+                    $compensateError = '';
+                    try {
+                        $compensation = ThirdPartyGateway::setCampaignBudget(
+                            $zernioId,
+                            $oldBudgetGateway > 0 ? $oldBudgetGateway : 1,
+                            $oldBudgetType
+                        );
+                        $compensated = !empty($compensation['success'])
+                            && empty($compensation['data']['simulated']);
+                        if (!$compensated) {
+                            $compensateError = (string)($compensation['error']
+                                ?? ('HTTP ' . (int)($compensation['status_code'] ?? 0)));
+                            if (!empty($compensation['data']['simulated'])) {
+                                $compensateError = 'the ad network answered from its sandbox';
+                            }
+                        }
+                    } catch (\Throwable $compensateErr) {
+                        $compensateError = $compensateErr->getMessage();
+                    }
+
+                    if (!$compensated) {
+                        // The network may still be spending the unfunded
+                        // budget: record it on the campaign so reconciliation
+                        // can find it, and tell the user the truth.
+                        $reconcileSpec = json_decode((string)($campaign['targeting_spec'] ?? '{}'), true) ?: [];
+                        $reconcileSpec['budget_reconciliation_required'] = [
+                            'requested_budget_ngn' => $newBudgetNgn,
+                            'requested_budget_type' => $newBudgetType,
+                            'wallet_delta_ngn'    => $walletDelta,
+                            'reason'              => 'wallet debit failed after the gateway confirmed the new budget',
+                            'compensation_error'  => $compensateError,
+                            'recorded_at'         => date('c'),
+                        ];
+                        db()->update('ad_campaigns', [
+                            'targeting_spec' => json_encode($reconcileSpec),
+                            'updated_at'     => date('Y-m-d H:i:s'),
+                        ], 'id = ?', [$campaignId]);
+                        error_log('Budget compensation failed for campaign ' . $campaignId . ': ' . $compensateError);
+                        throw new \RuntimeException(
+                            'The wallet could not cover the new budget and the ad network could not be restored to the previous budget'
+                            . ($compensateError !== '' ? ' (' . $compensateError . ')' : '')
+                            . '. Your wallet was not charged, but the live campaign needs manual reconciliation — support has been notified.'
+                        );
+                    }
+
+                    throw new \RuntimeException('The wallet could not cover the new budget, so the ad network was restored to the previous budget and your wallet was not charged.');
                 }
                 throw $walletErr;
             }

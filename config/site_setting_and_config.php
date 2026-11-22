@@ -216,6 +216,36 @@ if (file_exists(ROOT_PATH . '/vendor/autoload.php')) {
 require_once ROOT_PATH . '/config/db.php';
 
 // ============================================================
+// Local credential overrides (config/keys.local.php)
+// ============================================================
+// `keys.local.php` is git-ignored, blocked by .htaccess and holds the
+// machine-local credentials. It is loaded BEFORE config/apikeys.php so a
+// local override actually WINS: apikeys.php defines its constants with
+// `defined(...) or define(...)`, so a key that is already defined here is
+// never replaced by the committed value. Loading it afterwards (as
+// apikeys.php itself does) meant the local file could only ever fill a
+// BLANK constant — the gateway keys it defines were always committed
+// values, which is exactly how a stale key reached production.
+if (!defined('ADSBOOSTER_KEYS_LOCAL_LOADED')) {
+    define('ADSBOOSTER_KEYS_LOCAL_LOADED', true);
+    $__adsboosterLocalKeys = ROOT_PATH . '/config/keys.local.php';
+    if (is_readable($__adsboosterLocalKeys)) {
+        /** @var array<string,string> $__adsboosterLocal */
+        $__adsboosterLocal = (static function () use ($__adsboosterLocalKeys): array {
+            $values = (static function () use ($__adsboosterLocalKeys) { return require $__adsboosterLocalKeys; })();
+            return is_array($values) ? $values : [];
+        })();
+        foreach ($__adsboosterLocal as $__adsboosterKey => $__adsboosterValue) {
+            if (is_string($__adsboosterValue) && $__adsboosterValue !== '' && !defined($__adsboosterKey)) {
+                define($__adsboosterKey, $__adsboosterValue);
+            }
+        }
+        unset($__adsboosterLocal, $__adsboosterKey, $__adsboosterValue);
+    }
+    unset($__adsboosterLocalKeys);
+}
+
+// ============================================================
 // Central API keys store (constants + api_key() helper)
 // ============================================================
 require_once ROOT_PATH . '/config/apikeys.php';

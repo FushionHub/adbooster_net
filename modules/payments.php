@@ -592,21 +592,32 @@ class PaymentProcessor
     public static function completeTransaction(int $transactionId): bool
     {
         try {
+            // The row is LOCKED for the whole completion. Two concurrent
+            // webhook/callback requests (or a webhook plus the browser
+            // callback) must not both credit the wallet: the second one
+            // blocks on the lock, then sees the 'successful' status and
+            // returns without crediting anything.
+            db()->query("BEGIN");
+
             $transaction = db()->fetchOne(
-                "SELECT id, user_id, amount, currency, type, status, metadata FROM transactions WHERE id = ?",
+                "SELECT id, user_id, amount, currency, type, status, metadata
+                   FROM transactions WHERE id = ? FOR UPDATE",
                 [$transactionId]
             );
 
             if ($transaction === null) {
+                db()->query("ROLLBACK");
                 error_log("Transaction not found: {$transactionId}");
                 return false;
             }
 
             if ($transaction['status'] === 'successful') {
-                return true; // Already completed
+                db()->query("COMMIT");
+                return true; // Already completed — idempotent no-op.
             }
 
             if ($transaction['status'] !== 'pending') {
+                db()->query("ROLLBACK");
                 error_log("Transaction {$transactionId} is in unexpected status: {$transaction['status']}");
                 return false;
             }
@@ -647,13 +658,19 @@ class PaymentProcessor
             }
             $aiCreditsPerUsd = 100; // 100 AI credits per $1-equivalent — matches the billing UI
 
-            db()->query("BEGIN");
-
-            // Mark transaction as paid
-            db()->update('transactions', [
-                'status'     => 'successful',
-                'updated_at' => date('Y-m-d H:i:s'),
-            ], 'id = ?', [$transactionId]);
+            // Claim the transaction: exactly one caller can flip it to
+            // 'successful', and the claim happens INSIDE the lock, so the
+            // credit that follows can never run twice.
+            $claimed = db()->query(
+                "UPDATE transactions
+                    SET status = 'successful', updated_at = ?
+                  WHERE id = ? AND status = 'pending'",
+                [date('Y-m-d H:i:s'), $transactionId]
+            )->rowCount();
+            if ($claimed !== 1) {
+                db()->query("ROLLBACK");
+                return false;
+            }
 
             // Credit the matching balance / assign plan
             $creditNote = '';
