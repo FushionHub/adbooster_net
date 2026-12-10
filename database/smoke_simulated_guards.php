@@ -1,0 +1,83 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * CLI-only smoke test: SIMULATED-DATA GUARDS on gateway verification paths.
+ *
+ * Companion to smoke_gateways.php. Forces placeholder gateway keys so every
+ * gateway answer is a sandbox simulation, then asserts that the two functions
+ * the OAuth callbacks rely on for persistence REFUSE simulated payloads
+ * (fail-closed) instead of returning fabricated account ids:
+ *
+ *   1. verifyBundleAccount()  — used by all FOUR callback handlers
+ *      (social-connect.php + onboarding.php, bundle_social + zernio … for the
+ *      Bundle.social journeys). Pre-guard this returned success=true with a
+ *      sandbox id, which the callbacks stored as a REAL connected account.
+ *   2. zernioListAccounts()   — used by the Zernio ad-account callbacks; a
+ *      simulated answer must surface as "no verified accounts".
+ *
+ * Run:  php database/smoke_simulated_guards.php
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('Forbidden: smoke_simulated_guards is CLI-only.');
+}
+
+// Placeholder keys BEFORE the bootstrap: apikeys.php defines its constants
+// with `defined(...) or define(...)`, so these pre-defined values win and
+// the gateway is guaranteed to run in sandbox mode regardless of what live
+// keys exist in site_settings / keys.local.php.
+define('BUNDLE_SOCIAL_API_KEY', 'YOUR_EXAMPLE_BUNDLE_KEY');
+define('ZERNIO_API_KEY', 'YOUR_EXAMPLE_ZERNIO_KEY');
+
+require_once __DIR__ . '/../config/site_setting_and_config.php';
+require_once __DIR__ . '/../modules/ThirdPartyGateway.php';
+
+$pass = 0;
+$fail = 0;
+
+function check(string $name, bool $ok, string $extra = ''): void
+{
+    global $pass, $fail;
+    if ($ok) {
+        $pass++;
+        echo "  [PASS] {$name}" . ($extra !== '' ? " — {$extra}" : '') . PHP_EOL;
+    } else {
+        $fail++;
+        echo "  [FAIL] {$name}" . ($extra !== '' ? " — {$extra}" : '') . PHP_EOL;
+    }
+}
+
+echo '== Simulated-data guards (placeholder-key sandbox) ==' . PHP_EOL;
+
+check('Gateway in sandbox mode (bundle_social)', ThirdPartyGateway::isSandboxMode('bundle_social'));
+check('Gateway in sandbox mode (zernio)', ThirdPartyGateway::isSandboxMode('zernio'));
+
+// 1. Persistence-verification path for the Bundle.social OAuth callbacks.
+$v = ThirdPartyGateway::verifyBundleAccount('FACEBOOK');
+check(
+    'verifyBundleAccount refuses simulated payload (fail-closed)',
+    empty($v['success']) && str_contains((string)($v['error'] ?? ''), 'sandbox'),
+    json_encode($v, JSON_UNESCAPED_SLASHES)
+);
+
+// 2. Zernio account listing consumed by the ad-account callbacks: a
+//    simulated answer must never surface as a list of "verified" accounts.
+$accounts = ThirdPartyGateway::zernioListAccounts();
+check('zernioListAccounts returns no simulated accounts', $accounts === [], json_encode($accounts));
+
+// 3. The raw sandbox envelope must carry the simulated flag (the guard's
+//    premise — if the envelope ever stops being flagged, guard #1 breaks
+//    silently, so pin the contract here).
+$res = ThirdPartyGateway::makeRequest('bundle_social', 'social-account/by-type', 'GET', [], [
+    'query' => ['type' => 'FACEBOOK', 'teamId' => 'sim'],
+]);
+check(
+    'Sandbox envelope is flagged simulated => true',
+    !empty($res['data']['simulated']),
+    json_encode($res['data'] ?? null)
+);
+
+echo PHP_EOL . "Result: {$pass} passed, {$fail} failed." . PHP_EOL;
+exit($fail === 0 ? 0 : 1);

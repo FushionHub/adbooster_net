@@ -109,6 +109,11 @@ class GoogleAuth
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
         ]);
+        // Same CA-bundle treatment every other gateway cURL gets — without it
+        // the TLS handshake silently fails on hosts without a system bundle.
+        if (function_exists('ca_curl_setopt')) {
+            ca_curl_setopt($ch);
+        }
         $response = curl_exec($ch);
         curl_close($ch);
 
@@ -132,6 +137,9 @@ class GoogleAuth
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
         ]);
+        if (function_exists('ca_curl_setopt')) {
+            ca_curl_setopt($ch);
+        }
         $response = curl_exec($ch);
         curl_close($ch);
 

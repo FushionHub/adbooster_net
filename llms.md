@@ -1,6 +1,6 @@
 # Adsbooster.net
 
-> Adsbooster.net is an all-in-one advertising automation platform for businesses, creators and agencies. Launch paid campaigns across Meta (Facebook & Instagram), TikTok, Google Ads and Snapchat; publish organic social posts to every connected profile; generate AI UGC ad creatives; track conversions server-side; and list your business in a verified directory and marketplace — from one dashboard, one API key and one SDK.
+> Adsbooster.net is an all-in-one advertising automation platform for businesses, creators and agencies. Launch paid campaigns across Meta (Facebook & Instagram), TikTok, Google Ads and Snapchat; publish organic social posts to every connected profile; track conversions server-side; and list your business in a verified directory and marketplace — from one dashboard, one API key and one SDK.
 
 ## Docs
 
@@ -12,7 +12,6 @@
 
 - [Create Ad](https://adsbooster.net/create-ad): build and launch a multi-network paid campaign.
 - [Post Creator](https://adsbooster.net/post-creator): compose and schedule organic social posts.
-- [Image Studio](https://adsbooster.net/ugc-generator): AI UGC creative generator with aspect-ratio presets.
 - [Audience Builder](https://adsbooster.net/audience-builder): demographic and interest targeting cohorts.
 - [A/B Creative Testing](https://adsbooster.net/ab-test): split-test up to four creative variants.
 - [Content Calendar](https://adsbooster.net/calendar): visual scheduling calendar.

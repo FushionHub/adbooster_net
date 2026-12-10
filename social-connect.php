@@ -72,7 +72,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
         set_flash('error', "Platform '{$platform}' is not supported by the Bundle.social gateway.");
         redirect(url('social-connect'));
     }
-    $verified = ThirdPartyGateway::verifyBundleAccount($bundleType);
+    $verified = ThirdPartyGateway::verifyBundleAccount($bundleType, $userId);
     if (empty($verified['success'])) {
         set_flash('error', 'The ' . ucfirst((string)$platform) . ' connection could not be verified with Bundle.social (' . ($verified['error'] ?? 'no connected account found') . '). Complete the authorization on the provider site and try again.');
         redirect(url('social-connect'));

@@ -162,14 +162,7 @@ $checks = [];
 // Remote hosts are probed together first so a slow CDN cannot serialise
 // the page. Local checks are instantaneous and run afterwards.
 $groqKey   = function_exists('api_key') ? api_key('GROQ_API_KEY', 'groq_api_key', '') : '';
-$geminiKey = function_exists('api_key') ? api_key('GEMINI_API_KEY', 'gemini_api_key', '') : '';
 $remoteUrls = [];
-if ($geminiKey !== '') {
-    // Authenticated list call — proves generativelanguage.googleapis.com is
-    // reachable and the configured Nano Banana / Veo key is accepted.
-    $remoteUrls['image_cdn'] = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key='
-        . urlencode($geminiKey);
-}
 if ($groqKey !== '') {
     $remoteUrls['ai_script'] = 'https://api.groq.com/openai/v1/models';
 }
@@ -215,18 +208,13 @@ $checks[] = probe('cache', 'Cache & rate-limit store', 'Core', function () {
     return [is_writable($dir), 'writable'];
 });
 
-// 5. Google image generation (Nano Banana 2) used by the studios.
-$checks[] = probe('image_cdn', 'Image generation (Gemini)', 'AI', function () use ($remote, $geminiKey) {
-    if ($geminiKey === '') {
+// 5. NVIDIA NIM text fallback used by the AI optimization features.
+$nvidiaKey = function_exists('api_key') ? api_key('NVIDIA_API_KEY', 'nvidia_api_key', '') : '';
+$checks[] = probe('ai_nvidia', 'AI fallback model (NVIDIA NIM)', 'AI', function () use ($nvidiaKey) {
+    if ($nvidiaKey === '') {
         return [true, 'not configured on this node'];
     }
-    $r = $remote['image_cdn'] ?? ['ok' => false, 'note' => 'probe not run'];
-    // multiPing counts any non-5xx as "up"; an auth rejection is a real
-    // failure for this check because the key is what the studios need.
-    if (str_contains($r['note'], 'HTTP 401') || str_contains($r['note'], 'HTTP 403')) {
-        return [false, 'API key rejected (' . $r['note'] . ')'];
-    }
-    return [$r['ok'], $r['note']];
+    return [true, 'key configured'];
 });
 
 // 6. Script-writing model.
@@ -566,8 +554,8 @@ require_once __DIR__ . '/includes/app_header.php';
     <?php endif; ?>
 
     <?php $u = $uptime[$c['key']] ?? null; ?>
-    <div style="background:#0d1524;border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:16px 18px;margin-bottom:10px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
-      <span style="width:10px;height:10px;border-radius:50%;background:<?= $c['ok'] ? '#4ade80' : '#f87171' ?>;flex-shrink:0;box-shadow:0 0 10px <?= $c['ok'] ? 'rgba(74,222,128,.7)' : 'rgba(248,113,113,.7)' ?>;"></span>
+    <div class="ui-reveal" style="background:#0d1524;border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:16px 18px;margin-bottom:10px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+      <span style="width:10px;height:10px;border-radius:50%;background:<?= $c['ok'] ? '#4ade80' : '#f87171' ?>;flex-shrink:0;box-shadow:0 0 8px <?= $c['ok'] ? 'rgba(74,222,128,.55)' : 'rgba(248,113,113,.55)' ?>;"></span>
       <div style="flex:1;min-width:200px;">
         <div style="color:#fff;font-weight:700;font-size:14.5px;"><?= e($c['label']) ?></div>
         <div style="color:#64748b;font-size:12.5px;margin-top:2px;">
@@ -584,9 +572,12 @@ require_once __DIR__ . '/includes/app_header.php';
           <?php endforeach; ?>
         </div>
       </div>
-      <div style="text-align:right;min-width:120px;">
+      <div style="text-align:right;min-width:140px;">
         <div style="color:<?= $c['ok'] ? '#4ade80' : '#f87171' ?>;font-weight:700;font-size:14px;"><?= $c['ok'] ? 'Operational' : 'Failing' ?></div>
         <div style="color:#64748b;font-size:12px;"><?= (int)$c['ms'] ?> ms<?= $c['note'] !== '' ? ' · ' . e(mb_substr($c['note'], 0, 60)) : '' ?></div>
+        <div class="ui-status-latency" style="margin-top:7px;" role="presentation">
+          <i style="--ui-pct: <?= max(6, (int)round(100 - min((int)$c['ms'], 900) / 9)) ?>%; background: <?= $c['ok'] ? 'var(--ui-ok, #4ade80)' : 'var(--ui-danger, #f87171)' ?>;"></i>
+        </div>
       </div>
     </div>
   <?php endforeach; ?>

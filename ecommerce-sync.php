@@ -73,7 +73,7 @@ require_once __DIR__ . '/includes/app_header.php';
           <span class="pill on"><i class="ph ph-sparkle"></i> Live Firecrawl product scrape</span>
         </div>
         <h2 class="h3 fw-bold mb-1">Shopify &amp; WooCommerce 1-Click Sync</h2>
-        <p class="text-secondary mb-0" style="max-width:78ch">Paste your store URL — Firecrawl scrapes your real product catalog (titles, prices, images, reviews), then synthesizes 3 UGC creatives, 3 ad angles and a 14-day posting calendar in a single click.</p>
+        <p class="text-secondary mb-0" style="max-width:78ch">Paste your store URL — Firecrawl scrapes your real product catalog (titles, prices, images, reviews), then assembles product creatives, 3 ad angles and a 14-day posting calendar in a single click.</p>
       </div>
       <div class="pill-row">
         <button type="button" class="fl-act pri" data-bs-toggle="modal" data-bs-target="#modal-connect-store">
@@ -162,7 +162,7 @@ require_once __DIR__ . '/includes/app_header.php';
               <i class="ph ph-sparkle"></i> 1-Click campaign auto-pack
             </button>
           </form>
-          <a href="<?= url('ugc-video-studio') ?>" style="text-align:center"><i class="ph ph-video-camera"></i> Generate AI video ad</a>
+          
         </div>
       </div>
       <?php endforeach; ?>
@@ -176,7 +176,7 @@ require_once __DIR__ . '/includes/app_header.php';
       <div class="fl-stagehead">
         <div class="t"><i class="ph ph-lightning" style="color:var(--accent,#c8ff00)"></i> Auto-pack: <?= e($latestPack['product']['product_title']) ?></div>
         <div class="pill-row">
-          <a href="<?= url('ugc-video-studio') ?>" class="fl-act"><i class="ph ph-video-camera"></i> Create video ad</a>
+          
           <a href="<?= url('post-creator') ?>" class="fl-act pri"><i class="ph ph-calendar-plus"></i> Schedule all 14 posts</a>
         </div>
       </div>
@@ -184,7 +184,7 @@ require_once __DIR__ . '/includes/app_header.php';
       <div class="fl-shell" style="grid-template-columns:1fr">
         <!-- Step 1 -->
         <div class="fl-panel" style="max-height:none">
-          <div class="fl-lbl"><span class="step">1</span> AI UGC visual assets</div>
+          <div class="fl-lbl"><span class="step">1</span> Product visual assets</div>
           <div class="fl-lib">
             <?php foreach ($latestPack['ugc_images'] as $img): ?>
             <div class="fl-card">

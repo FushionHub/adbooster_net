@@ -46,6 +46,7 @@ try {
     );
 
     $queued = 0;
+    $failed = 0;
     $rows   = [];
 
     foreach ($posts as $post) {
@@ -55,25 +56,34 @@ try {
             $queued++;
             $rows[] = $jobId;
         } else {
+            $failed++;
             error_log("publish_scheduled_posts: queue insert failed for post {$postId}");
         }
     }
 
     $note = sprintf(
-        'Found %d due post(s). Queued %d bundle_publish_post job(s) (worker executes them: %s).',
+        'Found %d due post(s). Queued %d bundle_publish_post job(s) (%d queue insert(s) failed) (worker executes them: %s).',
         count($posts),
         $queued,
+        $failed,
         implode(',', array_slice($rows, 0, 12))
     );
 
+    // Exit contract for the scheduler/monitoring:
+    //   0 = success (nothing due, or every due post queued)
+    //   1 = partial failure (some queue inserts failed — the next run
+    //       re-claims the un-queued posts, they stay 'scheduled')
+    //   2 = complete failure (uncaught exception)
+    $exitCode = ($failed === 0) ? 0 : ($queued > 0 ? 1 : 2);
+
     db()->update('cron_run_logs', [
         'finished_at' => date('Y-m-d H:i:s'),
-        'status'      => $queued === 0 && $posts ? 'failed' : 'success',
+        'status'      => $failed === 0 ? 'success' : ($queued > 0 ? 'partial' : 'failed'),
         'notes'       => $note,
     ], 'id = ?', [$logId]);
 
     echo "publish_scheduled_posts: {$note}\n";
-    exit($queued === 0 && $posts ? 1 : 0);
+    exit($exitCode);
 } catch (\Throwable $e) {
     error_log('publish_scheduled_posts: ' . $e->getMessage());
     if ($logId !== null) {
@@ -86,5 +96,5 @@ try {
         } catch (\Throwable $ignore) {}
     }
     echo 'publish_scheduled_posts failed: ' . $e->getMessage() . PHP_EOL;
-    exit(1);
+    exit(2);
 }

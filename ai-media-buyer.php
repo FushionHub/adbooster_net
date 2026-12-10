@@ -228,8 +228,8 @@ require_once __DIR__ . '/includes/app_header.php';
                 </div>
                 <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
                   <span class="pill <?= $pillClass ?>" style="font-size:11px"><?= e($fatigue['risk_level']) ?></span>
-                  <a href="<?= url('ugc-video-studio') ?>" class="fl-act" style="padding:5px 11px;font-size:11.5px">
-                    <i class="ph ph-arrows-clockwise"></i> AI refresh
+                  <a href="<?= url('create-ad') ?>" class="fl-act" style="padding:5px 11px;font-size:11.5px">
+                    <i class="ph ph-arrows-clockwise"></i> Refresh creative
                   </a>
                 </div>
               </div>

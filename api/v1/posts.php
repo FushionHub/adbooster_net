@@ -67,7 +67,15 @@ function handleListPosts(int $userId, ?int $postId): void
         $params[] = $status;
     }
 
-    $total = db()->count('scheduled_posts', 'user_id = ?' . ($status !== null ? " AND status = '" . $status . "'" : ''), [$userId]);
+    // Parameterized even though $status is allowlisted — the count must stay
+    // safe under the same rules as the list query, forever.
+    $countWhere  = 'user_id = ?';
+    $countParams = [$userId];
+    if ($status !== null) {
+        $countWhere .= ' AND status = ?';
+        $countParams[] = $status;
+    }
+    $total = db()->count('scheduled_posts', $countWhere, $countParams);
 
     $sql .= " ORDER BY scheduled_time DESC LIMIT {$limit} OFFSET {$offset}";
     $posts = db()->fetchAll($sql, $params);

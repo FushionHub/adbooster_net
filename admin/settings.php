@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../includes/admin_guard.php';
 require_once __DIR__ . '/../config/site_setting_and_config.php';
 require_once __DIR__ . '/../modules/payment_gateways.php';
+require_once __DIR__ . '/../modules/ThirdPartyGateway.php';
 
 $gatewayConfigs    = PaymentGateways::all();
 $activeGatewayKeys = PaymentGateways::enabled();
@@ -15,8 +16,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $settings = $_POST['settings'] ?? [];
         if (is_array($settings)) {
+            // SECURITY: gateway and payment credentials are deliberately NOT
+            // settable from the browser. They live in config/keys.local.php or
+            // environment variables (see config/apikeys.php) — an admin-panel
+            // form must never become a way to read or replace live keys.
+            $blockedPrefixes = ['bundle_social_', 'zernio_', 'paystack_', 'flutterwave_'];
+
             foreach ($settings as $key => $val) {
+                $key = trim((string)$key);
                 $val = trim((string)$val);
+                if ($key === '') {
+                    continue;
+                }
+                $blocked = false;
+                foreach ($blockedPrefixes as $bp) {
+                    if (str_starts_with($key, $bp)) {
+                        $blocked = true; // silently ignore — the fields no longer exist in the UI
+                        break;
+                    }
+                }
+                if ($blocked) {
+                    continue;
+                }
+
                 // Check if key exists
                 $exists = db()->fetchOne("SELECT setting_key FROM site_settings WHERE setting_key=?", [$key]);
                 if ($exists) {
@@ -24,9 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     // Determine group
                     $group = 'general';
-                    if (str_contains($key, 'paystack') || str_contains($key, 'flutterwave')) $group = 'payment';
-                    elseif (str_contains($key, 'bundle_social') || str_contains($key, 'zernio')) $group = 'gateways';
-                    elseif (str_contains($key, 'groq') || str_contains($key, 'gemini') || str_contains($key, 'nvidia') || str_contains($key, 'firecrawl')) $group = 'ai';
+                    if (str_contains($key, 'groq') || str_contains($key, 'nvidia') || str_contains($key, 'firecrawl')) $group = 'ai';
                     elseif (str_contains($key, 'google')) $group = 'integrations';
                     elseif (str_contains($key, 'social_')) $group = 'social';
                     elseif (str_contains($key, 'referral') || str_contains($key, 'reward')) $group = 'referrals';
@@ -40,33 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            // Synchronize third_party_gateways table
-            try {
-                if (isset($settings['bundle_social_api_key']) || isset($settings['bundle_social_base_url'])) {
-                    $bKey = trim((string)($settings['bundle_social_api_key'] ?? ''));
-                    $bUrl = trim((string)($settings['bundle_social_base_url'] ?? 'https://api.bundle.social/v1'));
-                    db()->query(
-                        "INSERT INTO third_party_gateways (provider_key, api_key, base_url, is_active, updated_at) 
-                         VALUES ('bundle_social', ?, ?, 1, NOW()) 
-                         ON DUPLICATE KEY UPDATE api_key = VALUES(api_key), base_url = VALUES(base_url), updated_at = NOW()",
-                        [$bKey, $bUrl]
-                    );
-                }
-                if (isset($settings['zernio_api_key']) || isset($settings['zernio_base_url'])) {
-                    $zKey = trim((string)($settings['zernio_api_key'] ?? ''));
-                    $zUrl = trim((string)($settings['zernio_base_url'] ?? 'https://api.zernio.com/v1'));
-                    db()->query(
-                        "INSERT INTO third_party_gateways (provider_key, api_key, base_url, is_active, updated_at) 
-                         VALUES ('zernio', ?, ?, 1, NOW()) 
-                         ON DUPLICATE KEY UPDATE api_key = VALUES(api_key), base_url = VALUES(base_url), updated_at = NOW()",
-                        [$zKey, $zUrl]
-                    );
-                }
-            } catch (\Throwable $e) {
-                error_log("Failed to sync third_party_gateways table: " . $e->getMessage());
-            }
-
-            set_flash('success', 'Platform settings and integration keys saved successfully.');
+            set_flash('success', 'Platform settings saved.');
         }
     }
     redirect(url('admin/settings'));
@@ -141,8 +135,7 @@ require_once __DIR__ . '/sidebar.php';
                 
                 <div class="mb-3">
                     <label class="form-label-admin">Google Gemini API Key</label>
-                    <input type="password" name="settings[gemini_api_key]" class="form-control-admin w-100" value="<?= sval($currentSettings, 'gemini_api_key') ?>" placeholder="AIzaSy...">
-                    <small class="text-muted" style="font-size: 11px;">Powers Nano Banana 2 image generation (UGC Studio), Veo video rendering, and scene stills. Get a key at aistudio.google.com/apikey.</small>
+                    <small class="text-muted" style="font-size: 11px;">Powers AI text fallbacks. Get a key at aistudio.google.com/apikey.</small>
                 </div>
                 <div class="mb-3">
                     <label class="form-label-admin">Default Video Provider</label>
@@ -169,7 +162,7 @@ require_once __DIR__ . '/sidebar.php';
             </div>
         </div>
 
-        <!-- Payment Gateways -->
+        <!-- Payment Gateways (READ-ONLY: keys live server-side, never in the browser) -->
         <div class="col-lg-6">
             <div class="admin-card h-100">
                 <div class="d-flex align-items-center justify-content-between mb-3">
@@ -178,57 +171,24 @@ require_once __DIR__ . '/sidebar.php';
                         <?= empty($activeGatewayKeys) ? 'All offline' : count($activeGatewayKeys) . ' active' ?>
                     </span>
                 </div>
-
-                <div class="text-muted mb-3" style="font-size:.76rem;line-height:1.6;">
-                    A gateway is shown to customers only when its <strong>public key</strong> and
-                    <strong>secret key</strong> are both present. Save the keys below and the
-                    gateway activates immediately \u2014 no code change needed.
-                </div>
-
-                <?php foreach ($gatewayConfigs as $gwKey => $gw): ?>
-                    <?php $gwOn = !empty($gw['configured']); ?>
-                    <div style="border:1px solid var(--admin-border);border-radius:10px;padding:14px;margin-bottom:12px;">
-                        <div class="d-flex align-items-center justify-content-between mb-2">
-                            <strong style="color:#fff;font-size:.88rem;">
-                                <i class="ph <?= htmlspecialchars($gw['icon']) ?>"></i>
+                <p class="text-muted mb-3" style="font-size:.8rem;line-height:1.6;">
+                    Payment credentials are configured server-side only (config/keys.local.php or
+                    environment variables) and are intentionally not editable from the browser —
+                    the admin panel must never be a way to read or replace live payment keys.
+                    Rotate keys by updating the server file and redeploying.
+                </p>
+                <div style="border:1px solid var(--admin-border);border-radius:10px;overflow:hidden;">
+                    <?php foreach ($gatewayConfigs as $gwKey => $gw): ?>
+                        <?php $gwOn = !empty($gw['configured']); ?>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-bottom:1px solid var(--admin-border);background:rgba(255,255,255,0.015);">
+                            <span style="color:#e5e7eb;font-size:.85rem;">
+                                <i class="ph <?= htmlspecialchars($gw['icon']) ?> me-2" style="color:var(--admin-accent);"></i>
                                 <?= htmlspecialchars($gw['label']) ?>
-                            </strong>
-                            <span class="badge-status <?= $gwOn ? 'active' : 'draft' ?>">
-                                <?= $gwOn ? 'Active' : 'Disabled' ?>
                             </span>
+                            <span class="badge-status <?= $gwOn ? 'active' : 'draft' ?>"><?= $gwOn ? 'Active' : 'Not configured' ?></span>
                         </div>
-
-                        <?php if (!$gwOn): ?>
-                            <div class="text-muted mb-2" style="font-size:.74rem;">
-                                <?= htmlspecialchars(PaymentGateways::unavailableReason($gwKey)) ?>
-                                Hidden from customers until configured.
-                            </div>
-                        <?php endif; ?>
-
-                        <div class="row g-2">
-                            <div class="col-12">
-                                <label class="form-label-admin">Public key</label>
-                                <input type="text" name="settings[<?= htmlspecialchars($gwKey) ?>_public_key]"
-                                       class="form-control-admin w-100" value="<?= htmlspecialchars(sval($currentSettings, $gwKey . '_public_key')) ?>"
-                                       placeholder="<?= htmlspecialchars($gwKey === 'flutterwave' ? 'FLWPUBK-...' : 'pk_live_...') ?>">
-                            </div>
-                            <div class="col-12">
-                                <label class="form-label-admin">Secret key</label>
-                                <input type="password" name="settings[<?= htmlspecialchars($gwKey) ?>_secret_key]"
-                                       class="form-control-admin w-100" value="<?= htmlspecialchars(sval($currentSettings, $gwKey . '_secret_key')) ?>"
-                                       placeholder="<?= htmlspecialchars($gwKey === 'flutterwave' ? 'FLWSECK-...' : 'sk_live_...') ?>">
-                            </div>
-                            <?php if ($gwKey === 'flutterwave'): ?>
-                            <div class="col-12">
-                                <label class="form-label-admin">Encryption key <span class="text-muted" style="font-weight:400;">(optional, 32 chars)</span></label>
-                                <input type="password" name="settings[flutterwave_encryption_key]"
-                                       class="form-control-admin w-100" value="<?= htmlspecialchars(sval($currentSettings, 'flutterwave_encryption_key')) ?>"
-                                       placeholder="32-character encryption key">
-                            </div>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
+                    <?php endforeach; ?>
+                </div>
             </div>
         </div>
 
@@ -273,55 +233,50 @@ require_once __DIR__ . '/sidebar.php';
             </div>
         </div>
 
-        <!-- Third-Party Gateways (Bundle.social & Zernio) -->
+        <!-- Third-Party Gateways (READ-ONLY health: credentials live server-side) -->
         <div class="col-12">
             <div class="admin-card">
                 <div class="d-flex align-items-center justify-content-between mb-3">
                     <h6 class="text-white fw-bold mb-0">
-                        <i class="ph-bold ph-plugs-connected text-accent me-1"></i> Third-Party Unified API Gateways (Architecture Mandate)
+                        <i class="ph-bold ph-plugs-connected text-accent me-1"></i> Third-Party Unified API Gateways
                     </h6>
                     <span class="badge bg-success bg-opacity-25 text-success font-size-11 px-2 py-1">Dual Gateway Architecture Active</span>
                 </div>
                 <p class="text-muted small mb-4">
-                    100% of external platform traffic is routed exclusively through these two unified gateways. Direct social network API credentials (Meta Graph, TikTok API, Google Ads, Snapchat) have been eliminated.
+                    100% of external platform traffic routes through these two gateways. Direct social
+                    network API credentials (Meta Graph, TikTok, Google Ads, Snapchat) have been eliminated.
+                    Gateway keys are provisioned server-side (config/keys.local.php or environment variables)
+                    and cannot be edited from the browser.
                 </p>
                 <div class="row g-4">
-                    <div class="col-lg-6">
-                        <div class="p-3 rounded-3" style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08);">
-                            <div class="d-flex align-items-center gap-2 mb-2">
-                                <i class="ph-bold ph-share-network text-info fs-5"></i>
-                                <span class="text-white fw-bold">Bundle.social API (Organic Social Hub)</span>
-                            </div>
-                            <p class="text-muted font-size-12 mb-3">Handles all multi-account organic publishing, scheduled post queue, UGC video publishing, comment moderation, and Google Calendar sync.</p>
-                            
-                            <div class="mb-3">
-                                <label class="form-label-admin">Bundle.social API Key</label>
-                                <input type="password" name="settings[bundle_social_api_key]" class="form-control-admin w-100" value="<?= sval($currentSettings, 'bundle_social_api_key', defined('BUNDLE_SOCIAL_API_KEY') ? BUNDLE_SOCIAL_API_KEY : '') ?>" placeholder="bndl_live_...">
-                            </div>
-                            <div>
-                                <label class="form-label-admin">Bundle.social Base API URL</label>
-                                <input type="text" name="settings[bundle_social_base_url]" class="form-control-admin w-100" value="<?= sval($currentSettings, 'bundle_social_base_url', defined('BUNDLE_SOCIAL_BASE_URL') ? BUNDLE_SOCIAL_BASE_URL : 'https://api.bundle.social/v1') ?>">
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-lg-6">
-                        <div class="p-3 rounded-3" style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08);">
-                            <div class="d-flex align-items-center gap-2 mb-2">
-                                <i class="ph-bold ph-megaphone text-warning fs-5"></i>
-                                <span class="text-white fw-bold">Zernio API (Paid Advertising Engine)</span>
-                            </div>
-                            <p class="text-muted font-size-12 mb-3">Handles multi-network paid ad launches, live ROAS/metric ingestion, 1-click campaign pause/resume, and auto-buyer anti-burn synchronization across Meta, TikTok, Google Ads, Snapchat, and Combo Pack.</p>
-                            
-                            <div class="mb-3">
-                                <label class="form-label-admin">Zernio API Key</label>
-                                <input type="password" name="settings[zernio_api_key]" class="form-control-admin w-100" value="<?= sval($currentSettings, 'zernio_api_key', defined('ZERNIO_API_KEY') ? ZERNIO_API_KEY : '') ?>" placeholder="zrn_live_...">
-                            </div>
-                            <div>
-                                <label class="form-label-admin">Zernio Base API URL</label>
-                                <input type="text" name="settings[zernio_base_url]" class="form-control-admin w-100" value="<?= sval($currentSettings, 'zernio_base_url', defined('ZERNIO_BASE_URL') ? ZERNIO_BASE_URL : 'https://api.zernio.com/v1') ?>">
+                    <?php
+                    // Read-only health from the gateway itself — no key material is
+                    // ever rendered here (only a masked preview and the mode).
+                    $gatewayHealth = class_exists('ThirdPartyGateway') ? ThirdPartyGateway::connectionHealth() : [];
+                    $gwMeta = [
+                        'bundle_social' => ['icon' => 'ph-share-network',   'name' => 'Bundle.social', 'role' => 'Organic publishing, scheduled queue, comment moderation, calendar'],
+                        'zernio'        => ['icon' => 'ph-megaphone',       'name' => 'Zernio',        'role' => 'Paid ad launches, live metrics, pause/resume, anti-burn sync'],
+                    ];
+                    ?>
+                    <?php foreach ($gwMeta as $provKey => $meta): ?>
+                        <?php $h = $gatewayHealth[$provKey] ?? ['mode' => 'sandbox', 'key_masked' => '(not configured)']; ?>
+                        <?php $isLive = ($h['mode'] ?? '') === 'live'; ?>
+                        <div class="col-lg-6">
+                            <div class="p-3 rounded-3" style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08);">
+                                <div class="d-flex align-items-center justify-content-between mb-2">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <i class="ph-bold <?= $meta['icon'] ?> <?= $isLive ? 'text-info' : 'text-muted' ?> fs-5"></i>
+                                        <span class="text-white fw-bold"><?= htmlspecialchars($meta['name']) ?></span>
+                                    </div>
+                                    <span class="badge-status <?= $isLive ? 'active' : 'draft' ?>"><?= $isLive ? 'Live' : 'Sandbox' ?></span>
+                                </div>
+                                <p class="text-muted font-size-12 mb-2"><?= htmlspecialchars($meta['role']) ?>.</p>
+                                <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--admin-muted,#8ea0bd);">
+                                    Key: <?= htmlspecialchars($h['key_masked'] ?? '(not configured)') ?>
+                                </div>
                             </div>
                         </div>
-                    </div>
+                    <?php endforeach; ?>
                 </div>
             </div>
         </div>

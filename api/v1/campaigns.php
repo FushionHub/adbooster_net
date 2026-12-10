@@ -70,7 +70,15 @@ function handleListCampaigns(int $userId, ?int $campaignId): void
         $params[] = $status;
     }
 
-    $total = db()->count('ad_campaigns', 'user_id = ?' . ($status !== null ? " AND status = '" . $status . "'" : ''), [$userId]);
+    // Parameterized even though $status is allowlisted — the count must stay
+    // safe under the same rules as the list query, forever.
+    $countWhere  = 'user_id = ?';
+    $countParams = [$userId];
+    if ($status !== null) {
+        $countWhere .= ' AND status = ?';
+        $countParams[] = $status;
+    }
+    $total = db()->count('ad_campaigns', $countWhere, $countParams);
 
     $sql .= " ORDER BY created_at DESC LIMIT {$limit} OFFSET {$offset}";
     $campaigns = db()->fetchAll($sql, $params);

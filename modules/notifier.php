@@ -21,7 +21,10 @@ require_once __DIR__ . '/email_service.php';
 class Notifier
 {
     /** Platform owner — receives downtime and feature-error alerts. */
-    public const DEVELOPER_EMAIL = 'jmauricennadi@gmail.com';
+    /** Developer/system alerts. Overridable via site_settings
+     *  `developer_alert_email`; the fallback is the platform support mailbox
+     *  (never a personal address — this file ships in every deployment). */
+    public const DEVELOPER_EMAIL = 'support@adsbooster.net';
 
     /**
      * Events that are always sent to the user (these are the account-critical

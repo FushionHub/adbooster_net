@@ -302,7 +302,6 @@ if (is_logged_in() && empty($_SESSION['quick_guide_seen'])
       <?php
       $guideSteps = [
           ['ph-link',            'Link your accounts',   'Connect Instagram, TikTok, X, LinkedIn or Snapchat with official OAuth — 20 seconds each.', url('social-connect')],
-          ['ph-sparkle',         'Create with AI',       'AI writes the copy, Nano Banana 2 paints the images, Veo renders the video.', url('ugc-generator')],
           ['ph-rocket-launch',   'Publish everywhere',   'One click posts your content or launches ads live on every connected network.', url('create-ad')],
           ['ph-gift',            'Earn with referrals',  'Share your link — earn credit rewards when friends join and top up.', url('referrals')],
       ];
@@ -336,5 +335,6 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') close
 // ── Onboarding popup + social connector (responsive, gateway-backed) ──
 require_once __DIR__ . '/onboarding_popup.php';
 ?>
+<script src="<?= BASE_URL ?>/assets/js/adsbooster-ui.js?v=1" defer></script>
 </body>
 </html>

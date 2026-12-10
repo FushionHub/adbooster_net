@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-$base = 'c:/laragon/www/seopp';
+$base = 'c:/laragon/www/adsbooster';
 require_once $base . '/config/db.php';
 $pdo = Database::getInstance()->getConnection();
 

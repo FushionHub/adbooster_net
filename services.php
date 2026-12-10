@@ -68,16 +68,16 @@ $pageTitle = 'Services - Adsbooster.net'; require __DIR__ . '/includes/header.ph
                                 <span class="fw-bold group-hover-text-white tw-duration-300 tw-mb-5">02</span>
                                 <h2
                                     class="text-22-px group-hover-text-white tw-duration-300 fw-semibold text-balance max-w-330-px">
-                                    AI UGC Video &amp; Reel Studio
+                                    Social Publishing &amp; Ad Creative
                                 </h2>
                                 <p
                                     class="text-neutral-600 group-hover-text-white tw-duration-300 text-main-two-600 tw-mt-6">
-                                    Engineer viral 3-second hooks, scene-by-scene camera directions, and high-retention TikTok scripts generated via Groq AI in real time.
+                                    Compose once and publish live to every connected network, or launch multi-network ad campaigns with your own image and video creatives.
                                 </p>
                                 <div class="tw-mt-9">
-                                    <a href="<?= url('ugc-generator') ?>"
+                                    <a href="<?= url('post-creator') ?>"
                                         class="text-main-600 group-hover-text-main-two-600 fw-semibold border-bottom border-main-600 hover-border-main-600 hover-text-main-two-600 group-hover-border-main-two-600 d-inline-flex align-items-center tw-gap-205 group-item element-double-animation">
-                                        <span class="element-double-animation__element" data-content="Create UGC">Create UGC</span>
+                                        <span class="element-double-animation__element" data-content="Start publishing">Start publishing</span>
                                         <span class="group-hover-item-rotate-45-deg tw-duration-300">
                                             <i class="ph-bold ph-arrow-right"></i>
                                         </span>

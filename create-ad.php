@@ -121,42 +121,7 @@ $old = [
     'media_thumb'     => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? ''))
 ];
 
-// Handle video_id parameter from UGC Studio
-if (!empty($_GET['video_id'])) {
-    $videoCreative = db()->fetch("SELECT * FROM ai_video_creatives WHERE id = ? AND user_id = ?", [(int)$_GET['video_id'], $userId]);
-    if ($videoCreative) {
-        $old['campaign_name'] = 'Video Campaign — ' . ($videoCreative['hook_text'] ?: 'UGC Ad');
-        $old['headline']      = $videoCreative['hook_text'] ?: $old['headline'];
-        $old['primary_text']  = ($videoCreative['script_body'] ?? '') ? $videoCreative['script_body'] . "\n\n" . ($videoCreative['cta_text'] ?? '') : $old['primary_text'];
-        $old['media_url']     = $videoCreative['video_url'];
-        $old['media_type']    = 'video';
-        $old['media_thumb']   = $videoCreative['thumbnail_url'] ?? 'assets/images/thumbs/about-five-img1.png';
-        if ($videoCreative['avatar_id'] === 'commercial_cinematic') {
-            $old['platform'] = 'meta';
-        } else {
-            $old['platform'] = 'tiktok';
-        }
-    }
-}
-
-// Handle creative_id parameter from UGC Image Generator
-if (!empty($_GET['creative_id'])) {
-    $imgCreative = db()->fetch("SELECT * FROM ai_creatives WHERE id = ? AND user_id = ?", [(int)$_GET['creative_id'], $userId]);
-    if ($imgCreative) {
-        $data = json_decode($imgCreative['result_output'] ?? '', true) ?: [];
-        $imgUrl = $data['image_url'] ?? $imgCreative['result_output'];
-        $old['campaign_name'] = 'UGC Campaign — ' . ($data['product_name'] ?? 'Product');
-        $old['headline']      = $data['hook_headline'] ?? $old['headline'];
-        $old['primary_text']  = ($data['ad_copy'] ?? '') ?: $old['primary_text'];
-        $old['media_url']     = $imgUrl;
-        $old['media_type']    = 'image';
-        $old['media_thumb']   = $imgUrl;
-    }
-}
-
-// Fetch user's existing generated library assets
-$userVideos = db()->fetchAll("SELECT * FROM ai_video_creatives WHERE user_id = ? ORDER BY created_at DESC LIMIT 20", [$userId]);
-$userImages = db()->fetchAll("SELECT * FROM ai_creatives WHERE user_id = ? AND type = 'image' ORDER BY created_at DESC LIMIT 20", [$userId]);
+// Fetch user's saved audiences (creative media is attached by direct upload)
 $userAudiences = db()->fetchAll("SELECT * FROM audience_segments WHERE user_id = ? ORDER BY name ASC", [$userId]);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -235,18 +200,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $creativePath = $old['media_url'] ?: null;
 
-                // Handle file upload override if provided
-                if (!empty($_FILES['creative']['tmp_name']) && $_FILES['creative']['error'] === UPLOAD_ERR_OK) {
-                    $ext = strtolower(pathinfo($_FILES['creative']['name'], PATHINFO_EXTENSION));
-                    $allowed = ['jpg','jpeg','png','gif','webp','mp4','mov','pdf'];
-                    if (!in_array($ext, $allowed)) {
-                        $errors[] = 'Invalid file type. Allowed: ' . implode(', ', $allowed);
+                // Handle file upload override — project-standard validation
+                // (size ceiling + MIME + extension) via includes/security.php.
+                if (!empty($_FILES['creative']['tmp_name']) && $_FILES['creative']['error'] !== UPLOAD_ERR_NO_FILE) {
+                    $upErr = validate_upload(
+                        $_FILES['creative'],
+                        ['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'mov'],
+                        ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime'],
+                        50 * 1024 * 1024
+                    );
+                    if ($upErr !== null) {
+                        $errors[] = $upErr;
                     } else {
-                        $uploadDir = ROOT_PATH . '/uploads/creatives/' . date('Y/m');
-                        if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-                        $filename = bin2hex(random_bytes(12)) . '.' . $ext;
-                        move_uploaded_file($_FILES['creative']['tmp_name'], $uploadDir . '/' . $filename);
-                        $creativePath = 'uploads/creatives/' . date('Y/m') . '/' . $filename;
+                        $ext = strtolower(pathinfo($_FILES['creative']['name'], PATHINFO_EXTENSION));
+                        $stored = store_upload($_FILES['creative'], 'uploads/creatives/' . date('Y/m'), $ext);
+                        if ($stored === null) {
+                            $errors[] = 'Could not store the uploaded creative — try again.';
+                        } else {
+                            $creativePath = $stored;
+                        }
                     }
                 }
 
@@ -425,12 +397,9 @@ require_once __DIR__ . '/includes/app_header.php';
             <h1 class="page-title mb-1">
                 <i class="ph-bold ph-rocket-launch text-accent me-2"></i> Launch Real-Time Ad Campaign
             </h1>
-            <p class="page-subtitle mb-0">Configure targeting, budget, and pick from your AI generated UGC images or videos with live multi-platform smartphone preview.</p>
+            <p class="page-subtitle mb-0">Configure targeting and budget, attach your image or video creative, and watch it render live in the multi-platform smartphone preview.</p>
         </div>
         <div class="d-flex align-items-center gap-2">
-            <button type="button" class="btn btn-outline-light rounded-pill px-3 font-size-13" data-bs-toggle="modal" data-bs-target="#assetLibraryModal">
-                <i class="ph-bold ph-squares-four text-accent me-1"></i> Pick from AI Library
-            </button>
             <a href="<?= url('dashboard') ?>" class="btn btn-outline-dark btn-sm rounded-pill px-3">
                 <i class="ph ph-arrow-left me-1"></i> Dashboard
             </a>
@@ -592,13 +561,10 @@ require_once __DIR__ . '/includes/app_header.php';
                         <input type="url" id="destination_url" name="destination_url" class="form-control" value="<?= e($old['destination_url']) ?>" required placeholder="https://yourwebsite.com/offer" oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
                     </div>
 
-                    <!-- Creative Media Selector (AI Library or Upload) -->
+                    <!-- Creative Media Selector (direct upload) -->
                     <div style="margin-bottom:28px;">
                         <div class="d-flex align-items-center justify-content-between mb-2">
                             <label class="form-label mb-0" style="font-weight:700;color:#fff;font-size:13px;">Creative Media (Image or Video)</label>
-                            <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3" data-bs-toggle="modal" data-bs-target="#assetLibraryModal">
-                                <i class="ph-bold ph-squares-four me-1"></i> Pick from AI Library
-                            </button>
                         </div>
                         
                         <div id="selectedCreativeCard" class="p-3 rounded-3 mb-2" style="background:var(--bg, #0e0e10);border:1px solid rgba(200,255,0,0.3);<?= empty($old['media_url']) ? 'display:none;' : '' ?>">
@@ -618,11 +584,13 @@ require_once __DIR__ . '/includes/app_header.php';
                             </div>
                         </div>
 
-                        <div style="border:2px dashed rgba(255,255,255,0.15);border-radius:12px;padding:20px;text-align:center;background:var(--bg, #0e0e10);cursor:pointer;position:relative;" onclick="document.getElementById('creative').click()">
+                        <div id="creativeDropzone" style="border:2px dashed rgba(255,255,255,0.15);border-radius:12px;padding:20px;text-align:center;background:var(--bg, #0e0e10);cursor:pointer;position:relative;" onclick="document.getElementById('creative').click()">
                             <i class="ph ph-upload-simple" style="font-size:28px;color:var(--accent);margin-bottom:6px;"></i>
                             <div style="font-weight:600;color:#fff;font-size:13.5px;">Or Upload New File From Device</div>
-                            <span style="font-size:11.5px;color:var(--fg3);">JPG, PNG, WebP, GIF, MP4, MOV (Max 50MB)</span>
-                            <input type="file" id="creative" name="creative" accept="image/*,video/*" style="display:none;" onchange="handleCreativeUpload(this)">
+                            <span style="font-size:11.5px;color:var(--fg3);">JPG, PNG, WebP, GIF, MP4, MOV (Max 50MB) — click or drag a file here</span>
+                            <!-- stopPropagation: the synthetic .click() bubbles back to the
+                                 dropzone and would reopen the file dialog in a loop. -->
+                            <input type="file" id="creative" name="creative" accept="image/*,video/*" style="display:none;" onclick="event.stopPropagation()" onchange="handleCreativeUpload(this)">
                         </div>
                     </div>
 
@@ -712,9 +680,15 @@ require_once __DIR__ . '/includes/app_header.php';
 
                         <!-- Creative Media Container (Image or Video) -->
                         <div id="prevMediaBox" style="width:100%;height:220px;background:var(--bg3, #1a1a1e);display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;">
-                            <img id="prevImg" src="<?= e($old['media_url']) ?>" alt="Ad Creative Preview" style="width:100%;height:100%;object-fit:cover;<?= ($old['media_url'] && $old['media_type'] === 'image') ? 'display:block;' : 'display:none;' ?>">
-                            
-                            <video id="prevVideo" src="<?= e($old['media_url']) ?>" poster="<?= BASE_URL ?>/<?= e($old['media_thumb']) ?>" controls loop muted style="width:100%;height:100%;object-fit:cover;<?= ($old['media_url'] && $old['media_type'] === 'video') ? 'display:block;' : 'display:none;' ?>"></video>
+                            <?php if (!empty($old['media_url'])): ?>
+                            <img id="prevImg" src="<?= e($old['media_url']) ?>" alt="Ad Creative Preview" style="width:100%;height:100%;object-fit:cover;<?= $old['media_type'] === 'image' ? 'display:block;' : 'display:none;' ?>">
+
+                            <video id="prevVideo" src="<?= e($old['media_url']) ?>" poster="<?= e($old['media_thumb']) ?>" controls loop muted style="width:100%;height:100%;object-fit:cover;<?= $old['media_type'] === 'video' ? 'display:block;' : 'display:none;' ?>"></video>
+                            <?php else: ?>
+                            <img id="prevImg" alt="Ad Creative Preview" style="width:100%;height:100%;object-fit:cover;display:none;">
+
+                            <video id="prevVideo" controls loop muted style="width:100%;height:100%;object-fit:cover;display:none;"></video>
+                            <?php endif; ?>
 
                             <div id="prevPlaceholder" style="text-align:center;padding:20px;color:var(--fg3);<?= !empty($old['media_url']) ? 'display:none;' : '' ?>">
                                 <i class="ph ph-image" style="font-size:36px;margin-bottom:6px;display:block;"></i>
@@ -740,107 +714,6 @@ require_once __DIR__ . '/includes/app_header.php';
 
                     <!-- Bottom Bar -->
                     <div style="width:120px;height:4px;background:var(--bg4, #26262b);border-radius:10px;margin:14px auto 4px;"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Modal: Asset Picker from AI Library -->
-<div class="modal fade" id="assetLibraryModal" tabindex="-1" aria-labelledby="assetLibraryModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content border-0 rounded-4" style="background:var(--surface-card, #141416);border:1px solid rgba(255,255,255,0.1) !important;">
-            <div class="modal-header border-secondary border-opacity-10 pb-3">
-                <h5 class="modal-title text-white fw-bold d-flex align-items-center gap-2" id="assetLibraryModalLabel">
-                    <i class="ph-bold ph-squares-four text-accent"></i> Choose from Generated AI Media Library
-                </h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body p-4">
-                <ul class="nav nav-pills gap-2 mb-4" id="libraryTabs" role="tablist">
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link active rounded-pill px-4 py-2 font-size-13 fw-bold" id="lib-videos-tab" data-bs-toggle="pill" data-bs-target="#tab-lib-videos" type="button" role="tab">
-                            <i class="ph ph-video-camera me-1"></i> AI Videos (<?= count($userVideos) ?>)
-                        </button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link rounded-pill px-4 py-2 font-size-13 fw-bold" id="lib-images-tab" data-bs-toggle="pill" data-bs-target="#tab-lib-images" type="button" role="tab">
-                            <i class="ph ph-image me-1"></i> AI UGC Images (<?= count($userImages) ?>)
-                        </button>
-                    </li>
-                </ul>
-
-                <div class="tab-content" id="libraryTabsContent">
-                    <!-- Tab: AI Videos -->
-                    <div class="tab-pane fade show active" id="tab-lib-videos" role="tabpanel">
-                        <?php if (empty($userVideos)): ?>
-                            <div class="text-center py-5 text-white-50">
-                                <i class="ph ph-video-camera fs-1 mb-2 d-block text-secondary"></i>
-                                <p>No AI video creatives generated yet.</p>
-                                <a href="<?= url('ugc-video-studio') ?>" class="btn btn-sm btn-primary rounded-pill">Create AI UGC Video</a>
-                            </div>
-                        <?php else: ?>
-                            <div class="row g-3">
-                                <?php foreach ($userVideos as $vid): ?>
-                                <div class="col-md-6">
-                                    <div class="card border-0 bg-dark p-3 rounded-3 h-100 d-flex flex-column justify-content-between">
-                                        <div class="d-flex gap-3 mb-3">
-                                            <div class="ratio ratio-1x1 rounded-2 overflow-hidden bg-black flex-shrink-0" style="width:72px;">
-                                                <img src="<?= e(media_url($vid['thumbnail_url'] ?? 'assets/images/thumbs/about-five-img1.png')) ?>" class="w-100 h-100 object-fit-cover">
-                                            </div>
-                                            <div class="min-w-0">
-                                                <span class="badge bg-primary text-black fw-bold font-size-10 mb-1"><?= (int)$vid['duration_seconds'] ?>s <?= e(ucfirst($vid['avatar_id'])) ?></span>
-                                                <h6 class="text-white fw-bold font-size-13 mb-1 text-truncate"><?= e($vid['hook_text']) ?></h6>
-                                                <p class="text-white-50 font-size-11 mb-0 text-truncate-2"><?= e($vid['script_body']) ?></p>
-                                            </div>
-                                        </div>
-                                        <button type="button" class="btn btn-sm btn-accent w-100 rounded-pill fw-bold" onclick="selectLibraryMedia('video', <?= htmlspecialchars(json_encode(media_url($vid['video_url']), JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode(media_url($vid['thumbnail_url'] ?? 'assets/images/thumbs/about-five-img1.png'), JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($vid['hook_text'], JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode(($vid['script_body'] ?? '') . "\n\n" . ($vid['cta_text'] ?? ''), JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8') ?>)">
-                                            <i class="ph ph-check-circle me-1"></i> Use This Video
-                                        </button>
-                                    </div>
-                                </div>
-                                <?php endforeach; ?>
-                            </div>
-                        <?php endif; ?>
-                    </div>
-
-                    <!-- Tab: AI Images -->
-                    <div class="tab-pane fade" id="tab-lib-images" role="tabpanel">
-                        <?php if (empty($userImages)): ?>
-                            <div class="text-center py-5 text-white-50">
-                                <i class="ph ph-image fs-1 mb-2 d-block text-secondary"></i>
-                                <p>No AI images generated yet.</p>
-                                <a href="<?= url('ugc-generator') ?>" class="btn btn-sm btn-primary rounded-pill">Generate UGC Images</a>
-                            </div>
-                        <?php else: ?>
-                            <div class="row g-3">
-                                <?php foreach ($userImages as $img): 
-                                    $imgData = json_decode($img['result_output'] ?? '', true) ?: [];
-                                    $imgSrc = $imgData['image_url'] ?? $img['result_output'];
-                                    $imgTitle = $imgData['hook_headline'] ?? ($imgData['product_name'] ?? 'UGC Image');
-                                    $imgCopy = $imgData['ad_copy'] ?? '';
-                                ?>
-                                <div class="col-md-6">
-                                    <div class="card border-0 bg-dark p-3 rounded-3 h-100 d-flex flex-column justify-content-between">
-                                        <div class="d-flex gap-3 mb-3">
-                                            <div class="ratio ratio-1x1 rounded-2 overflow-hidden bg-black flex-shrink-0" style="width:72px;">
-                                                <img src="<?= e($imgSrc) ?>" class="w-100 h-100 object-fit-cover">
-                                            </div>
-                                            <div class="min-w-0">
-                                                <span class="badge bg-secondary text-white font-size-10 mb-1"><?= e($imgData['aspect_ratio'] ?? '1:1') ?></span>
-                                                <h6 class="text-white fw-bold font-size-13 mb-1 text-truncate"><?= e($imgTitle) ?></h6>
-                                                <p class="text-white-50 font-size-11 mb-0 text-truncate-2"><?= e($imgCopy ?: $img['prompt']) ?></p>
-                                            </div>
-                                        </div>
-                                        <button type="button" class="btn btn-sm btn-accent w-100 rounded-pill fw-bold" onclick="selectLibraryMedia('image', '<?= e($imgSrc) ?>', '<?= e($imgSrc) ?>', <?= htmlspecialchars(json_encode($imgTitle), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode($imgCopy), ENT_QUOTES) ?>)">
-                                            <i class="ph ph-check-circle me-1"></i> Use This Image
-                                        </button>
-                                    </div>
-                                </div>
-                                <?php endforeach; ?>
-                            </div>
-                        <?php endif; ?>
-                    </div>
                 </div>
             </div>
         </div>
@@ -975,49 +848,63 @@ function updateLivePreview() {
     }
 }
 
-function selectLibraryMedia(type, mediaUrl, thumbUrl, headline, copy) {
-    document.getElementById('inp_existing_media_url').value = mediaUrl;
-    document.getElementById('inp_selected_media_type').value = type;
+/* ── Creative media attach + live preview (direct upload) ──
+   Blob object URLs give an instant preview without freezing the tab on
+   large video files; the previous URL is revoked to avoid memory leaks. */
+let adMediaObjectUrl = null;
 
-    if (headline) document.getElementById('headline').value = headline;
-    if (copy) document.getElementById('primary_text').value = copy;
+function adAttachCreativeFile(file) {
+    if (!file) return;
+    const isVideo = file.type.startsWith('video/');
+    const isImage = file.type.startsWith('image/');
+    if (!isVideo && !isImage) {
+        toastMsg('Only image or video files can be attached.');
+        return;
+    }
 
-    const card = document.getElementById('selectedCreativeCard');
-    const thumb = document.getElementById('selMediaThumb');
-    const title = document.getElementById('selMediaTitle');
-    const urlText = document.getElementById('selMediaUrlText');
+    // Keep the hidden type field truthful for the preview + server form state.
+    const typeInput = document.getElementById('inp_selected_media_type');
+    if (typeInput) typeInput.value = isVideo ? 'video' : 'image';
 
-    if (card) card.style.display = 'block';
-    if (thumb) thumb.src = thumbUrl || mediaUrl;
-    if (title) title.textContent = 'Selected: ' + (type === 'video' ? 'AI Video Creative' : 'AI UGC Image');
-    if (urlText) urlText.textContent = mediaUrl;
+    if (adMediaObjectUrl) { URL.revokeObjectURL(adMediaObjectUrl); adMediaObjectUrl = null; }
+    adMediaObjectUrl = URL.createObjectURL(file);
 
     const prevImg = document.getElementById('prevImg');
     const prevVideo = document.getElementById('prevVideo');
     const prevPlaceholder = document.getElementById('prevPlaceholder');
 
-    if (type === 'video') {
+    if (isVideo) {
         if (prevImg) prevImg.style.display = 'none';
         if (prevVideo) {
-            prevVideo.src = mediaUrl;
-            prevVideo.poster = thumbUrl;
+            prevVideo.src = adMediaObjectUrl;
             prevVideo.style.display = 'block';
+            prevVideo.load();
         }
     } else {
         if (prevVideo) prevVideo.style.display = 'none';
         if (prevImg) {
-            prevImg.src = mediaUrl;
+            prevImg.src = adMediaObjectUrl;
             prevImg.style.display = 'block';
         }
     }
     if (prevPlaceholder) prevPlaceholder.style.display = 'none';
 
-    updateLivePreview();
+    const card = document.getElementById('selectedCreativeCard');
+    if (card) {
+        card.style.display = 'block';
+        const titleEl = document.getElementById('selMediaTitle');
+        const urlEl = document.getElementById('selMediaUrlText');
+        const thumbEl = document.getElementById('selMediaThumb');
+        if (titleEl) titleEl.textContent = 'Uploaded: ' + file.name;
+        if (urlEl) urlEl.textContent = (file.size / 1024 / 1024).toFixed(2) + ' MB';
+        if (thumbEl) thumbEl.src = adMediaObjectUrl;
+    }
+}
 
-    // Close modal
-    const modalEl = document.getElementById('assetLibraryModal');
-    const modal = bootstrap.Modal.getInstance(modalEl);
-    if (modal) modal.hide();
+function handleCreativeUpload(input) {
+    if (input.files && input.files[0]) {
+        adAttachCreativeFile(input.files[0]);
+    }
 }
 
 function clearSelectedCreative() {
@@ -1025,6 +912,8 @@ function clearSelectedCreative() {
     document.getElementById('inp_selected_media_type').value = 'image';
     const card = document.getElementById('selectedCreativeCard');
     if (card) card.style.display = 'none';
+
+    if (adMediaObjectUrl) { URL.revokeObjectURL(adMediaObjectUrl); adMediaObjectUrl = null; }
 
     const prevImg = document.getElementById('prevImg');
     const prevVideo = document.getElementById('prevVideo');
@@ -1034,43 +923,29 @@ function clearSelectedCreative() {
     if (prevPlaceholder) prevPlaceholder.style.display = 'block';
 }
 
-function handleCreativeUpload(input) {
-    if (input.files && input.files[0]) {
-        const file = input.files[0];
-        const isVideo = file.type.startsWith('video/');
-        const reader = new FileReader();
-
-        reader.onload = function(e) {
-            const prevImg = document.getElementById('prevImg');
-            const prevVideo = document.getElementById('prevVideo');
-            const prevPlaceholder = document.getElementById('prevPlaceholder');
-
-            if (isVideo) {
-                if (prevImg) prevImg.style.display = 'none';
-                if (prevVideo) {
-                    prevVideo.src = e.target.result;
-                    prevVideo.style.display = 'block';
-                }
-            } else {
-                if (prevVideo) prevVideo.style.display = 'none';
-                if (prevImg) {
-                    prevImg.src = e.target.result;
-                    prevImg.style.display = 'block';
-                }
-            }
-            if (prevPlaceholder) prevPlaceholder.style.display = 'none';
-
-            // Show card
-            const card = document.getElementById('selectedCreativeCard');
-            if (card) {
-                card.style.display = 'block';
-                document.getElementById('selMediaTitle').textContent = 'Uploaded: ' + file.name;
-                document.getElementById('selMediaUrlText').textContent = (file.size / 1024 / 1024).toFixed(2) + ' MB';
-            }
-        };
-        reader.readAsDataURL(file);
-    }
-}
+/* Drag & drop on the creative dropzone (previously advertised, never wired). */
+document.addEventListener('DOMContentLoaded', function () {
+    const dz = document.getElementById('creativeDropzone');
+    const input = document.getElementById('creative');
+    if (!dz || !input) return;
+    ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, function (e) {
+        e.preventDefault(); e.stopPropagation();
+        dz.style.borderColor = 'var(--accent)';
+        dz.style.background = 'rgba(200,255,0,0.06)';
+    }));
+    ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, function (e) {
+        e.preventDefault(); e.stopPropagation();
+        dz.style.borderColor = 'rgba(255,255,255,0.15)';
+        dz.style.background = 'var(--bg, #0e0e10)';
+    }));
+    dz.addEventListener('drop', function (e) {
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) {
+            input.files = files;
+            adAttachCreativeFile(files[0]);
+        }
+    });
+});
 function applySavedAudience(sel) {
     if (!sel || !sel.value) return;
     try {

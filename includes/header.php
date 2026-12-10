@@ -74,6 +74,7 @@ function _navSubActive(string $page): string {
 
   <!-- Twitter Card Metadata -->
   <meta name="twitter:card" content="summary_large_image">
+  <?= SeoMeta::structuredData() ?>
   <meta name="twitter:site" content="<?= htmlspecialchars($seo['twitter_site']) ?>">
   <meta name="twitter:creator" content="<?= htmlspecialchars($seo['twitter_site']) ?>">
   <meta name="twitter:title" content="<?= htmlspecialchars($seo['title']) ?>">
@@ -124,6 +125,7 @@ function _navSubActive(string $page): string {
   <link rel="stylesheet" href="<?= ASSETS_URL ?>/css/magnific-popup.css">
   <link rel="stylesheet" href="<?= ASSETS_URL ?>/css/satoshi.css">
   <link rel="stylesheet" href="<?= ASSETS_URL ?>/css/main.css">
+  <link rel="stylesheet" href="<?= ASSETS_URL ?>/css/adsbooster-ui.css?v=1">
   <!-- Public form system (shared with the app shell) -->
   <link rel="stylesheet" href="<?= ASSETS_URL ?>/css/forms-pro.css?v=2">
   <style>
@@ -282,6 +284,7 @@ function _navSubActive(string $page): string {
       color: #0f172a !important;
     }
   </style>
+  <script>document.documentElement.classList.add("ui-js");</script>
 </head>
 
 <body class="<?= ($currentFile === 'index.php') ? 'is-homepage' : 'is-innerpage' ?>">

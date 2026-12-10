@@ -26,6 +26,7 @@ class Database
         // Environment variables (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS)
         // are honoured too. Defaults above are the local Laragon setup.
         $localFile = __DIR__ . '/db.local.php';
+        $usedLocal = false;
         if (is_readable($localFile)) {
             $local = (static function () use ($localFile): array {
                 $v = (static function () use ($localFile) {
@@ -36,15 +37,35 @@ class Database
             foreach (['host', 'port', 'dbname', 'username', 'password'] as $k) {
                 if (isset($local[$k]) && is_string($local[$k]) && $local[$k] !== '') {
                     $this->{$k} = $local[$k];
+                    $usedLocal = true;
                 }
             }
         }
         $envMap = ['host' => 'DB_HOST', 'port' => 'DB_PORT', 'dbname' => 'DB_NAME', 'username' => 'DB_USER', 'password' => 'DB_PASS'];
+        $usedEnv = false;
         foreach ($envMap as $prop => $env) {
             $val = getenv($env);
             if (is_string($val) && $val !== '') {
                 $this->{$prop} = $val;
+                $usedEnv = true;
             }
+        }
+
+        // PRODUCTION CREDENTIAL GUARD: the root/empty-password defaults are
+        // for the local Laragon box ONLY. On a public host, running with no
+        // explicit credentials would silently talk to a local root socket —
+        // refuse loudly instead so the operator fixes the configuration.
+        $host = (string)($_SERVER['HTTP_HOST'] ?? '');
+        $isLocalHost = $host === ''
+            || preg_match('/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i', $host)
+            || preg_match('/\.local(:\d+)?$/i', $host)
+            || preg_match('/\.test(:\d+)?$/i', $host);
+        if (!$usedLocal && !$usedEnv && !$isLocalHost) {
+            error_log('Database: refusing defaults (root@127.0.0.1, empty password) on a non-local host.');
+            throw new \PDOException(
+                'Database credentials are not configured for this host. Create config/db.local.php'
+                . ' (see docs/installation.md) or set the DB_HOST / DB_NAME / DB_USER / DB_PASS environment variables.'
+            );
         }
 
         $dsn = "mysql:host={$this->host};port={$this->port};dbname={$this->dbname};charset={$this->charset}";

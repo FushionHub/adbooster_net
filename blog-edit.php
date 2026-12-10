@@ -198,8 +198,8 @@ require_once __DIR__ . '/includes/app_header.php';
                     <label class="form-label text-muted font-size-13">Status</label>
                     <?php $currStatus = $_POST['status'] ?? $post['status']; ?>
                     <select name="status" class="form-select bg-dark border-secondary text-white rounded-3">
-                        <option value="published" <?= $currStatus === 'published' ? 'selected' : '' ?>>ðŸš€ Published (Live on Site)</option>
-                        <option value="draft" <?= $currStatus === 'draft' ? 'selected' : '' ?>>ðŸ“ Draft</option>
+                        <option value="published" <?= $currStatus === 'published' ? 'selected' : '' ?>>Published (Live on Site)</option>
+                        <option value="draft" <?= $currStatus === 'draft' ? 'selected' : '' ?>> Draft<</option>
                     </select>
                 </div>
 
@@ -207,11 +207,11 @@ require_once __DIR__ . '/includes/app_header.php';
                     <label class="form-label text-muted font-size-13">Category</label>
                     <?php $currCat = $_POST['category'] ?? $post['category']; ?>
                     <select name="category" class="form-select bg-dark border-secondary text-white rounded-3">
-                        <option value="Advertising" <?= $currCat === 'Advertising' ? 'selected' : '' ?>>ðŸ“¢ Advertising &amp; Campaigns</option>
-                        <option value="AI & Automation" <?= $currCat === 'AI & Automation' ? 'selected' : '' ?>>ðŸ¤– AI &amp; Copy Automation</option>
-                        <option value="SEO & Growth" <?= $currCat === 'SEO & Growth' ? 'selected' : '' ?>>ðŸ“ˆ SEO &amp; Growth Hacking</option>
-                        <option value="Social Media" <?= $currCat === 'Social Media' ? 'selected' : '' ?>>ðŸ“± Social Media Strategies</option>
-                        <option value="Directory & Places" <?= $currCat === 'Directory & Places' ? 'selected' : '' ?>>ðŸ“ Directory &amp; Local Business</option>
+                        <option value="Advertising" <?= $currCat === 'Advertising' ? 'selected' : '' ?>>Advertising &amp; Campaigns</option>
+                        <option value="AI & Automation" <?= $currCat === 'AI & Automation' ? 'selected' : '' ?>>AI &amp; Copy Automation</option>
+                        <option value="SEO & Growth" <?= $currCat === 'SEO & Growth' ? 'selected' : '' ?>>SEO &amp; Growth Hacking</option>
+                        <option value="Social Media" <?= $currCat === 'Social Media' ? 'selected' : '' ?>>Social Media Strategies</option>
+                        <option value="Directory & Places" <?= $currCat === 'Directory & Places' ? 'selected' : '' ?>> Directory &amp; Local Business<</option>
                         <option value="Platform News" <?= $currCat === 'Platform News' ? 'selected' : '' ?>>âœ¨ Platform News &amp; Updates</option>
                     </select>
                 </div>

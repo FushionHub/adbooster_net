@@ -9,7 +9,7 @@
 -- the ALTER when the column is genuinely absent.
 --
 -- Run with:
---   mysql -u root adsbooster -e "source C:/laragon/www/seopp/database/backfill_missing_columns.sql"
+--   mysql -u root adsbooster -e "source C:/laragon/www/adsbooster/database/backfill_missing_columns.sql"
 -- =====================================================================
 
 DROP PROCEDURE IF EXISTS `adsb_add_column_if_missing`;

@@ -24,7 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $message = '<div class="alert alert-success">Default AI provider updated to ' . ucfirst(e($provider)) . '.</div>';
             }
         } elseif ($action === 'save_keys' && is_admin()) {
-            $keys = ['groq_api_key', 'gemini_api_key', 'nvidia_api_key'];
+            $keys = ['groq_api_key', 'nvidia_api_key'];
             foreach ($keys as $key) {
                 $val = trim($_POST[$key] ?? '');
                 if ($val !== '') {
@@ -105,7 +105,7 @@ require_once __DIR__ . '/includes/app_header.php';
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="save_keys">
                 <div class="row g-4">
-                    <?php foreach (['groq_api_key' => 'Groq API Key', 'gemini_api_key' => 'Gemini API Key', 'nvidia_api_key' => 'NVIDIA NIM API Key'] as $key => $label): ?>
+                    <?php foreach (['groq_api_key' => 'Groq API Key', 'nvidia_api_key' => 'NVIDIA NIM API Key (text)'] as $key => $label): ?>
                         <div class="col-md-4">
                             <label class="form-label"><?= $label ?></label>
                             <input type="password" name="<?= $key ?>" class="form-control" placeholder="<?= $key === 'nvidia_api_key' ? 'nvapi-... or leave blank' : 'sk-... or leave blank' ?>">

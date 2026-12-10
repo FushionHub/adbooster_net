@@ -120,6 +120,26 @@ class SchemaGuard
             KEY `idx_lead_orders_user` (`user_id`),
             KEY `idx_lead_orders_status` (`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Payment webhook delivery log (payment-webhook.php writes every
+        // verified/unverified attempt here). Column shape mirrors the master
+        // dump exactly — this guard covers deployments that predate it.
+        'payment_webhook_events' => "CREATE TABLE IF NOT EXISTS `payment_webhook_events` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `gateway` VARCHAR(40) NOT NULL,
+            `event_type` VARCHAR(80) NULL,
+            `gateway_reference` VARCHAR(190) NULL,
+            `transaction_id` INT NULL,
+            `payload` LONGTEXT NULL,
+            `status` VARCHAR(20) NOT NULL DEFAULT 'received',
+            `message` VARCHAR(500) NULL,
+            `received_at` DATETIME NULL,
+            `processed_at` DATETIME NULL,
+            PRIMARY KEY (`id`),
+            KEY `idx_webhook_gateway_ref` (`gateway`, `gateway_reference`),
+            KEY `idx_webhook_status` (`status`),
+            KEY `idx_webhook_received` (`received_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
     ];
 
     /**

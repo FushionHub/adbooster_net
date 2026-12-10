@@ -24,12 +24,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             db()->delete('ai_media_buyer_rules', 'id=?', [$ruleId]);
             set_flash('success', "Rule #{$ruleId} has been deleted.");
         } elseif ($act === 'run_global_optimization') {
-            // Trigger auto buyer evaluation cycle
+            // Trigger auto buyer evaluation cycle.
+            // FIX: the engine method is AutoBuyerEngine::evaluateAllRules() —
+            // the old call to run_auto_buyer_cycle() hit an undefined function
+            // and fataled the whole admin page. evaluateAllRules() returns the
+            // flat list of executed action logs, so "actions" = count(list);
+            // no invented "processed" number is shown.
             try {
-                $result = run_auto_buyer_cycle();
-                $processed = $result['processed'] ?? 0;
-                $actions = $result['actions'] ?? 0;
-                set_flash('success', "AI Media Buyer cycle completed. Evaluated {$processed} campaigns, executed {$actions} optimization actions.");
+                $executed = AutoBuyerEngine::evaluateAllRules();
+                $actions = is_array($executed) ? count($executed) : 0;
+                set_flash('success', "AI Media Buyer cycle completed. Executed {$actions} optimization action(s).");
             } catch (Throwable $e) {
                 set_flash('error', 'Optimization cycle error: ' . $e->getMessage());
             }

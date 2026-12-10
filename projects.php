@@ -69,12 +69,12 @@ $pageTitle = 'Projects - Adsbooster.net'; require __DIR__ . '/includes/header.ph
                                     </a>
                                     <div class="tw-pt-6">
                                         <h2 class="h6 tw-mb-4">
-                                            <a href="<?= url('ugc-generator') ?>" class="text-heading hover-text-main-600">
-                                                AI UGC Video Creative Engine
+                                            <a href="<?= url('post-creator') ?>" class="text-heading hover-text-main-600">
+                                                Multi-Network Publishing Engine
                                             </a>
                                         </h2>
                                         <p class="text-neutral-500 fw-normal tw-text-lg">
-                                            Deploying viral 3-second hooks, multi-scene storyboards, and interactive TikTok reel scripts via Groq AI in seconds.
+                                            Scheduling and dispatching organic posts and ad campaigns across 15+ networks through one unified queue.
                                         </p>
                                     </div>
                                 </div>

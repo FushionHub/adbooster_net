@@ -126,17 +126,17 @@ require_once __DIR__ . '/sidebar.php';
 
 <!-- ── headline ticker: one strip, hairline-divided cells ─────────────── -->
 <section class="kpi-band" aria-label="Headline metrics">
-    <div class="kpi-cell">
+    <div class="kpi-cell ui-reveal">
         <div class="kpi-label">Total users</div>
-        <div class="kpi-value"><?= number_format($totalUsers) ?></div>
+        <div class="kpi-value" data-count="<?= (int)$totalUsers ?>"><?= number_format($totalUsers) ?></div>
         <div class="kpi-delta <?= $userTrend['class'] ?>">
             <i class="ph-bold ph-trend-<?= $userTrend['class'] === 'down' ? 'down' : 'up' ?>"></i>
             <?= htmlspecialchars($userTrend['text']) ?>
         </div>
     </div>
-    <div class="kpi-cell">
+    <div class="kpi-cell ui-reveal">
         <div class="kpi-label">Campaigns</div>
-        <div class="kpi-value"><?= number_format($totalCampaigns) ?></div>
+        <div class="kpi-value" data-count="<?= (int)$totalCampaigns ?>"><?= number_format($totalCampaigns) ?></div>
         <div class="kpi-delta <?= $campTrend['class'] ?>">
             <i class="ph-bold ph-trend-<?= $campTrend['class'] === 'down' ? 'down' : 'up' ?>"></i>
             <?= htmlspecialchars($campTrend['text']) ?>
@@ -151,29 +151,29 @@ require_once __DIR__ . '/sidebar.php';
     </div>
     <div class="kpi-cell">
         <div class="kpi-label">Open tickets</div>
-        <div class="kpi-value"><?= number_format($openTickets) ?></div>
+        <div class="kpi-value" data-count="<?= (int)$openTickets ?>"><?= number_format($openTickets) ?></div>
         <div class="kpi-delta flat">
             <?= number_format($pendingTx) ?> pending transaction<?= $pendingTx === 1 ? '' : 's' ?>
         </div>
     </div>
     <a href="<?= BASE_URL ?>/admin/fraud-watch" class="kpi-cell">
         <div class="kpi-label">Flagged (fraud)</div>
-        <div class="kpi-value <?= $totalFlagged > 0 ? 'alert' : '' ?>"><?= number_format($totalFlagged) ?></div>
+        <div class="kpi-value <?= $totalFlagged > 0 ? 'alert' : '' ?>" data-count="<?= (int)$totalFlagged ?>"><?= number_format($totalFlagged) ?></div>
         <div class="kpi-delta flat">Needs review</div>
     </a>
     <a href="<?= BASE_URL ?>/admin/users" class="kpi-cell">
         <div class="kpi-label">New users today</div>
-        <div class="kpi-value"><?= number_format($newUsersToday) ?></div>
+        <div class="kpi-value" data-count="<?= (int)$newUsersToday ?>"><?= number_format($newUsersToday) ?></div>
         <div class="kpi-delta flat"><?= number_format($users30) ?> in the last 30 days</div>
     </a>
     <a href="<?= BASE_URL ?>/admin/listings" class="kpi-cell">
         <div class="kpi-label">Active listings</div>
-        <div class="kpi-value"><?= number_format($activeListings) ?></div>
+        <div class="kpi-value" data-count="<?= (int)$activeListings ?>"><?= number_format($activeListings) ?></div>
         <div class="kpi-delta flat">Marketplace &amp; directory</div>
     </a>
     <a href="<?= BASE_URL ?>/admin/jobs" class="kpi-cell">
         <div class="kpi-label">Open jobs</div>
-        <div class="kpi-value"><?= number_format($openJobs) ?></div>
+        <div class="kpi-value" data-count="<?= (int)$openJobs ?>"><?= number_format($openJobs) ?></div>
         <div class="kpi-delta flat">Listed on the careers board</div>
     </a>
 </section>
@@ -199,7 +199,7 @@ require_once __DIR__ . '/sidebar.php';
                     <div class="empty-text">Completed payments will chart here automatically.</div>
                 </div>
             <?php else: ?>
-                <div class="admin-barchart">
+                <div class="admin-barchart ui-bars" data-ui-observe>
                     <?php foreach ($revenueChart as $i => $point): ?>
                         <?php
                         $pct  = $chartMax > 0 ? ($point['value'] / $chartMax) * 100 : 0;
@@ -209,7 +209,7 @@ require_once __DIR__ . '/sidebar.php';
                         <div class="bar-col">
                             <div class="bar-value<?= $peak ? ' peak' : '' ?>"><?= price_fmt((float)$point['value']) ?></div>
                             <div class="bar-track">
-                                <div class="bar-fill<?= $peak ? ' peak' : ($point['value'] <= 0 ? ' empty' : '') ?>" style="height:<?= number_format($pct, 1) ?>%;"></div>
+                                <div class="bar-fill<?= $peak ? ' peak' : ($point['value'] <= 0 ? ' empty' : '') ?>" style="height:<?= number_format($pct, 1) ?>%;--ui-i:<?= $i ?>;"></div>
                             </div>
                             <div class="bar-label<?= $peak ? ' peak' : '' ?>"><?= htmlspecialchars($point['label']) ?></div>
                         </div>

@@ -121,7 +121,7 @@ require_once __DIR__ . '/includes/app_header.php';
         <p class="text-secondary mb-0" style="max-width:78ch">Deconstruct a competitor's winning hooks, formats and value propositions, then launch superior counter-campaigns in one click.</p>
       </div>
       <div class="pill-row">
-        <a href="<?= url('ugc-video-studio') ?>" class="fl-act"><i class="ph ph-video-camera"></i> AI Video Studio</a>
+        
         <a href="<?= url('create-ad') ?>" class="fl-act pri"><i class="ph ph-rocket-launch"></i> Ad Creator</a>
       </div>
     </div>
@@ -368,7 +368,7 @@ require_once __DIR__ . '/includes/app_header.php';
             <a href="<?= url('create-ad', ['headline' => ($cc['headline'] ?? ''), 'text' => trim(($cc['hook'] ?? '') . ' ' . ($cc['body'] ?? ''))]) ?>" class="pri" style="text-align:center;padding:9px">
               <i class="ph ph-rocket-launch"></i> Open in Ad Creator
             </a>
-            <a href="<?= url('ugc-video-studio') ?>" style="text-align:center"><i class="ph ph-video-camera"></i> Talking video for this angle</a>
+            
           </div>
         </div>
         <?php endforeach; ?>

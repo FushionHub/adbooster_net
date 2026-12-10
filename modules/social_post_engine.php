@@ -341,6 +341,7 @@ class SocialPostEngine
         $accountId = self::resolveBundleAccountId($userId, $platform);
 
         $gatewayResult = ThirdPartyGateway::createOrganicPost([
+            'user_id'             => $userId,
             'account_ids'         => [$accountId],
             'social_account_types'=> [$platform],
             'caption'             => $caption,

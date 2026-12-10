@@ -137,6 +137,8 @@ if (document.querySelector('.ph-bell')) {
 </script>
 <?php endif; ?>
 
+<script src="<?= ASSETS_URL ?>/js/adsbooster-ui.js?v=1" defer></script>
+
 </body>
 
 </html>

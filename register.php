@@ -105,14 +105,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ], 'id = ?', [$inviteData['id']]);
             }
 
-            $siteName = get_setting('site_name', 'Adsbooster.net');
-            $subject  = "Welcome to {$siteName}!";
-            $body     = "Hi {$fullName},\n\nYour account has been created. Start exploring your dashboard:\n\n" . BASE_URL . "/dashboard.php\n\n– The {$siteName} Team";
-            mail($email, $subject, $body);
-
             // Email-first: the branded transactional email is the account's
-            // first real touchpoint (the bare mail() above depends on a local
-            // MTA that production does not run).
+            // first real touchpoint. (A bare mail() call used to run here too —
+            // it relied on a local MTA production does not run, produced a
+            // second ugly email, and either failed silently or landed in spam.)
+
             try {
                 require_once __DIR__ . '/modules/notifier.php';
                 Notifier::user($userId, 'account_registered', [
@@ -135,8 +132,24 @@ $pageTitle = 'Register — ' . get_setting('site_name', 'Adsbooster.net');
 require_once __DIR__ . '/includes/header.php';
 ?>
 
-<section class="section-padding py-5" style="min-height:80vh;display:flex;align-items:center;">
-    <div class="container" style="max-width:480px;">
+<section class="auth-shell">
+    <div class="auth-story">
+        <canvas data-canvas="network" aria-hidden="true"></canvas>
+        <a href="<?= BASE_URL ?>/index" style="display:inline-flex;align-items:center;gap:9px;text-decoration:none;">
+            <span style="width:30px;height:30px;border-radius:9px;background:var(--ui-accent);color:#0a0e16;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;">A</span>
+            <span style="color:var(--ui-fg);font-weight:700;">Adsbooster<span style="color:var(--ui-accent);">.net</span></span>
+        </a>
+        <div class="auth-storyline">Create the account. Connect the channels. The wallet is in naira and the network does the waiting.</div>
+        <ul class="auth-points">
+            <li><i class="ph ph-wallet"></i><span>Ad credits are naira-denominated — top up with Paystack or Flutterwave, no exchange surprises.</span></li>
+            <li><i class="ph ph-clock"></i><span>Scheduled posts go out through the background worker at their exact minute, in Africa/Lagos time.</span></li>
+            <li><i class="ph ph-gift"></i><span>Referrals pay automatically when someone you invited tops up.</span></li>
+        </ul>
+    </div>
+    <div class="auth-form-pane">
+        <div class="auth-card">
+        <div class="text-center tw-mb-10">
+            <h1 class="h2 text-white fw-bold">Create Your Account</h1>
         <div class="text-center tw-mb-10">
             <h1 class="h2 text-white fw-bold">Create Your Account</h1>
             <?php if ($inviteData): ?>
@@ -266,6 +279,7 @@ require_once __DIR__ . '/includes/header.php';
             </p>
         </div>
         <?php endif; ?>
+        </div>
     </div>
 </section>
 

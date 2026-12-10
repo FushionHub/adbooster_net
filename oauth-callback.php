@@ -9,7 +9,7 @@
  * no longer stores any direct platform access tokens. 100% of external
  * platform traffic is routed through two unified third-party gateways:
  *
- *   1. Bundle.social API  -> organic profiles, UGC posting, calendar sync
+ *   1. Bundle.social API  -> organic profiles, organic posting, calendar sync
  *   2. Zernio API         -> paid ad accounts (Meta, TikTok, Google, Snapchat)
  *
  * Any remaining "/oauth-callback.php?platform=X" connect request is

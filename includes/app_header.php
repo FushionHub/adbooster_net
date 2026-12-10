@@ -1416,9 +1416,11 @@ body.nav-open { overflow: hidden; touch-action: none; }
   <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/forms-pro.css?v=2">
   <!-- User app design system ("Order Book" user shell) — loaded last, re-skins the legacy inline layer -->
   <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/app-pro.css?v=3">
+  <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/adsbooster-ui.css?v=1">
 <?php if (($_appPage ?? '') === 'pricing-plan'): ?>
   <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/pricing-pro.css?v=3">
 <?php endif; ?>
+  <script>document.documentElement.classList.add("ui-js");</script>
 </head>
 <body>
 <?php if (!empty($_SESSION['impersonator'])): ?>
@@ -1472,12 +1474,6 @@ body.nav-open { overflow: hidden; touch-action: none; }
           <span>Make something</span><i class="ph ph-caret-down caret"></i>
         </button>
         <div class="nav-group-body">
-          <a href="<?= url('ugc-generator') ?>" class="nav-item <?= $_appPage==='ugc-generator'?'active':'' ?>">
-            <i class="ph ph-image-square"></i> <span>Image Studio</span>
-          </a>
-          <a href="<?= url('ugc-video-studio') ?>" class="nav-item <?= $_appPage==='ugc-video-studio'?'active':'' ?>">
-            <i class="ph ph-video-camera"></i> <span>Video Studio</span>
-          </a>
           <a href="<?= url('post-creator') ?>" class="nav-item <?= $_appPage==='post-creator'?'active':'' ?>">
             <i class="ph ph-note-pencil"></i> <span>Write a post</span>
           </a>

@@ -20,16 +20,18 @@ if (!empty($_SESSION['adsbooster_consent'])) {
                     <div>
                         <h3 class="text-white fw-semibold mb-1" style="font-size:15px;">We value your privacy</h3>
                         <p id="cookie-banner-desc" class="mb-0" style="color:#a1a1aa;font-size:13px;line-height:1.6;">
-                            We use cookies to enhance your browsing experience, serve personalized ads or content, and analyze our traffic. By clicking "Accept All", you consent to our use of cookies. You can customise which categories you allow below.
+                            We ask before anything optional is stored. <strong style="color:#e4e4e7;font-weight:600;">Necessary cookies</strong>
+                            (session, sign-in, security) are the only ones the site needs to work.
+                            Analytics and marketing stay off until you say yes — pick exactly what you allow below.
                         </p>
                     </div>
                 </div>
                 <div class="d-flex gap-2 flex-shrink-0 flex-wrap">
-                    <button id="cookie-btn-reject" class="btn btn-outline-secondary btn-sm rounded-pill fw-medium cookie-btn-outline" type="button">Reject All</button>
+                    <button id="cookie-btn-reject" class="btn btn-sm rounded-pill fw-semibold cookie-btn-green" type="button" aria-label="Allow necessary cookies only">Necessary only</button>
                     <button id="cookie-btn-customise" class="btn btn-outline-secondary btn-sm rounded-pill fw-medium cookie-btn-outline d-inline-flex align-items-center gap-1" type="button">
-                        <i class="ph ph-sliders-horizontal"></i> Customise
+                        <i class="ph ph-sliders-horizontal"></i> Pick cookies
                     </button>
-                    <button id="cookie-btn-accept" class="btn btn-sm rounded-pill fw-semibold cookie-btn-green" type="button">Accept All</button>
+                    <button id="cookie-btn-accept" class="btn btn-outline-secondary btn-sm rounded-pill fw-medium cookie-btn-outline" type="button">Accept all</button>
                 </div>
             </div>
         </div>
@@ -278,11 +280,20 @@ if (!empty($_SESSION['adsbooster_consent'])) {
 
     function loadAnalytics() {
         if (window._adsbooster_analytics_loaded) return;
+        // GA4 measurement id is configured by the admin (site_settings key
+        // `google_analytics_id`). No placeholder id is ever shipped to the
+        // browser: with no id configured, analytics simply never loads.
+        var gaId = <?= json_encode(trim((string)get_setting('google_analytics_id', '')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        if (!gaId) return;
         window._adsbooster_analytics_loaded = true;
         var s = document.createElement('script');
-        s.src = 'https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXXXX';
+        s.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(gaId);
         s.async = true;
         document.head.appendChild(s);
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){dataLayer.push(arguments);}
+        gtag('js', new Date());
+        gtag('config', gaId, { anonymize_ip: true });
     }
 
     function loadMarketing() {

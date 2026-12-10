@@ -22,6 +22,47 @@ ini_set('display_errors', '1');
 @set_time_limit(0);
 @ini_set('memory_limit', '512M');
 
+// ============================================================================
+// SECURITY GATE — this installer can execute arbitrary schema SQL and REWRITE
+// config/db.local.php. It must never stay reachable on a live host:
+//
+//   1. AUTO-LOCK: once the app database is installed (config/db.local.php
+//      exists AND its database answers), the installer refuses to run and
+//      prints deletion instructions.
+//   2. SETUP TOKEN: additionally, when config/setup_token.php exists, the
+//      token inside it must be supplied (?token=… or the form field) — the
+//      deploy pipeline generates that file; the operator pastes the value.
+//
+// Both layers must fail OPEN ONLY for a brand-new deployment (no db.local.php
+// at all) — exactly the state in which the installer is legitimately needed.
+// ============================================================================
+$installerLockFile = __DIR__ . '/cache/installer.lock';
+$setupTokenFile    = __DIR__ . '/config/setup_token.php';
+$setupTokenValue   = is_file($setupTokenFile) ? trim((string)(@include $setupTokenFile)) : '';
+$presentedToken    = (string)($_GET['token'] ?? $_POST['setup_token'] ?? '');
+
+$installedAlready = is_file(__DIR__ . '/config/db.local.php');
+
+if ($installedAlready || is_file($installerLockFile) || $setupTokenValue !== '') {
+    $locked = $installedAlready || is_file($installerLockFile);
+    $tokenOk = ($setupTokenValue === '') || hash_equals($setupTokenValue, $presentedToken);
+    if ($locked || !$tokenOk) {
+        http_response_code(403);
+        $why = $locked
+            ? 'This installer has LOCKED ITSELF: a database configuration already exists'
+            : 'A setup token is required';
+        die('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Installer locked</title></head>'
+            . '<body style="background:#080c14;color:#e5e7eb;font-family:sans-serif;max-width:640px;margin:80px auto;padding:0 20px;">'
+            . '<h2 style="color:#f59e0b;">' . htmlspecialchars($why) . '.</h2>'
+            . '<p>For security the database installer refuses to run. If you genuinely need to re-install:</p>'
+            . '<ol><li>Delete <code>config/db.local.php</code> (fresh install) or the lock file <code>cache/installer.lock</code>,</li>'
+            . '<li>present the token from <code>config/setup_token.php</code> via <code>?token=…</code> when one exists,</li>'
+            . '<li>and <strong>delete <code>installsql-now.php</code></strong> from the server immediately afterwards.</li></ol>'
+            . '<p style="color:#6b7280;">Adsbooster.net security policy — see DEPLOYMENT.md.</p>'
+            . '</body></html>');
+    }
+}
+
 $sqlFiles = [
     __DIR__ . '/adsbooster_cpanel_full.sql',
     __DIR__ . '/database/adsbooster_complete.sql'
@@ -200,6 +241,15 @@ if ($action === 'install') {
             ];
 
             $successMsg = "Database successfully installed and verified on cPanel in {$elapsed} seconds!";
+
+            // AUTO-LOCK: the installer's job is done — drop the sentinel so
+            // every later request is refused even if the operator forgets to
+            // delete this file.
+            if (!is_dir(__DIR__ . '/cache')) {
+                @mkdir(__DIR__ . '/cache', 0755, true);
+            }
+            @file_put_contents($installerLockFile, date('c') . " installer locked after successful install\n");
+
         } catch (\Throwable $e) {
             $errorMsg = "Installation failed: " . htmlspecialchars($e->getMessage());
         }

@@ -45,10 +45,23 @@ try {
         'status'     => 'running',
     ]);
 
+    // ── ZERNIO STATUS RECONCILIATION ────────────────────────────────
+    // "Ads published are not in sync with Zernio" fix: the local
+    // ad_campaigns.status previously NEVER reconciled with the gateway's
+    // truth. A campaign paused, completed or exhausted on Zernio's side
+    // stayed 'active' locally forever (and kept pulling metrics). This pass
+    // reads GET /v1/ads/campaigns/{id} for EVERY mapped campaign (any local
+    // status) and persists the gateway-confirmed state:
+    //   - simulated/failed detail answers are SKIPPED (nothing invented),
+    //   - only allowed transitions are applied (terminal local states
+    //     'failed'/'completed' are never resurrected),
+    //   - the user is notified on every real transition.
+    $sync = reconcileZernioStatuses();
+
     $campaigns = db()->fetchAll(
         "SELECT id, user_id, campaign_name, zernio_campaign_id
          FROM ad_campaigns
-         WHERE status = 'active'
+         WHERE status IN ('active', 'paused', 'completed')
            AND zernio_campaign_id IS NOT NULL
            AND zernio_campaign_id <> ''
          ORDER BY id ASC"
@@ -160,11 +173,14 @@ try {
     }
 
     $note = sprintf(
-        'Wrote %d Zernio metric row(s); %d campaign(s) had no usable data; %d run(s) refused (simulated payload, not persisted — set a live Zernio API key for real metrics); %d failed.',
+        'Wrote %d Zernio metric row(s); %d campaign(s) had no usable data; %d run(s) refused (simulated payload, not persisted — set a live Zernio API key for real metrics); %d failed. Status sync: %d checked, %d reconciled, %d skipped (simulated/unreachable).',
         $written,
         $noData,
         $simulatedSkipped,
-        $failed
+        $failed,
+        $sync['checked'],
+        $sync['reconciled'],
+        $sync['skipped']
     );
     if ($written === 0 && $failed === 0) {
         $note .= ' Nothing was invented.';
@@ -199,6 +215,163 @@ function finish(?int $logId, string $status, string $note): void
         'status'      => $status,
         'notes'       => $note,
     ], 'id = ?', [$logId]);
+}
+
+/**
+ * Reconcile local ad_campaigns.status with the LIVE Zernio campaign state.
+ *
+ * Reads GET /v1/ads/campaigns/{id} (ThirdPartyGateway::getCampaignDetail)
+ * for every mapped campaign — regardless of local status — and persists the
+ * gateway-confirmed state so Adsbooster never disagrees with the network:
+ *
+ *   remote paused / paused_*        → local 'paused'
+ *   remote completed/ended/exhausted→ local 'completed'
+ *   remote active/running/delivering→ local 'active'
+ *
+ * Honesty rules:
+ *   - a SIMULATED detail answer (placeholder key) is skipped, never applied;
+ *   - terminal local states ('failed', 'completed') are never resurrected —
+ *     a refunded campaign stays refunded, a finished campaign stays finished;
+ *   - unknown remote statuses are logged, not guessed;
+ *   - every real transition notifies the owner (active→paused etc.).
+ *
+ * @return array{checked:int, reconciled:int, skipped:int, unchanged:int}
+ */
+function reconcileZernioStatuses(): array
+{
+    $stats = ['checked' => 0, 'reconciled' => 0, 'skipped' => 0, 'unchanged' => 0];
+
+    $rows = db()->fetchAll(
+        "SELECT id, user_id, campaign_name, status, zernio_campaign_id, targeting_spec
+         FROM ad_campaigns
+         WHERE zernio_campaign_id IS NOT NULL AND zernio_campaign_id <> ''"
+    );
+    if (!$rows) {
+        return $stats;
+    }
+
+    // Remote-status → local-status map (conservative: unknown → no change).
+    $map = [
+        'active' => 'active', 'running' => 'active', 'delivering' => 'active',
+        'live' => 'active', 'launched' => 'active', 'enabled' => 'active',
+        'paused' => 'paused', 'paused_by_user' => 'paused', 'paused_by_system' => 'paused',
+        'on_hold' => 'paused', 'hold' => 'paused',
+        'completed' => 'completed', 'complete' => 'completed', 'ended' => 'completed',
+        'finished' => 'completed', 'exhausted' => 'completed', 'depleted' => 'completed',
+        'expired' => 'completed', 'budget_spent' => 'completed',
+        'deleted' => 'completed', 'removed' => 'completed', 'archived' => 'completed',
+    ];
+
+    foreach ($rows as $c) {
+        $stats['checked']++;
+        $zid = trim((string)$c['zernio_campaign_id']);
+        if ($zid === '') {
+            $stats['skipped']++;
+            continue;
+        }
+
+        try {
+            $res = ThirdPartyGateway::getCampaignDetail($zid);
+        } catch (\Throwable $gw) {
+            $stats['skipped']++;
+            error_log("status-sync: gateway error for campaign {$c['id']} ({$zid}): " . $gw->getMessage());
+            continue;
+        }
+
+        $payload = is_array($res['data'] ?? null) ? $res['data'] : [];
+
+        // Fabrication guard: a sandbox answer must never flip local state.
+        if (!empty($payload['simulated'])) {
+            $stats['skipped']++;
+            continue;
+        }
+        if (empty($res['success'])) {
+            $stats['skipped']++;
+            error_log('status-sync: Zernio HTTP ' . (int)($res['status_code'] ?? 0)
+                . ' for campaign ' . $c['id'] . ' (' . $zid . ')');
+            continue;
+        }
+
+        // Defensive extraction: the detail shape may nest the campaign object
+        // or expose the status under several documented key names.
+        $remote = null;
+        foreach (
+            [
+                $payload['status'] ?? null,
+                $payload['campaignStatus'] ?? null,
+                $payload['state'] ?? null,
+                $payload['campaign']['status'] ?? null,
+                (is_array($payload['data'] ?? null) ? ($payload['data']['status'] ?? null) : null),
+            ] as $candidate
+        ) {
+            if (is_string($candidate) && trim($candidate) !== '') {
+                $remote = strtolower(trim($candidate));
+                break;
+            }
+        }
+        if ($remote === null || !isset($map[$remote])) {
+            if ($remote !== null) {
+                error_log("status-sync: unmapped remote status '{$remote}' for campaign {$c['id']} — left unchanged.");
+            }
+            $stats['skipped']++;
+            continue;
+        }
+
+        $target = $map[$remote];
+        $local  = strtolower((string)$c['status']);
+
+        if ($local === $target) {
+            $stats['unchanged']++;
+            continue;
+        }
+
+        // Terminal local states are never resurrected from the remote side:
+        // a refunded ('failed') campaign stays refunded; a locally completed
+        // campaign stays completed (its spend history is already closed out).
+        if (in_array($local, ['failed', 'completed'], true)) {
+            $stats['unchanged']++;
+            continue;
+        }
+
+        try {
+            $spec = json_decode((string)($c['targeting_spec'] ?? '{}'), true) ?: [];
+            $spec['zernio_status_synced_at'] = date('c');
+            $spec['zernio_remote_status']    = $remote;
+            db()->update('ad_campaigns', [
+                'status'         => $target,
+                'targeting_spec' => json_encode($spec),
+                'updated_at'     => date('Y-m-d H:i:s'),
+            ], 'id = ? AND status = ?', [$c['id'], $c['status']]);
+            $stats['reconciled']++;
+
+            $link = (defined('BASE_URL') ? BASE_URL : '') . '/dashboard';
+            $names = [
+                'active'    => ['ad_published', 'Campaign is running again', 'Your campaign “' . $c['campaign_name'] . '” is live on the ad network.'],
+                'paused'    => ['ad_paused', 'Campaign paused on the ad network', 'Your campaign “' . $c['campaign_name'] . '” was paused on the ad network. Spending has stopped.'],
+                'completed' => ['ad_completed', 'Campaign completed', 'Your campaign “' . $c['campaign_name'] . '” has finished on the ad network. Final results are in your dashboard.'],
+            ];
+            [$type, $subject, $summary] = $names[$target];
+            try {
+                require_once __DIR__ . '/../modules/notifier.php';
+                Notifier::user((int)$c['user_id'], $type, [
+                    'subject'    => $subject,
+                    'summary'    => $summary,
+                    'campaign_name' => (string)$c['campaign_name'],
+                    'link'       => $link,
+                    'time'       => date('c'),
+                ]);
+            } catch (\Throwable $nErr) {
+                error_log('status-sync notification failed for campaign ' . $c['id'] . ': ' . $nErr->getMessage());
+            }
+
+            error_log("status-sync: campaign {$c['id']} reconciled {$local} → {$target} (remote '{$remote}').");
+        } catch (\Throwable $wErr) {
+            $stats['skipped']++;
+            error_log("status-sync: write failed for campaign {$c['id']}: " . $wErr->getMessage());
+        }
+    }
+
+    return $stats;
 }
 
 /**

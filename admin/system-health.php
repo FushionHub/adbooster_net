@@ -51,11 +51,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($act === 'send_test_email') {
             $testTo = trim($_POST['test_email'] ?? '');
             if (filter_var($testTo, FILTER_VALIDATE_EMAIL)) {
-                $sent = send_notification_email($testTo, 'System Health Diagnostic Test', 'This is a test notification email from Adsbooster Admin System Health.');
-                if ($sent) {
+                // FIX: the old call to send_notification_email() hit an
+                // undefined function and fataled the page. The real API is
+                // EmailService::sendDirectEmail() — and it returns an ARRAY
+                // (always truthy), so success must be read from ['success'];
+                // a bare truthiness check reported every failure as sent.
+                $res = EmailService::sendDirectEmail(
+                    $testTo,
+                    'System Health Diagnostic Test',
+                    '<p>This is a test notification email from Adsbooster Admin System Health.</p>'
+                );
+                if (!empty($res['success'])) {
                     set_flash('success', "Test diagnostic email successfully sent to {$testTo}.");
                 } else {
-                    set_flash('error', "Failed to send email to {$testTo}. Check mail configuration.");
+                    set_flash('error', "Failed to send email to {$testTo}. Check mail configuration. " . (string)($res['message'] ?? ''));
                 }
             } else {
                 set_flash('error', 'Invalid email address provided.');

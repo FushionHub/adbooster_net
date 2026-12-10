@@ -90,7 +90,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (empty($errors)) {
             try {
-                require_once __DIR__ . '/modules/rate_sheet.php';
 
                 $persistStatus = $status;
                 // Asynchronize status Synchronization With The Zernio Ad Engine.
@@ -122,7 +121,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // campaign commits is daily × timeline days (a lifetime budget
                 // commits its full amount) — the same number the launcher
                 // debited and the worker refunds if the launch is rejected.
-                require_once __DIR__ . '/modules/rate_sheet.php';
 
                 $campaignDays    = (int)($_POST['campaign_days'] ?? ($spec['campaign_days'] ?? 30));
                 if (!in_array($campaignDays, RateSheet::durationOptions(), true)) {

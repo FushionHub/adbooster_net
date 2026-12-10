@@ -30,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('error', 'Confirmation email did not match — deletion cancelled.');
         } else {
             db()->delete('users', 'id=?', [$uId]);
-            set_flash('success', "User {$target['email']} (#{ $uId }) deleted permanently.");
+            set_flash('success', "User {$target['email']} (#{$uId}) deleted permanently.");
         }
         redirect(url('admin/users'));
     }
@@ -171,15 +171,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  JSON lookup (used by the Message Users composer's user picker)
+// ─────────────────────────────────────────────────────────────
+if (isset($_GET['lookup'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $q = trim((string)$_GET['lookup']);
+    $out = [];
+    if (mb_strlen($q) >= 2) {
+        try {
+            $rows = db()->fetchAll(
+                "SELECT id, full_name, email FROM users
+                 WHERE full_name LIKE ? OR email LIKE ?
+                 ORDER BY created_at DESC LIMIT 8",
+                ["%{$q}%", "%{$q}%"]
+            );
+            foreach ($rows as $r) {
+                $out[] = [
+                    'id'        => (int)$r['id'],
+                    'full_name' => (string)($r['full_name'] ?? ''),
+                    'email'     => (string)($r['email'] ?? ''),
+                ];
+            }
+        } catch (\Throwable $e) {
+            $out = [];
+        }
+    }
+    echo json_encode(['users' => $out]);
+    exit;
+}
+
+// ─────────────────────────────────────────────────────────────
 //  Listing, filters, KPIs
 // ─────────────────────────────────────────────────────────────
 $search   = trim((string)($_GET['q'] ?? ''));
 $fStatus  = trim((string)($_GET['status'] ?? ''));
 $fRole    = trim((string)($_GET['role'] ?? ''));
+$fTier    = trim((string)($_GET['tier'] ?? '')); // '' | paid | free
 $page     = max(1, (int)($_GET['page'] ?? 1));
 // The admin picks how many rows per page (10–100); 25 is the default.
 $perPageRaw = (int)($_GET['per_page'] ?? 25);
 $perPage    = in_array($perPageRaw, [10, 25, 50, 100], true) ? $perPageRaw : 25;
+
+// ONE paid definition, shared with the messaging engine: the account carries
+// a plan (users.plan_id, set by the payment processor) OR has at least one
+// successful plan_subscription transaction.
+$paidExpr = "(
+    (u.plan_id IS NOT NULL AND u.plan_id > 0)
+    OR EXISTS (
+        SELECT 1 FROM transactions t
+        WHERE t.user_id = u.id
+          AND t.type = 'plan_subscription'
+          AND t.status = 'successful'
+    )
+)";
 
 $conds  = ['1=1'];
 $params = [];
@@ -197,6 +241,11 @@ if (in_array($fRole, ['user', 'team_member', 'admin'], true)) {
     $conds[]  = 'u.role = ?';
     $params[] = $fRole;
 }
+if ($fTier === 'paid') {
+    $conds[] = $paidExpr;
+} elseif ($fTier === 'free') {
+    $conds[] = 'NOT ' . $paidExpr;
+}
 $where = implode(' AND ', $conds);
 
 $total = (int)db()->fetchOne("SELECT COUNT(*) AS c FROM users u WHERE {$where}", $params)['c'];
@@ -205,7 +254,7 @@ $page  = min($page, $pages);
 $offset = ($page - 1) * $perPage;
 
 $users = db()->fetchAll(
-    "SELECT u.*, p.name AS plan_name FROM users u
+    "SELECT u.*, p.name AS plan_name, ({$paidExpr}) AS is_paid FROM users u
      LEFT JOIN pricing_plans p ON p.id = u.plan_id
      WHERE {$where}
      ORDER BY u.created_at DESC
@@ -219,9 +268,10 @@ $kpi = db()->fetchOne(
             SUM(status='active')   AS active,
             SUM(status='suspended') AS suspended,
             SUM(status='pending')  AS pending,
+            SUM({$paidExpr}) AS paid,
             COALESCE(SUM(ai_credits),0) AS ai_total,
             COALESCE(SUM(ad_credits),0) AS ad_total
-     FROM users"
+     FROM users u"
 );
 
 function user_query(array $extra): string
@@ -243,6 +293,8 @@ require_once __DIR__ . '/sidebar.php';
     <?php
     $kpis = [
         ['label' => 'Total Users',   'value' => number_format((int)$kpi['total']),    'icon' => 'ph-users-three', 'color' => 'green'],
+        ['label' => 'Paid',          'value' => number_format((int)($kpi['paid'] ?? 0)), 'icon' => 'ph-crown',    'color' => 'yellow'],
+        ['label' => 'Free',          'value' => number_format(max(0, (int)$kpi['total'] - (int)($kpi['paid'] ?? 0))), 'icon' => 'ph-user', 'color' => 'blue'],
         ['label' => 'Active',        'value' => number_format((int)$kpi['active']),   'icon' => 'ph-user-check',  'color' => 'blue'],
         ['label' => 'Suspended',     'value' => number_format((int)$kpi['suspended']),'icon' => 'ph-user-minus',  'color' => 'red'],
         ['label' => 'Pending',       'value' => number_format((int)$kpi['pending']),  'icon' => 'ph-user-clock',  'color' => 'yellow'],
@@ -285,6 +337,14 @@ require_once __DIR__ . '/sidebar.php';
                 <?php foreach (['user', 'team_member', 'admin'] as $r): ?>
                     <option value="<?= $r ?>" <?= $fRole === $r ? 'selected' : '' ?>><?= ucfirst(str_replace('_', ' ', $r)) ?></option>
                 <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label-admin">Tier</label>
+            <select name="tier" class="form-select-admin w-100">
+                <option value="">Paid + free</option>
+                <option value="paid" <?= $fTier === 'paid' ? 'selected' : '' ?>>Paid only</option>
+                <option value="free" <?= $fTier === 'free' ? 'selected' : '' ?>>Free only</option>
             </select>
         </div>
         <div class="col-md-1">
@@ -330,7 +390,13 @@ require_once __DIR__ . '/sidebar.php';
                     <td class="text-capitalize"><?= e($u['role']) ?></td>
                     <td class="text-white"><?= e(price_ngn_fmt((float)$u['ad_credits'])) ?></td>
                     <td class="text-white"><?= number_format((int)$u['ai_credits']) ?></td>
-                    <td><?= e($u['plan_name'] ?? 'Free') ?></td>
+                    <td>
+                        <?php $isPaid = !empty($u['is_paid']); ?>
+                        <span class="badge-status <?= $isPaid ? 'active' : 'inactive' ?>"><?= $isPaid ? 'Paid' : 'Free' ?></span>
+                        <?php if (!empty($u['plan_name'])): ?>
+                            <div class="text-muted" style="font-size:0.7rem;"><?= e($u['plan_name']) ?></div>
+                        <?php endif; ?>
+                    </td>
                     <td>
                         <?php if ($u['is_verified_seller']): ?>
                             <span class="badge-status active">Verified</span>

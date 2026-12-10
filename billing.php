@@ -42,7 +42,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') ==
             require_once __DIR__ . '/modules/notifier.php';
         }
         $invoicePath = InvoiceGenerator::generate($txId);
-        db()->update('transactions', ['invoice_path' => $invoicePath], 'id = ?', [$txId]);
+        // The DB link is the point of the whole flow — if it fails, the PDF on
+        // disk is an orphan nobody can open from the UI. Delete the file and
+        // surface the failure instead of leaving a dangling asset.
+        try {
+            db()->update('transactions', ['invoice_path' => $invoicePath], 'id = ?', [$txId]);
+        } catch (\Throwable $dbErr) {
+            $absolute = ROOT_PATH . '/' . ltrim($invoicePath, '/');
+            if (is_file($absolute)) {
+                @unlink($absolute);
+            }
+            throw $dbErr;
+        }
 
         $invNumber = (string)($tx['invoice_number'] ?? ('INV-' . $txId));
         $sent = Notifier::user($userId, 'invoice_ready', [

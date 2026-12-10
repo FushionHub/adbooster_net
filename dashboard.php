@@ -131,24 +131,29 @@ $timeGreeting = match (true) {
 $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
 ?>
 
-<!-- Top Welcome & Quick Action Bar -->
-<div class="page-header" style="margin-bottom:28px">
-    <div>
-        <h1 class="page-title" style="margin:0"><?= $timeGreeting ?>, <?= $_appName ?></h1>
-        <p class="page-subtitle" style="margin-top:4px">
-            <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase"><?= e($planName) ?></span>
-        </p>
-    </div>
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <a href="<?= url('create-ad') ?>" class="btn-accent">
-            <i class="ph ph-plus-circle" style="font-size:18px"></i> New Campaign
-        </a>
-        <a href="<?= url('post-creator') ?>" class="btn-outline-dark">
-            <i class="ph ph-note-pencil" style="font-size:18px"></i> Create Post
-        </a>
-        <a href="<?= url('billing') ?>" class="btn-outline-dark">
-            <i class="ph ph-wallet" style="font-size:18px"></i> Add Funds
-        </a>
+<!-- Top Welcome & Quick Action Bar (3D network stage) -->
+<div class="page-header ui-stage" style="margin-bottom:28px;position:relative;overflow:hidden;border-radius:16px;border:1px solid var(--border-soft);background:linear-gradient(155deg, rgba(16,24,40,.55), rgba(10,14,22,.2));padding:26px 26px 24px">
+    <canvas data-canvas="network" aria-hidden="true"
+            style="position:absolute;inset:0;width:100%;height:100%;opacity:.5;pointer-events:none"></canvas>
+    <div style="position:relative;display:flex;justify-content:space-between;align-items:flex-end;gap:18px;flex-wrap:wrap">
+        <div style="min-width:0">
+            <h1 class="page-title" style="margin:0"><?= $timeGreeting ?>, <?= $_appName ?></h1>
+            <p class="page-subtitle" style="margin-top:6px">
+                <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase"><?= e($planName) ?></span>
+                <span style="color:var(--fg3)">— campaigns run on Zernio, posts dispatch through your own Bundle.social team</span>
+            </p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:relative">
+            <a href="<?= url('create-ad') ?>" class="btn-accent">
+                <i class="ph ph-plus-circle" style="font-size:18px"></i> New Campaign
+            </a>
+            <a href="<?= url('post-creator') ?>" class="btn-outline-dark">
+                <i class="ph ph-note-pencil" style="font-size:18px"></i> Create Post
+            </a>
+            <a href="<?= url('billing') ?>" class="btn-outline-dark">
+                <i class="ph ph-wallet" style="font-size:18px"></i> Add Funds
+            </a>
+        </div>
     </div>
 </div>
 
@@ -190,24 +195,24 @@ if (time() > $promptDismissed) {
 
 <!-- Stats Row: KPI ticker band (label / value / link, ledger style) -->
 <div class="kpi-band">
-    <a href="<?= url('billing') ?>" class="kpi-cell">
+    <a href="<?= url('billing') ?>" class="kpi-cell ui-reveal">
         <div class="kpi-label">Ad Wallet Credits</div>
         <div class="kpi-value money"><?= e(price_ngn_fmt($adCredits)) ?></div>
         <div class="kpi-delta"><span class="kpi-link">Top up →</span></div>
     </a>
-    <a href="<?= url('post-creator') ?>" class="kpi-cell">
+    <a href="<?= url('post-creator') ?>" class="kpi-cell ui-reveal">
         <div class="kpi-label">AI Credits</div>
-        <div class="kpi-value"><?= number_format($aiCredits) ?></div>
+        <div class="kpi-value" data-count="<?= (int)$aiCredits ?>"><?= number_format($aiCredits) ?></div>
         <div class="kpi-delta"><span class="kpi-link">Generate →</span></div>
     </a>
-    <a href="<?= url('analytics') ?>" class="kpi-cell">
+    <a href="<?= url('analytics') ?>" class="kpi-cell ui-reveal">
         <div class="kpi-label">Campaigns Launched</div>
-        <div class="kpi-value"><?= count($recentCampaigns) ?></div>
+        <div class="kpi-value" data-count="<?= count($recentCampaigns) ?>"><?= count($recentCampaigns) ?></div>
         <div class="kpi-delta"><span class="kpi-link">Analytics →</span></div>
     </a>
-    <a href="<?= url('social-connect') ?>" class="kpi-cell">
+    <a href="<?= url('social-connect') ?>" class="kpi-cell ui-reveal">
         <div class="kpi-label">Connected Accounts</div>
-        <div class="kpi-value"><?= count($organicAccounts) + count($adAccounts) ?></div>
+        <div class="kpi-value" data-count="<?= count($organicAccounts) + count($adAccounts) ?>"><?= count($organicAccounts) + count($adAccounts) ?></div>
         <div class="kpi-delta"><span class="kpi-link"><?= count($organicAccounts) ?> organic · <?= count($adAccounts) ?> ads →</span></div>
     </a>
 </div>
@@ -258,8 +263,6 @@ if (time() > $promptDismissed) {
             ['ai-media-buyer',    'ph-shield-warning', 'AI Media Buyer',     'Autonomous budget rules and kill-switch'],
             ['ad-spy',            'ph-detective',      'Ad Spy',             'Competitive briefs from proven templates'],
             ['audience-builder',  'ph-users-three',    'Audience Builder',   'Segments and lookalike audiences'],
-            ['ugc-generator',     'ph-image',          'AI Image Studio',    'Nano Banana image generation'],
-            ['ugc-video-studio',  'ph-video-camera',   'AI Video Studio',    'Veo / Kling rendered ad videos'],
             ['marketplace',       'ph-storefront',     'Marketplace',        'Listings and business directory'],
             ['ecommerce-sync',    'ph-shopping-bag',   'E-Com Sync',         'Shopify and WooCommerce sync'],
             ['bounties',          'ph-hand-coins',     'Creator Bounties',   'Escrow-backed creative jobs'],
@@ -294,7 +297,7 @@ if (time() > $promptDismissed) {
                 <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:<?= count($organicAccounts) > 0 ? 'var(--green)' : 'var(--fg3)' ?>;"><?= count($organicAccounts) ?> connected</span>
             </div>
             <p style="margin:0 0 14px;font-size:12.5px;color:var(--fg3);line-height:1.5">
-                Schedule posts and publish UGC across 15+ networks from one queue.
+                Schedule posts and publish across 15+ networks from one queue.
             </p>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px">
                 <?php

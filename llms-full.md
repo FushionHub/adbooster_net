@@ -16,8 +16,8 @@ Supported networks: Meta (Facebook, Instagram), TikTok, Google Ads, LinkedIn, Pi
 ### Organic social publishing (Bundle.social)
 Connected social profiles are published through Bundle.social. A post can be published immediately (`publish_now`) or scheduled (`scheduled_posts` + a `bundle_publish_post` job that fires at the scheduled time). Workers retry with exponential backoff, and the user is notified by email on both success and failure.
 
-### AI UGC creatives (Image Studio)
-The Image Studio generates product-style UGC images through a configured image provider. Generation is billed against AI credits (5 credits per image; 100 AI credits per USD). Recent generations are listed back to the user.
+### Creatives (direct upload)
+Creative media (images and videos) is attached by direct upload in the Post Composer and the Ad Launcher, with a live in-browser preview. The former AI UGC image studio was retired in December 2026; `POST /api/v1/ugc.php` now answers `410 GONE`.
 
 ### Conversion tracking (CAPI bridge)
 Server-side conversion events can be posted to the CAPI bridge, and a drop-in browser script can be fetched for client-side events. Tracking uses a per-pixel `pixel_token` from the Server Tracking console.
@@ -88,8 +88,7 @@ Successful responses are JSON objects with `"success": true`. Errors are JSON ob
 | POST | `/api/v1/posts.php` | Create a scheduled post | `platform`, `caption`, `media_url`, `media_type`, `scheduled_time` |
 | GET | `/api/v1/posts.php?id={id}` | Fetch one post | `id` |
 | DELETE | `/api/v1/posts.php?id={id}` | Delete a post | `id` |
-| GET | `/api/v1/ugc.php` | List recent AI creatives | optional `limit` |
-| POST | `/api/v1/ugc.php` | Generate an AI UGC image | `product_name`, `ugc_style`, `creator_persona`, `aspect_ratio` |
+| *any* | `/api/v1/ugc.php` | RETIRED — answers `410 GONE` (was AI UGC image generation) | — |
 | GET | `/api/v1/credits.php` | Credit balances (ad credits + AI credits) | — |
 | GET | `/api/v1/directory.php` | Browse directory/marketplace listings | optional `category`, `q`, `limit` |
 | POST | `/api/v1/directory.php` | Create a listing | `title`, `category`, `description`, `contact_email` |
@@ -188,7 +187,6 @@ const balance = await client.credits.balance();
 | --- | --- |
 | `client.campaigns` | `list(opts)`, `get(id)`, `create(payload)`, `update(id, payload)`, `pause(id)`, `resume(id)` |
 | `client.posts` | `list(opts)`, `get(id)`, `create(payload)`, `remove(id)` |
-| `client.ugc` | `generateImage(payload)`, `listRecent(opts)` |
 | `client.credits` | `balance()` |
 | `client.directory` | `list(opts)`, `createListing(payload)` |
 | `client.reviews` | `list(opts)`, `submit(payload)` |
@@ -373,7 +371,6 @@ const scriptUrl = client.capi.scriptUrl();
 ## 6. Credits and limits
 
 - 100 AI credits per USD.
-- An AI UGC image generation costs **5 AI credits**.
 - Ad credits are consumed when a paid campaign launches.
 - API rate limit: 60 requests/minute per key; 30/minute per IP for public analytics.
 

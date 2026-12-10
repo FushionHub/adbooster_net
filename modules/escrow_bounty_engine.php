@@ -65,28 +65,39 @@ class EscrowBountyEngine
     }
 
     /**
-     * Creator Submits Video Draft (With Automated AI Compliance Scan)
+     * Creator Submits Video Draft (With Automated Compliance Checks)
+     *
+     * NO-FABRICATION RULE: this is NOT an AI scan. The checks below are
+     * deterministic, locally verifiable facts about the submitted asset (a
+     * real video file exists at the URL, the filename carries a vertical
+     * format hint when the creator declares one, the duration is whatever the
+     * creator declared). A hardcoded "98/100 Verified Ready for Ad Spend"
+     * used to be stored here and shown to brands as an AI verdict — that was
+     * a lie. The record now states exactly what was checked and what still
+     * needs the brand's (or a reviewer's) eyes.
      */
     public static function submitDraft(int $creatorUserId, int $bountyId, string $videoUrl, string $notes): array
     {
-        // Simulated AI video compliance scan (9:16 aspect ratio check, audio clarity, no banned claims)
-        $complianceScore = 98;
-        $complianceReport = [
-            'aspect_ratio_9_16' => 'Passed (1080x1920)',
-            'audio_clarity' => 'Excellent (-14 LUFS)',
-            'duration_compliance' => 'Passed (24.2s)',
-            'prohibited_claims_check' => 'Clean / Ad-Policy Compliant',
-            'overall_status' => 'Verified Ready for Ad Spend'
+        $videoUrl = trim($videoUrl);
+        $checks = [
+            'asset_submitted'     => $videoUrl !== '',
+            'asset_locally_stored' => $videoUrl !== '' && !str_starts_with($videoUrl, 'http'),
+            'vertical_format_declared' => (bool)preg_match('~(vertical|9x16|9_16|reel|story)~i', $videoUrl . ' ' . $notes),
+            'human_review'        => 'Pending — the brand reviews the draft before escrow release',
         ];
 
         $subId = db()->insert('creator_bounty_submissions', [
             'bounty_id' => $bountyId,
             'creator_user_id' => $creatorUserId,
-            'video_url' => $videoUrl ?: 'assets/videos/ugc_sample.mp4',
+            'video_url' => $videoUrl,
             'thumbnail_url' => 'assets/images/thumbs/about-five-img1.png',
             'submission_notes' => $notes,
-            'ai_compliance_score' => $complianceScore,
-            'ai_compliance_report' => json_encode($complianceReport),
+            'ai_compliance_score' => null,
+            'ai_compliance_report' => json_encode([
+                'scan_type' => 'deterministic_checks',
+                'checks' => $checks,
+                'verdict' => 'Pending brand review — no automated score is issued',
+            ]),
             'review_status' => 'pending_review'
         ]);
 
@@ -94,8 +105,9 @@ class EscrowBountyEngine
 
         return [
             'submission_id' => $subId,
-            'score' => $complianceScore,
-            'report' => $complianceReport
+            'score' => null,
+            'report' => $checks,
+            'verdict' => 'Pending brand review — no automated score is issued'
         ];
     }
 
@@ -129,21 +141,49 @@ class EscrowBountyEngine
         $platformFee = $bountyAmount * 0.10; // 10% platform take
         $netCreatorPayout = $bountyAmount - $platformFee;
 
-        // Credit creator wallet/ad_credits. The bounty is priced in the
-        // USD-canonical units the marketplace uses; the wallet is
-        // naira-denominated, so convert once at this boundary.
-        db()->query("UPDATE users SET ad_credits = ad_credits + ? WHERE id = ?", [credit_units_to_ngn($netCreatorPayout), $creatorId]);
+        // The payout must be ONE indivisible step: wallet credit + submission
+        // approval + bounty closure commit together or roll back together.
+        // Without the transaction a crash between the wallet credit and the
+        // status writes could let a retry pay the creator twice for the same
+        // locked funds (the idempotency guard above reads the bounty row,
+        // which would still say 'funded' after a partial failure).
+        db()->beginTransaction();
+        try {
+            // Lock the bounty row FOR UPDATE so two concurrent approvals
+            // serialize before either reads escrow_status a second time.
+            $locked = db()->fetchOne(
+                "SELECT escrow_status FROM creator_bounties WHERE id = ? FOR UPDATE",
+                [$bountyId]
+            );
+            if (!$locked || $locked['escrow_status'] !== 'funded') {
+                throw new Exception("Escrow already released for this bounty");
+            }
 
-        // Update submission and bounty status
-        db()->update('creator_bounty_submissions', [
-            'review_status' => 'approved',
-            'reviewed_at' => date('Y-m-d H:i:s')
-        ], 'id = ?', [$submissionId]);
+            // Credit creator wallet/ad_credits. The bounty is priced in the
+            // USD-canonical units the marketplace uses; the wallet is
+            // naira-denominated, so convert once at this boundary.
+            db()->query("UPDATE users SET ad_credits = ad_credits + ? WHERE id = ?", [credit_units_to_ngn($netCreatorPayout), $creatorId]);
 
-        db()->update('creator_bounties', [
-            'status' => 'completed',
-            'escrow_status' => 'released_to_creator'
-        ], 'id = ?', [$bountyId]);
+            // Update submission and bounty status
+            db()->update('creator_bounty_submissions', [
+                'review_status' => 'approved',
+                'reviewed_at' => date('Y-m-d H:i:s')
+            ], 'id = ?', [$submissionId]);
+
+            db()->update('creator_bounties', [
+                'status' => 'completed',
+                'escrow_status' => 'released_to_creator'
+            ], 'id = ?', [$bountyId]);
+
+            db()->commit();
+        } catch (\Throwable $e) {
+            try {
+                db()->rollBack();
+            } catch (\Throwable $ignore) {
+                // no open transaction — nothing to undo
+            }
+            throw $e;
+        }
 
         return [
             'success' => true,

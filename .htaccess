@@ -1,7 +1,7 @@
 # =============================================================
 # Adsbooster.net - Production Apache Clean URL + Security Config
 # Deployed at document root on production (https://adsbooster.net/)
-# and under /seopp/ for local development.
+# and under /adsbooster/ for local development.
 # =============================================================
 
 RewriteEngine On
@@ -72,7 +72,7 @@ RewriteRule ^payment/webhook/([a-z0-9_\-]+)/?$ payment-webhook.php?gateway=$1 [Q
 #    (avoids 301 turning POST into GET on the canonical URL)
 #
 #    THE_REQUEST always begins with the app-rooted absolute path
-#    (e.g. "/seopp/dashboard.php"), so the captured group MUST keep
+#    (e.g. "/adsbooster/dashboard.php"), so the captured group MUST keep
 #    its leading slash — a relative substitution is resolved against
 #    the filesystem directory and produces mangled URLs.
 #    The substitution carries ONLY the extensionless path: embedding
@@ -98,16 +98,16 @@ RewriteCond %{DOCUMENT_ROOT}/$1.php -f
 RewriteRule ^(.+?)/?$ $1.php [QSA,L]
 
 # -------------------------------------------------------------
-# 4. Fallback root routing for subdirectories (local /seopp/ dev)
+# 4. Fallback root routing for subdirectories (local /adsbooster/ dev)
 # -------------------------------------------------------------
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME} !-f
-RewriteCond %{DOCUMENT_ROOT}/seopp/$1.php -f
+RewriteCond %{DOCUMENT_ROOT}/adsbooster/$1.php -f
 RewriteRule ^(.+?)/?$ $1.php [QSA,L]
 
 # -------------------------------------------------------------
 # 4b. Friendly 404 for missing extensionless pages (works both at
-#     the vhost root on production and under /seopp/ locally).
+#     the vhost root on production and under /adsbooster/ locally).
 #     Paths that look like assets (contain a file extension) are
 #     left to the server's default 404 so CSS/JS keep correct
 #     status/content-type semantics.
@@ -168,7 +168,7 @@ RewriteRule ^ 404.php [L]
 # =============================================================
 # Custom Error Pages
 #    Production runs at the document root, so the paths are
-#    root-relative (/404.php). Local /seopp/ development still
+#    root-relative (/404.php). Local /adsbooster/ development still
 #    gets pretty error pages for extensionless URLs via the
 #    404.php rewrite catch above.
 # =============================================================

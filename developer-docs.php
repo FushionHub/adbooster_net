@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 
 $pageTitle = 'Developer API Documentation (A–Z) — Adsbooster.net';
-$pageDescription = 'Comprehensive reference manual for integrating Adsbooster REST API v1, multi-network social posting, ad campaigns, AI UGC image generation, and webhooks.';
+$pageDescription = 'Comprehensive reference manual for integrating Adsbooster REST API v1, multi-network social posting, ad campaigns, and webhooks.';
 require_once __DIR__ . '/includes/app_header.php';
 ?>
 
@@ -70,7 +70,7 @@ require_once __DIR__ . '/includes/app_header.php';
             <h1 class="page-title mb-1">
                 <i class="ph-bold ph-code text-accent me-2"></i> Developer Documentation &amp; REST API (A–Z)
             </h1>
-            <p class="page-subtitle mb-0">Build automated workflows, generate AI UGC ad imagery, publish posts live to connected social networks, manage ad budgets, and receive signed webhooks.</p>
+            <p class="page-subtitle mb-0">Build automated workflows, publish posts live to connected social networks, manage ad budgets, and receive signed webhooks.</p>
         </div>
         <div class="d-flex align-items-center gap-2">
             <a href="<?= url('api-settings') ?>" class="btn btn-accent btn-sm rounded-pill px-3">
@@ -99,10 +99,9 @@ require_once __DIR__ . '/includes/app_header.php';
                 <a href="#ep-credits">1. Balances &amp; Wallet</a>
                 <a href="#ep-campaigns">2. Ad Campaigns</a>
                 <a href="#ep-posts">3. Multi-Network Social Posts</a>
-                <a href="#ep-ugc">4. AI UGC Image Studio</a>
-                <a href="#ep-directory">5. Verified Directory &amp; Leads</a>
-                <a href="#ep-reviews">6. Platform Reviews &amp; Ratings</a>
-                                <a href="#ep-webhooks">7. Webhooks Management</a><a href="#ep-public-analytics">8. Public Analytics Feed</a>
+                <a href="#ep-directory">4. Verified Directory &amp; Leads</a>
+                <a href="#ep-reviews">5. Platform Reviews &amp; Ratings</a>
+                                <a href="#ep-webhooks">6. Webhooks Management</a><a href="#ep-public-analytics">7. Public Analytics Feed</a>
 
                 <div class="text-white-50 font-size-11 fw-bold text-uppercase px-2 mt-3 mb-2">Client SDKs</div>
                 <a href="#guides">Step-by-Step Guides (5)</a>
@@ -119,7 +118,7 @@ require_once __DIR__ . '/includes/app_header.php';
             <div id="quickstart" class="card-dark p-4 rounded-4 mb-4" style="background:#0d1524 !important; border:1px solid rgba(255,255,255,0.08) !important;">
                 <h3 class="text-white fw-bold h5 mb-2">Getting Started with Adsbooster API v1</h3>
                 <p class="text-white-50 font-size-14 mb-3" style="color:#cbd5e1 !important;">
-                    The Adsbooster API provides programmatic access to our autonomous ad scaling engine, multi-channel social posting suite, AI UGC image studio, and local verified business directory. All requests require HTTPS and return standard JSON payloads.
+                    The Adsbooster API provides programmatic access to our autonomous ad scaling engine, multi-channel social posting suite, and local verified business directory. All requests require HTTPS and return standard JSON payloads.
                 </p>
 
                 <div class="d-flex align-items-center justify-content-between p-3 rounded-3 flex-wrap gap-2 mb-2" style="background:#060910;border:1px solid rgba(255,255,255,0.08);">
@@ -224,7 +223,7 @@ GET <?= BASE_URL ?>/api/v1/credits.php?api_key=adsb_live_your_api_key_here
                                 <td><code>ai_credits</code></td>
                                 <td class="text-accent">AI operations</td>
                                 <td><code>100 AI credits = $1.00 USD</code></td>
-                                <td>AI UGC image: <code>5 AI credits</code> per image · AI script: <code>1 AI credit</code></td>
+                                <td>AI script: <code>1 AI credit</code> per generation</td>
                             </tr>
                         </tbody>
                     </table>
@@ -396,7 +395,7 @@ app.listen(3000);
                                     <a href="<?= BASE_URL ?>/social-connect.php" target="_blank" class="text-white font-size-12 text-decoration-none hover-underline d-inline-flex align-items-center gap-1">
                                         Channel Connections <i class="ph ph-arrow-square-out font-size-10"></i>
                                     </a>
-                                    <div class="text-white-50 font-size-11">UGC video publishing &amp; scheduled organic posts dispatch via <code>createOrganicPost()</code>.</div>
+                                    <div class="text-white-50 font-size-11">Scheduled organic posts dispatch via <code>createOrganicPost()</code>.</div>
                                 </td>
                                 <td>
                                     <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">bundle_social · organic_profile</span>
@@ -428,7 +427,7 @@ app.listen(3000);
                                     <a href="<?= BASE_URL ?>/social-connect.php" target="_blank" class="text-white font-size-12 text-decoration-none hover-underline d-inline-flex align-items-center gap-1">
                                         Channel Connections <i class="ph ph-arrow-square-out font-size-10"></i>
                                     </a>
-                                    <div class="text-white-50 font-size-11">Posts &amp; UGC broadcasts schedule through <code>SocialPostEngine</code> &rarr; Bundle.social.</div>
+                                    <div class="text-white-50 font-size-11">Posts schedule through <code>SocialPostEngine</code> &rarr; Bundle.social.</div>
                                 </td>
                                 <td>
                                     <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">bundle_social · organic_profile</span>
@@ -687,50 +686,6 @@ curl -X GET "<?= BASE_URL ?>/api/v1/credits.php" \
                 </div>
             </div>
 
-            <!-- Endpoint 4: AI UGC Image Studio -->
-            <div id="ep-ugc" class="card-dark p-4 rounded-4 mb-4" style="background:#0d1524 !important; border:1px solid rgba(255,255,255,0.08) !important;">
-                <div class="d-flex align-items-center gap-2 mb-2">
-                    <span class="method-pill method-post">POST</span>
-                    <span class="method-pill method-get">GET</span>
-                    <code class="text-white fw-bold font-size-15">/api/v1/ugc.php</code>
-                </div>
-                <p class="text-white-50 font-size-13 mb-3">Synthesize photorealistic UGC ad imagery with customizable personas, aspect ratios, promotional trust badges, and variations.</p>
-
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Generate UGC Image Payload</div>
-                        <div class="code-block">
-{
-  "product_name": "Luxe Eye Cream",
-  "ugc_style": "selfie_hold",
-  "creator_persona": "gen_z",
-  "aspect_ratio": "1:1",
-  "target_audience": "Women 25-45",
-  "badge_text": "⭐⭐⭐⭐⭐ Top Rated",
-  "seed": 482910
-}
-                        </div>
-                    </div>
-                    <div class="col-md-6">
-                        <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Response (201 Created)</div>
-                        <div class="code-block">
-{
-  "success": true,
-  "creative": {
-    "image_url": "/assets/uploads/ai/gemini/ugc_482910_1.png",
-    "hook_headline": "Stop wasting budget on 10-step routines",
-    "ad_copy": "Grab yours today with free express shipping!",
-    "badge_text": "⭐⭐⭐⭐⭐ Top Rated",
-    "seed": 482910
-  },
-  "credits_remaining": 478
-}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Endpoint 5: Directory & Leads -->
             <div id="ep-directory" class="card-dark p-4 rounded-4 mb-4" style="background:#0d1524 !important; border:1px solid rgba(255,255,255,0.08) !important;">
                 <div class="d-flex align-items-center gap-2 mb-2">
                     <span class="method-pill method-get">GET</span>
@@ -761,7 +716,7 @@ curl -X GET "<?= BASE_URL ?>/api/v1/directory.php?category=Retail&limit=5" \
 {
   "rating": 5,
   "title": "Unmatched ROAS Acceleration",
-  "review_text": "The combination of the AI UGC Image Studio and one-click TikTok publishing through the Bundle.social gateway has eliminated creative fatigue for our agency.",
+  "review_text": "One-click multi-network publishing through the Bundle.social gateway has eliminated creative fatigue for our agency.",
   "user_role": "Performance Agency Owner"
 }
                         </div>
@@ -824,94 +779,6 @@ curl -X GET "<?= BASE_URL ?>/api/v1/directory.php?category=Retail&limit=5" \
                 <div class="text-white-50 font-size-11">The <code>view</code> query parameter (<code>all</code> | <code>campaigns</code> | <code>users</code> | <code>platforms</code> | <code>success</code>) selects which sections the homepage modal focuses on; the payload itself is always the full safe aggregate set.</div>
             </div>
 
-            <!-- Endpoint 7: AI Video Studio -->
-            <div id="ep-video-studio" class="card-dark p-4 rounded-4 mb-4" style="background:#0d1524 !important; border:1px solid rgba(255,255,255,0.08) !important;">
-                <div class="d-flex align-items-center gap-2 mb-2">
-                    <span class="method-pill method-post">POST</span>
-                    <code class="text-white fw-bold font-size-15">/ugc-video-studio.php</code>
-                    <span class="badge bg-warning bg-opacity-25 text-warning font-size-10">Session + CSRF</span>
-                </div>
-                <p class="text-white-50 font-size-13 mb-3">
-                    Full video lifecycle with a <strong class="text-white">free default route</strong>: the keyless <code class="text-accent">Pollinations</code> engine (or the built-in Storyboard Studio) renders photoreal scene stills at zero cost and composites a real MP4/WebM in your browser — no API key required. When a <code>GEMINI_API_KEY</code> is configured, Veo renders video directly and the Nano Banana 2 image models paint every scene still. Replicate, fal.ai and Runway provide premium async cloud routes. Works in the app (same-origin) or from any client that holds a logged-in session cookie. Pass <code>provider=pollinations</code> to force the free route.
-                </p>
-
-                <div class="table-responsive mb-3">
-                    <table class="table table-dark table-sm font-size-12 mb-0" style="border-color:rgba(255,255,255,.08);">
-                        <thead><tr><th class="text-white-50">action</th><th class="text-white-50">Params</th><th class="text-white-50">What it does</th></tr></thead>
-                        <tbody>
-                            <tr><td><code>create_video</code></td><td><code>hook_text</code> or <code>script_body</code>, optional <code>provider, video_type, avatar_id, voice_id, style_id, caption_style, audio_track, broll_keyword, aspect_ratio, duration_seconds</code></td><td>Builds the scene plan, generates a photoreal still per scene (Pollinations free / Gemini when a key exists), returns <code>status=rendering_client</code> + <code>scenes[]</code> (browser composites the MP4/WebM), or <code>status=generating</code> when Veo accepted the job (poll it).</td></tr>
-                            <tr><td><code>update_video</code></td><td><code>creative_id</code> + any editable field above</td><td><b>Edit in place:</b> same creative id, new params, fresh AI stills. The old file stays on disk until the new render is saved.</td></tr>
-                            <tr><td><code>regenerate_video</code></td><td><code>creative_id</code></td><td><b>Remix:</b> same script, brand-new scene stills (new Gemini seed).</td></tr>
-                            <tr><td><code>get_video_status</code></td><td><code>creative_id</code></td><td>Poll Veo/external jobs until <code>completed</code> or <code>failed</code>.</td></tr>
-                            <tr><td><code>save_render</code></td><td><code>creative_id</code>, <code>video</code> (multipart), optional <code>thumbnail</code> (data URI)</td><td>Upload the finished browser render; deducts credits and marks <code>completed</code>.</td></tr>
-                            <tr><td><code>delete_video</code></td><td><code>creative_id</code></td><td>Deletes the creative and its stored files.</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <p class="text-white-50 font-size-12 mb-2">Every request needs the <code>csrf_token</code> field (echoed by the page as <code>const CSRF</code>) and the session cookie.</p>
-
-                <ul class="nav nav-pills mb-3" role="tablist">
-                    <li class="nav-item"><button class="nav-link active rounded-pill px-3 py-1 font-size-12" data-bs-toggle="pill" data-bs-target="#vs-curl" type="button">cURL</button></li>
-                    <li class="nav-item"><button class="nav-link rounded-pill px-3 py-1 font-size-12" data-bs-toggle="pill" data-bs-target="#vs-js" type="button">JavaScript</button></li>
-                    <li class="nav-item"><button class="nav-link rounded-pill px-3 py-1 font-size-12" data-bs-toggle="pill" data-bs-target="#vs-py" type="button">Python</button></li>
-                    <li class="nav-item"><button class="nav-link rounded-pill px-3 py-1 font-size-12" data-bs-toggle="pill" data-bs-target="#vs-php" type="button">PHP</button></li>
-                </ul>
-                <div class="tab-content">
-                    <div class="tab-pane fade show active" id="vs-curl">
-                        <div class="code-block"># 1) Sign in and keep the session cookie
-curl -c jar.txt -d "csrf_token=PAGE_CSRF&email=you%40mail.com&password=secret" <?= BASE_URL ?>/login
-
-# 2) Regenerate an existing video (same script, new Nano Banana 2 stills)
-curl -b jar.txt -X POST <?= BASE_URL ?>/ugc-video-studio.php \
-  -d "action=regenerate_video" \
-  -d "csrf_token=STUDIO_CSRF" \
-  -d "creative_id=17"</div>
-                    </div>
-                    <div class="tab-pane fade" id="vs-js">
-                        <div class="code-block">// In-app: the studio page already exposes CSRF + LIB state
-const fd = new FormData();
-fd.append('action', 'regenerate_video');
-fd.append('csrf_token', CSRF);
-fd.append('creative_id', '17');
-const res = await fetch(window.location.pathname, { method:'POST', body:fd, credentials:'same-origin' });
-const { success, video } = await res.json();
-if (success && video.status === 'rendering_client') {
-  // composite video.scenes[] with canvas + MediaRecorder, then save_render
-}</div>
-                    </div>
-                    <div class="tab-pane fade" id="vs-py">
-                        <div class="code-block">import requests
-
-s = requests.Session()
-page = s.get("<?= BASE_URL ?>/ugc-video-studio.php")
-import re
-csrf = re.search(r'const CSRF\s*=\s*"([^"]+)"', page.text).group(1)
-
-r = s.post("<?= BASE_URL ?>/ugc-video-studio.php",
-           data={"action": "regenerate_video", "csrf_token": csrf, "creative_id": "17"})
-video = r.json()["video"]
-print(video["status"], len(video["scenes"]), "scenes")</div>
-                    </div>
-                    <div class="tab-pane fade" id="vs-php">
-                        <div class="code-block">$ch = curl_init('<?= BASE_URL ?>/ugc-video-studio.php');
-curl_setopt_array($ch, [
-    CURLOPT_POST => true,
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_COOKIEFILE => 'jar.txt',      // session from the login step
-    CURLOPT_POSTFIELDS => http_build_query([
-        'action'      => 'regenerate_video',
-        'csrf_token'  => 'STUDIO_CSRF',
-        'creative_id' => '17',
-    ]),
-]);
-$video = json_decode(curl_exec($ch), true)['video'];
-echo $video['status']; // rendering_client → composite in browser, or poll get_video_status</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Endpoint 8: Post Creator & Social Publishing -->
             <div id="ep-post-creator" class="card-dark p-4 rounded-4 mb-4" style="background:#0d1524 !important; border:1px solid rgba(255,255,255,0.08) !important;">
                 <div class="d-flex align-items-center gap-2 mb-2">
                     <span class="method-pill method-post">POST</span>
@@ -925,14 +792,15 @@ echo $video['status']; // rendering_client → composite in browser, or poll get
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
                         <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Generate an AI post image (JSON, 5 credits)</div>
-                        <div class="code-block">action=generate_illustration
+                        <div class="code-block">action=generate_ai
 csrf_token=…
-illustration_prompt=Flat lay of our skincare set
-                          on marble, morning light
+ai_prompt=Write a launch caption for our
+                     skincare drop
+ai_platform=meta
 
 → { "success": true,
-    "url": "/assets/uploads/ai/gemini/post_1_…​.png",
-    "model": "gemini-3-pro-image-preview" }</div>
+    "result": "Glass skin, zero filter…",
+    "provider": "groq" }</div>
                     </div>
                     <div class="col-md-6">
                         <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Publish live to every connected channel</div>
@@ -940,8 +808,8 @@ illustration_prompt=Flat lay of our skincare set
 csrf_token=…
 caption=New drop 🚀 link in bio #ad
 platforms[]=meta&platforms[]=tiktok
-existing_media_url=/assets/uploads/ai/gemini/post_1_…​.png
-media_type=image
+existing_media_url=/uploads/posts/2026/12/abc123.mp4
+media_type=video
 
 → "Live Post Published! Channels: Meta, TikTok"</div>
                     </div>
@@ -983,13 +851,11 @@ media_type=image
 
                 <!-- Guide 2 -->
                 <div class="mb-4 pb-3" style="border-bottom:1px solid rgba(255,255,255,.08);">
-                    <h4 class="text-white fw-bold h6 mb-2">Guide 2 — Generate AI UGC creatives and publish them</h4>
+                    <h4 class="text-white fw-bold h6 mb-2">Guide 2 — Publish a post with your own creative</h4>
                     <ol class="text-white-50 font-size-13 ps-3" style="color:#cbd5e1 !important; line-height:1.9;">
-                        <li><strong>Check your AI balance:</strong> <code>GET /api/v1/credits.php</code> → <code>ai_credits</code> (each image costs 5 AI credits).</li>
-                        <li><strong>Generate:</strong> <code>POST /api/v1/ugc.php</code> with <code>{"product_name": "Cloud-Knit Shoes", "ugc_style": "lifestyle", "aspect_ratio": "9:16"}</code>. The response includes <code>creative.image_url</code>.</li>
-                        <li><strong>Publish:</strong> <code>POST /api/v1/posts.php</code> with <code>platform</code>, <code>caption</code> and the <code>media_url</code> from step 2. The job is queued to Bundle.social asynchronously.</li>
-                        <li><strong>Listen for the result:</strong> register a webhook in <code>GET /webhooks.php?ping=&lt;your https url&gt;</code> and handle <code>post.published</code> — fire-and-remain-informed, no polling loop needed.</li>
-                        <li>AI credits and ad credits deduct independently; failed generations that return <code>success: false</code> are not charged.</li>
+                        <li><strong>Host your image or video</strong> on any public URL (or upload it through the Post Composer).</li>
+                        <li><strong>Publish:</strong> <code>POST /api/v1/posts.php</code> with <code>platform</code>, <code>caption</code> and <code>media_url</code>. The job is queued to Bundle.social asynchronously — the post dispatches from the owning user's own Bundle.social team.</li>
+                        <li><strong>Listen for the result:</strong> register a webhook via <code>GET /webhooks.php?ping=&lt;your https url&gt;</code> and handle <code>post.published</code> — fire-and-remain-informed, no polling loop needed.</li>
                     </ol>
                 </div>
 
@@ -1071,7 +937,7 @@ media_type=image
                     </a>
                 </div>
                 <p class="text-white-50 font-size-13 mb-3">
-                    Zero-dependency JavaScript / TypeScript client for the full REST API — AI UGC creatives, campaigns, multi-network publishing, server-side CAPI tracking, credits and signed webhooks. Works in Node ≥18 and modern browsers, with automatic retries on rate limits and full typings. Ships optional Flutterwave / Gemini / Groq integrations that load lazily (see below).
+                    Zero-dependency JavaScript / TypeScript client for the full REST API — campaigns, multi-network publishing, server-side CAPI tracking, credits and signed webhooks. Works in Node ≥18 and modern browsers, with automatic retries on rate limits and full typings. Ships optional Flutterwave / Gemini / Groq integrations that load lazily (see below).
                     <a href="https://www.npmjs.com/package/adsbooster-js-sdk" target="_blank" class="text-accent">npmjs.com/package/adsbooster-js-sdk <i class="ph ph-arrow-square-out"></i></a> ·
                     <a href="https://github.com/FushionHub/adsbooster-js-sdk" target="_blank" class="text-accent">SDK repository <i class="ph ph-arrow-square-out"></i></a>
                 </p>
@@ -1095,9 +961,8 @@ npm install adsbooster-js-sdk --omit=optional
 const client = new Adsbooster({ apiKey: 'adsb_live_…' });
 
 const bal   = await client.credits.balance();
-const img   = await client.ugc.generateImage({ product_name: 'Cloud-Knit Shoes' });
 const camp  = await client.campaigns.create({ name: 'Q4 Drop', platform: 'meta', objective: 'conversions', budget_amount: 25 });
-await client.posts.create({ platform: 'tiktok', caption: 'New drop 🚀 #ad', media_url: img.creative.image_url });</div>
+await client.posts.create({ platform: 'tiktok', caption: 'New drop 🚀 #ad', media_url: 'https://cdn.example.com/drop.mp4' });</div>
                     </div>
                 </div>
 
@@ -1107,8 +972,7 @@ await client.posts.create({ platform: 'tiktok', caption: 'New drop 🚀 #ad', me
                         <tbody>
                             <tr><td><code>client.campaigns</code></td><td><code>list({page,limit,status})</code> · <code>get(id)</code> · <code>create(payload)</code> · <code>update(id,payload)</code> · <code>pause(id)</code> · <code>resume(id)</code></td></tr>
                             <tr><td><code>client.posts</code></td><td><code>list()</code> · <code>get(id)</code> · <code>create({platform,caption,media_url,media_type})</code> · <code>remove(id)</code></td></tr>
-                            <tr><td><code>client.ugc</code></td><td><code>generateImage({product_name,ugc_style,aspect_ratio,…})</code> · <code>listRecent({limit})</code></td></tr>
-                            <tr><td><code>client.credits</code></td><td><code>balance()</code></td></tr>
+                                                        <tr><td><code>client.credits</code></td><td><code>balance()</code></td></tr>
                             <tr><td><code>client.directory</code></td><td><code>list({category,q,limit})</code> · <code>createListing(payload)</code></td></tr>
                             <tr><td><code>client.reviews</code></td><td><code>list()</code> · <code>submit({rating,review_text})</code></td></tr>
                             <tr><td><code>client.capi</code></td><td><code>scriptUrl()</code> · <code>track({pixel_token,event_name,custom_data})</code></td></tr>

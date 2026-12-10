@@ -11,7 +11,7 @@ Adsbooster is a broad, framework-free PHP SaaS monolith for AI creative generati
 | Backend | PHP 8.3, procedural page controllers plus static service classes |
 | Database | MySQL/MariaDB through a custom PDO singleton |
 | Frontend | Server-rendered HTML, Bootstrap 5, custom CSS/Sass, vanilla JS, some jQuery/GSAP/Swiper |
-| AI | Groq/NVIDIA NIM text, Gemini image models, Veo/Replicate/fal/Runway video adapters + free keyless Pollinations route |
+| AI | Groq/NVIDIA NIM text (copywriting, audits, chat). Image/video generation studios were RETIRED December 2026 — creatives are attached by direct upload. |
 | Payments | Paystack and Flutterwave |
 | Email | PHPMailer when installed, native `mail()` fallback |
 | APIs | Direct REST-style PHP endpoints under `api/v1/`, HMAC webhooks, UMD JavaScript SDK |
@@ -42,7 +42,7 @@ There is no framework router, dependency injection container, ORM, template engi
 All external platform traffic flows through two gateways — Bundle.social (organic engine) and Zernio (ads engine) — and every user-facing request is **asynchronous**:
 
 **Feature split (comprehensive gateway surface):**
-- **Bundle.social (organic):** post scheduling, multi-account connections, UGC/reel publishing, automated postings, **comment moderation** (`getPostComments`/`replyToComment`/`moderateComment`), connected-account listing, analytics, Google Calendar sync.
+- **Bundle.social (organic):** PER-USER teams (one Bundle team per Adsbooster user, holding all accounts he/she connected — `bundleTeamIdForUser()`), post scheduling, multi-account connections, organic publishing, automated postings, **comment moderation** (`getPostComments`/`replyToComment`/`moderateComment`), connected-account listing, analytics, Google Calendar sync.
 - **Zernio (paid ads):** campaign launching, tracking, ROAS monitoring, budget viewing & scaling (`setCampaignBudget`), pause/resume, ad-account listing, campaign detail, and **server-side conversion-event delivery** (`sendConversionEvent`) for Meta CAPI + TikTok Events. NO direct platform API remnant exists: `graph.facebook.com` / `business-api.tiktok.com` used to be contacted by `modules/server_tracking.php` — that module now routes everything through Zernio, holds no platform tokens (pixel IDs are routing labels only), and the platform-token columns are dropped by `database/migrate_async.php`. `pixel_token` remains (Adsbooster's own bridge credential for `api/v1/capi-bridge.php`).
 
 1. **Producers** (`create-ad.php`, `post-creator.php`, `dashboard.php`, `edit-campaign.php`, `admin/campaigns.php`, `admin/social-media.php` — including comment replies/moderation, `server-tracking.php` test events, `api/v1/capi-bridge.php`, `api/v1/campaigns.php`, `api/v1/posts.php`, `modules/social_post_engine.php`, `modules/server_tracking.php`, `modules/auto_buyer_engine.php`, `cron/publish_scheduled_posts.php`) never make external HTTP calls. They persist a local row (campaign `pending`, post `scheduled`, event `queued`) and call `AsyncQueue::push()` with a dedupe `subject_key` (`post:{id}` / `campaign:{id}` / `event:{eventId}` / `comment-*:{commentId}`), then answer instantly.
@@ -70,7 +70,7 @@ Schema: `database/async_gateway_migration.sql` (canonical artifact); `database/m
 `register.php` creates a user, assigns starter AI credits, optionally records a referral/team link, logs in, and redirects to onboarding. `login.php` verifies password/status, rate-limits attempts, branches through `two-factor-verify.php` when enabled, issues optional remember-me tokens, and sends a login alert. Admin access mirrors the user session and is additionally gated by `admin/totp-verify.php`.
 
 ### AI image and video
-`ugc-generator.php` charges AI credits, builds a prompt, calls `GeminiEngine`, stores a same-origin image, asks Groq for copy, and logs the creative. Its editor uses `media-proxy.php`, `assets/js/image-editor.js`, and a browser canvas export model. `ugc-video-studio.php` generates scripts/storyboards, selects a cloud renderer or built-in storyboard mode, creates scene stills, renders video client-side with Canvas/MediaRecorder, uploads the result, and only then debits credits.
+UGC / AI image & video generation was RETIRED (December 2026): `ugc-generator.php`, `ugc-video-studio.php`, `admin/ugc-studio.php` and `api/v1/ugc.php` are redirect/410 stubs. Media is attached by direct upload with live preview (`post-creator.php`, `create-ad.php` — blob-object-URL previews, drag & drop).
 
 ### Ads and social publishing
 `create-ad.php` validates campaign/targeting/budget/media, debits ad credits, stores a campaign and ledger entry, then dispatches through the social publishing engine. `post-creator.php` generates captions/illustrations, publishes immediately to multiple connected networks, or writes a scheduled row. `cron/publish_scheduled_posts.php` claims due rows and publishes them without duplicating records.
@@ -85,7 +85,7 @@ Billing/checkout creates pending transactions through `PaymentProcessor`; `payme
 The app includes business/product/service listings, jobs, creator bounties, agency client approvals, ecommerce imports/auto-packs, public portfolios with AI resume import, P2P chat with an AI consultant and deal proposals, support tickets, referrals/payouts, team workspaces, and a dating/connection directory.
 
 ### Admin and developer platform
-The admin area manages users, credits/plans, listings/jobs/reviews/blog/CMS, campaigns, AI/social/tracking, payouts/transactions, tickets/chat, SEO/policies/translations, settings, and operational logs. The developer surface exposes campaign, post, credit, UGC, directory, review, and CAPI endpoints plus API keys, rate limits, webhooks, and a browser/Node UMD SDK.
+The admin area manages users, credits/plans, listings/jobs/reviews/blog/CMS, campaigns, AI/social/tracking, payouts/transactions, tickets/chat, SEO/policies/translations, settings, and operational logs. The developer surface exposes campaign, post, credit, directory, review, and CAPI endpoints plus API keys, rate limits, webhooks, and a browser/Node UMD SDK.
 
 ## Data Domains
 

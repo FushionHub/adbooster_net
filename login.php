@@ -87,42 +87,27 @@ $pageTitle = 'Login — ' . get_setting('site_name', 'Adsbooster.net');
 require_once __DIR__ . '/includes/header.php';
 ?>
 
-<section class="section-padding py-5" style="min-height:80vh;display:flex;align-items:center;">
-    <div class="container" style="max-width:480px;">
+<section class="auth-shell">
+    <div class="auth-story">
+        <canvas data-canvas="network" aria-hidden="true"></canvas>
+        <a href="<?= BASE_URL ?>/index" style="display:inline-flex;align-items:center;gap:9px;text-decoration:none;">
+            <span style="width:30px;height:30px;border-radius:9px;background:var(--ui-accent);color:#0a0e16;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;">A</span>
+            <span style="color:var(--ui-fg);font-weight:700;">Adsbooster<span style="color:var(--ui-accent);">.net</span></span>
+        </a>
+        <div class="auth-storyline">One dashboard to run ads, publish posts, and see what every campaign actually earned.</div>
+        <ul class="auth-points">
+            <li><i class="ph ph-megaphone"></i><span>Campaigns launch through the Zernio ad engine and cross-post to your social channels when they go live.</span></li>
+            <li><i class="ph ph-share-network"></i><span>Every connected account lives in its own Bundle.social team — one per user, fully isolated.</span></li>
+            <li><i class="ph ph-shield-warning"></i><span>The AI Media Buyer watches spend with hard rules and an automatic kill-switch.</span></li>
+        </ul>
+    </div>
+    <div class="auth-form-pane">
+        <div class="auth-card">
         <div class="text-center tw-mb-10">
             <h1 class="h2 text-white fw-bold">Welcome Back</h1>
             <p class="text-white-50 tw-mt-2">Log in to your <?= e(get_setting('site_name', 'Adsbooster.net')) ?> account</p>
         </div>
-
-        <?php if ($inviteData): ?>
-            <div class="alert bg-main-600 bg-opacity-10 border border-main-600 border-opacity-25 text-white tw-p-4 tw-rounded-lg tw-mb-6" role="alert">
-                <div class="d-flex align-items-center tw-gap-3">
-                    <i class="ph-bold ph-users tw-text-xl text-main-600"></i>
-                    <div>
-                        <strong>You've been invited to join a team!</strong>
-                        <p class="tw-mb-0 tw-mt-1 tw-text-sm text-white-50">Log in or register to accept the invitation.</p>
-                    </div>
-                </div>
-            </div>
-        <?php endif; ?>
-
-        <?php if ($success): ?>
-            <div class="alert alert-success bg-success-100 text-success-700 border-0 tw-p-4 tw-rounded-lg tw-mb-6" role="alert">
-                <?= e($success) ?>
-            </div>
-        <?php endif; ?>
-
-        <?php if (!empty($errors)): ?>
-            <div class="alert alert-danger bg-danger-100 text-danger-700 border-0 tw-p-4 tw-rounded-lg tw-mb-6" role="alert">
-                <ul class="tw-m-0 tw-ps-4">
-                    <?php foreach ($errors as $err): ?>
-                        <li><?= e($err) ?></li>
-                    <?php endforeach; ?>
-                </ul>
-            </div>
-        <?php endif; ?>
-
-        <form method="POST" action="<?= url('login') ?><?= $inviteToken ? '?invite=' . e($inviteToken) : '' ?>" class="auth-form">
+<form method="POST" action="<?= url('login') ?><?= $inviteToken ? '?invite=' . e($inviteToken) : '' ?>" class="auth-form">
             <?= csrf_field() ?>
             <?php if ($inviteToken): ?>
                 <input type="hidden" name="invite_token" value="<?= e($inviteToken) ?>">
@@ -184,6 +169,7 @@ require_once __DIR__ . '/includes/header.php';
                 Don't have an account?
                 <a href="<?= url('register') ?>" class="text-main-600 fw-semibold text-decoration-underline">Register</a>
             </p>
+        </div>
         </div>
     </div>
 </section>

@@ -195,6 +195,12 @@ class PolicyScanner
             return ['reachable' => false, 'error' => 'Invalid URL format'];
         }
 
+        // SSRF GUARD: the URL came from a submission — it must never point at
+        // private, loopback or link-local targets before this server dials it.
+        if (function_exists('is_public_http_url') && !is_public_http_url($url)) {
+            return ['reachable' => false, 'error' => 'URL is not a public web address'];
+        }
+
         $ch = curl_init();
         curl_setopt_array($ch, [
             CURLOPT_URL => $url,

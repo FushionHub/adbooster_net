@@ -99,9 +99,8 @@ if (!$obSkip && !$obDone && !$obDismissed):
       <div class="ob-grid3">
         <a href="<?= url('post-creator') ?>" class="ob-tile" onclick="obCloseWizard()"><i class="ph-bold ph-paper-plane-tilt"></i><span>Post Creator</span></a>
         <a href="<?= url('calendar') ?>" class="ob-tile" onclick="obCloseWizard()"><i class="ph-bold ph-calendar-check"></i><span>Content Calendar</span></a>
-        <a href="<?= url('ugc-generator') ?>" class="ob-tile" onclick="obCloseWizard()"><i class="ph-bold ph-sparkle"></i><span>AI Studio</span></a>
       </div>
-      <p class="ob-note">AI writes the copy, paints the images, renders the video — you just pick the channels.</p>
+      <p class="ob-note">Connect your channels, attach your creative, and publish everywhere — you just pick the networks.</p>
       <div class="d-flex gap-2">
         <button type="button" class="ob-btn ghost flex-fill" onclick="obGoStep(1)">Back</button>
         <button type="button" class="ob-btn pri flex-fill" onclick="obGoStep(3)">Next</button>

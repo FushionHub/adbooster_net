@@ -188,10 +188,18 @@ class EmailService
                     $mail->addReplyTo(self::SUPPORT_EMAIL, self::COMPANY_NAME);
                 }
 
+                // Deliverability: mailbox providers (Gmail, Outlook, Yahoo)
+                // expect a one-click unsubscribe channel on bulk/transactional
+                // mail. The mailto channel is always valid; the HTTP channel
+                // deep-links to the account notification settings when the
+                // recipient is a registered user.
+                $mail->addCustomHeader('List-Unsubscribe', '<mailto:' . self::SUPPORT_EMAIL . '?subject=unsubscribe>');
+                $mail->addCustomHeader('List-Unsubscribe-Post', 'List-Unsubscribe=One-Click');
+
                 $mail->isHTML(true);
                 $mail->Subject = $subject;
                 $mail->Body    = $body;
-                $mail->AltBody = strip_tags($body);
+                $mail->AltBody = self::plainTextAlternative($body);
 
                 $mail->send();
                 return ['success' => true, 'message' => 'Email sent successfully via PHPMailer.'];
@@ -200,9 +208,22 @@ class EmailService
             }
         }
 
-        $headerString = implode("\r\n", $headers);
+        // Native mail() fallback: build a proper multipart/alternative body so
+        // the plain-text part arrives alongside the HTML (a bare HTML mail
+        // from a local MTA is what used to look like spam).
+        $unsubscribe = 'List-Unsubscribe: <mailto:' . self::SUPPORT_EMAIL . '?subject=unsubscribe>' . "\r\n"
+            . 'List-Unsubscribe-Post: List-Unsubscribe=One-Click' . "\r\n";
+        $headerString = implode("\r\n", $headers) . "\r\n" . $unsubscribe;
+
+        $boundary = 'absb_' . bin2hex(random_bytes(12));
+        $plain = self::plainTextAlternative($body);
+        $multipart = "--{$boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n{$plain}\r\n"
+            . "--{$boundary}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n{$body}\r\n"
+            . "--{$boundary}--";
+        $headerString .= "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"{$boundary}\"";
+
         try {
-            $sent = @mail($to, $subject, $body, $headerString);
+            $sent = @mail($to, $subject, $multipart, $headerString);
             if ($sent) {
                 return ['success' => true, 'message' => 'Email sent successfully via native mail().'];
             }
@@ -210,6 +231,31 @@ class EmailService
         } catch (\Throwable $e) {
             return ['success' => false, 'message' => $e->getMessage()];
         }
+    }
+
+    /**
+     * Convert the branded HTML to a readable plain-text alternative:
+     * blocks become paragraphs, links surface their href, list items keep
+     * their dashes — the AltBody must never be one long unbroken tag-soup line.
+     */
+    private static function plainTextAlternative(string $html): string
+    {
+        $t = preg_replace('~<br\s*/?>~i', "\n", $html) ?? $html;
+        $t = preg_replace('~</(p|div|h[1-6]|li|tr)>~i', "\n", $t) ?? $t;
+        $t = preg_replace_callback('~<a[^>]*href="([^"]*)"[^>]*>(.*?)</a>~is', function ($m) {
+            $text = trim(preg_replace('~\s+~', ' ', strip_tags($m[2])) ?? '');
+            $href = $m[1];
+            return ($text !== '' && $href !== '' && stripos($href, 'http') === 0 && $text !== $href)
+                ? $text . ' (' . $href . ')'
+                : $text;
+        }, $t) ?? $t;
+        $t = preg_replace('~<(script|style)[^>]*>.*?</\1>~is', '', $t) ?? $t;
+        $t = html_entity_decode(strip_tags($t), ENT_QUOTES, 'UTF-8');
+        $t = preg_replace('~[ \t]+~', ' ', $t) ?? $t;
+        $t = preg_replace("~\n{3,}~", "\n\n", $t) ?? $t;
+        return trim(wordwrap($t, 76, "\n")) . "\n\n—\nYou receive this because you have an Adsbooster.net account.\n"
+            . 'Notifications: ' . self::COMPANY_URL . '/notifications' . "\n"
+            . 'Questions? ' . self::SUPPORT_EMAIL;
     }
 
     /**

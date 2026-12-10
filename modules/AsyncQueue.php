@@ -487,6 +487,9 @@ class AsyncQueue
     {
         $payload = json_decode((string)$job['payload'], true) ?: [];
         $payload['job_id'] = (int)$job['id'];
+        // The owning user rides on every job row: gateway calls resolve the
+        // user's OWN per-user Bundle.social team from it.
+        $payload['user_id'] = (int)($payload['user_id'] ?? ($job['user_id'] ?? 0));
 
         switch ((string)$job['job_type']) {
             case 'bundle_publish_post':
@@ -500,6 +503,9 @@ class AsyncQueue
                 return;
             case 'bundle_moderate_comment':
                 self::handleBundleModerateComment($payload, $log);
+                return;
+            case 'bundle_promote_ad':
+                self::handleBundlePromoteAd($payload, $log);
                 return;
             case 'zernio_launch_ad':
                 self::handleZernioLaunchAd($payload, $log);
@@ -584,7 +590,7 @@ class AsyncQueue
             throw new \RuntimeException('bundle_reply_comment requires comment_id + reply_text.');
         }
 
-        $res = ThirdPartyGateway::replyToComment($commentId, $replyText);
+        $res = ThirdPartyGateway::replyToComment($commentId, $replyText, (int)($payload['user_id'] ?? 0));
 
         if (!empty($res['data']['simulated'])) {
             // No-fabrication: a sandbox answer invents no reply id; the host
@@ -622,6 +628,186 @@ class AsyncQueue
         $log('[Worker] Comment ' . $commentId . ' ' . $action . ' confirmed by Bundle.social.');
     }
 
+    /**
+     * Queue the organic cross-post job for a just-launched paid campaign
+     * (bundle_promote_ad). Idempotent: the hasActive() guard plus the
+     * ad_promotion_queued_at spec marker prevent duplicate jobs when the
+     * launch job retries or the worker restarts mid-flight.
+     */
+    private static function enqueueAdPromotion(int $campaignId, int $userId, callable $log): void
+    {
+        try {
+            $campaign = db()->fetchOne("SELECT targeting_spec FROM ad_campaigns WHERE id = ?", [$campaignId]);
+            if (!$campaign) {
+                return;
+            }
+            $spec = json_decode((string)($campaign['targeting_spec'] ?? '{}'), true) ?: [];
+            if (!empty($spec['ad_promotion_queued_at']) || !empty($spec['ad_promotion_post_id'])) {
+                return; // already queued (or already promoted)
+            }
+
+            $platforms = [];
+            $specRaw = $spec;
+            foreach ((array)($specRaw['platforms'] ?? []) as $p) {
+                $platforms[] = (string)$p;
+            }
+
+            $jobId = AsyncQueue::push(
+                $userId,
+                'bundle_promote_ad',
+                ['internal_campaign_id' => $campaignId, 'platforms' => $platforms],
+                null,
+                'ad-promote:' . $campaignId
+            );
+            if ($jobId > 0) {
+                $spec['ad_promotion_queued_at'] = date('c');
+                db()->update('ad_campaigns', ['targeting_spec' => json_encode($spec)], 'id = ?', [$campaignId]);
+                $log("[Worker] Organic ad promotion queued for campaign #{$campaignId} (job #{$jobId}).");
+            }
+        } catch (\Throwable $e) {
+            // A promotion-queue failure must never fail the paid launch.
+            error_log('Ad-promotion enqueue failed for campaign ' . $campaignId . ': ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Cross-post a LIVE paid campaign to the organic channels it runs on.
+     *
+     * Fired by handleZernioLaunchAd the moment Zernio CONFIRMS the launch:
+     * the ad's creative (image/video) + copy are dispatched through the
+     * user's own per-user Bundle.social team to every connected account of a
+     * platform the campaign actually targets (meta → Facebook/Instagram,
+     * tiktok → TikTok, snapchat → Snapchat, pinterest → Pinterest,
+     * google → YouTube).
+     *
+     * Honesty rules (same as every gateway job): a SIMULATED answer is held
+     * (nothing recorded, retryable via --retry-failed) and the local
+     * promotion markers are persisted ONLY after a confirmed non-simulated
+     * gateway answer. A promotion failure never un-launches the paid
+     * campaign — the ad is live regardless; the job retries with backoff.
+     */
+    private static function handleBundlePromoteAd(array $payload, callable $log): void
+    {
+        $campaignId = (int)($payload['internal_campaign_id'] ?? 0);
+        if ($campaignId <= 0) {
+            throw new \RuntimeException('bundle_promote_ad payload missing internal_campaign_id.');
+        }
+
+        $campaign = db()->fetchOne("SELECT * FROM ad_campaigns WHERE id = ?", [$campaignId]);
+        if (!$campaign) {
+            $log('[Worker] Campaign #' . $campaignId . ' no longer exists — promotion dropped.');
+            return;
+        }
+
+        $spec = json_decode((string)($campaign['targeting_spec'] ?? '{}'), true) ?: [];
+        if (!empty($spec['ad_promotion_post_id'])) {
+            $log("[Worker] Campaign #{$campaignId} already promoted (post {$spec['ad_promotion_post_id']}) — no-op.");
+            return;
+        }
+
+        // Organic channels matching where the ad actually runs.
+        $map = [
+            'meta'      => ['facebook', 'instagram'],
+            'facebook'  => ['facebook'],
+            'instagram' => ['instagram'],
+            'tiktok'    => ['tiktok'],
+            'snapchat'  => ['snapchat'],
+            'pinterest' => ['pinterest'],
+            'google'    => ['youtube'],
+            'google_ads'=> ['youtube'],
+            'youtube'   => ['youtube'],
+        ];
+        $wanted = [];
+        foreach ((array)($payload['platforms'] ?? ($spec['platforms'] ?? [])) as $p) {
+            foreach ($map[strtolower(trim((string)$p))] ?? [] as $organic) {
+                $wanted[$organic] = true;
+            }
+        }
+        if (!$wanted) {
+            $log('[Worker] Campaign #' . $campaignId . ' has no organic-channel mapping — promotion skipped.');
+            return;
+        }
+
+        // Keep only platforms the user ACTUALLY connected (Bundle.social
+        // broadcasts socialAccountTypes to every connected account of that
+        // type inside the user's team — empty types would 400).
+        $userId = (int)($payload['user_id'] ?? ($campaign['user_id'] ?? 0));
+        $connected = [];
+        try {
+            foreach (db()->fetchAll(
+                "SELECT DISTINCT platform_name FROM connected_accounts
+                 WHERE user_id = ? AND gateway_provider = 'bundle_social' AND status = 'connected'",
+                [$userId]
+            ) as $r) {
+                $connected[strtolower((string)($r['platform_name'] ?? ''))] = true;
+            }
+        } catch (\Throwable $e) {
+            $connected = [];
+        }
+        $types = array_values(array_filter(array_keys($wanted), fn($t) => isset($connected[$t])));
+        if (!$types) {
+            $log('[Worker] Campaign #' . $campaignId . ': user has no connected organic accounts on the targeted channels — promotion skipped (not failed).');
+            try {
+                $spec['ad_promotion_skipped'] = 'no connected organic accounts on targeted channels';
+                db()->update('ad_campaigns', ['targeting_spec' => json_encode($spec)], 'id = ?', [$campaignId]);
+            } catch (\Throwable $e) {}
+            return;
+        }
+
+        $creative = (string)($campaign['creative_media_url'] ?? '');
+        $creativeUrl = ($creative !== '' && !str_starts_with($creative, 'http'))
+            ? (BASE_URL . '/' . ltrim($creative, '/'))
+            : $creative;
+
+        $caption = trim((string)($campaign['headline'] ?? ''));
+        if ((string)($campaign['primary_text'] ?? '') !== '') {
+            $caption = trim($caption . "\n\n" . (string)$campaign['primary_text']);
+        }
+        if ((string)($campaign['destination_url'] ?? '') !== '') {
+            $caption = trim($caption . "\n" . (string)$campaign['destination_url']);
+        }
+        if ($caption === '') {
+            $caption = 'New campaign is live: ' . (string)($campaign['campaign_name'] ?? 'Adsbooster');
+        }
+
+        $res = ThirdPartyGateway::createOrganicPost([
+            'user_id'             => $userId,
+            'social_account_types'=> $types,
+            'caption'             => $caption,
+            'media_urls'          => $creativeUrl !== '' ? [$creativeUrl] : [],
+            'scheduled_at'        => null,
+        ]);
+
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: Bundle.social sandbox ad promotion — nothing recorded, retryable.');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Bundle.social refused the ad promotion: ' . mb_substr((string)($res['error'] ?? 'unknown'), 0, 300));
+        }
+
+        $postId = (string)($res['data']['post_id'] ?? ($res['data']['id'] ?? ''));
+        $spec['ad_promoted_at']       = date('c');
+        $spec['ad_promotion_post_id'] = $postId;
+        $spec['ad_promotion_channels'] = $types;
+        db()->update('ad_campaigns', ['targeting_spec' => json_encode($spec)], 'id = ?', [$campaignId]);
+
+        try {
+            require_once __DIR__ . '/notifier.php';
+            Notifier::user($userId, 'ad_published', [
+                'campaign_name' => (string)($campaign['campaign_name'] ?? 'Campaign'),
+                'campaign_id'   => $postId !== '' ? $postId : (string)$campaignId,
+                'platforms'     => implode(', ', array_map('ucfirst', $types)),
+                'budget'        => number_format((float)($campaign['budget_amount'] ?? 0), 2),
+                'link'          => (defined('BASE_URL') ? BASE_URL : '') . '/post-creator',
+                'time'          => date('c'),
+            ]);
+        } catch (\Throwable $mailErr) {
+            error_log('Ad-promotion email failed: ' . $mailErr->getMessage());
+        }
+
+        $log('[Worker] Campaign #' . $campaignId . ' promoted organically on ' . implode(', ', $types) . ' (post ' . ($postId ?: 'n/a') . ').');
+    }
+
     /** Launch a paid campaign via Zernio from the local ad_campaigns row. */
     private static function handleZernioLaunchAd(array $payload, callable $log): void
     {
@@ -641,6 +827,9 @@ class AsyncQueue
             && $campaign['status'] === 'active'
             && strpos((string)$campaign['zernio_campaign_id'], 'simulated') === false) {
             $log("[Worker] Campaign #{$campaignId} already launched on Zernio (id {$campaign['zernio_campaign_id']}) — nothing to do.");
+            // Crash-recovery: the launch succeeded in a previous run but the
+            // process died before the organic promotion could be queued.
+            self::enqueueAdPromotion($campaignId, (int)$campaign['user_id'], $log);
             return;
         }
 
@@ -822,6 +1011,12 @@ class AsyncQueue
             'targeting_spec'       => json_encode($spec),
             'updated_at'           => date('Y-m-d H:i:s'),
         ], 'id = ?', [$campaignId]);
+
+        // The ad is LIVE on Zernio → cross-post it organically to the
+        // user's connected social accounts on the channels it targets
+        // (Bundle.social, per-user team). Out-of-band via its own job so a
+        // promotion failure never touches the paid launch.
+        self::enqueueAdPromotion($campaignId, (int)$campaign['user_id'], $log);
 
         // Email-first: the campaign is genuinely live — tell the user.
         try {

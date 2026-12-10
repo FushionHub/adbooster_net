@@ -16,12 +16,10 @@ This document provides a comprehensive, production-grade guide for deploying, co
    - [Step 5: PHP-FPM Configuration & Performance Tuning](#step-5-php-fpm-configuration--performance-tuning)
 4. [Third-Party Services & API Keys](#4-third-party-services--api-keys)
    - [Groq Cloud AI Engine](#groq-cloud-ai-engine)
-   - [Google Gemini AI Studio](#google-gemini-ai-studio)
    - [SMTP Email Delivery (PHPMailer)](#smtp-email-delivery-phpmailer)
    - [Payment Gateways (Stripe & Paystack)](#payment-gateways-stripe--paystack)
 5. [Core Subsystems Verification](#5-core-subsystems-verification)
    - [Two-Factor Authentication (2FA)](#two-factor-authentication-2fa)
-   - [AI UGC Video Generator](#ai-ugc-video-generator)
    - [Blog & CKEditor 5 CMS](#blog--ckeditor-5-cms)
    - [Custom HTTP Error Pages](#custom-http-error-pages)
 6. [Automated Scheduled Tasks (Cron Jobs)](#6-automated-scheduled-tasks-cron-jobs)
@@ -55,12 +53,11 @@ Adsbooster.net is engineered as a high-performance, low-latency, modular PHP pla
                │                              │
 ┌──────────────▼─────────────┐ ┌──────────────▼───────────────┐
 │     MySQL 8.0+ / MariaDB   │ │  External Cloud Services     │
-│   50 Tables (InnoDB, UTF8) │ │  - Groq AI (LLM / UGC)       │
-│   Database: `adsbooster`   │ │  - Google Gemini AI Studio   │
+│   50 Tables (InnoDB, UTF8) │ │  - Groq AI (LLM text)        │
+│   Database: `adsbooster`   │ │  - Groq AI (text) + rules AI │
 │                            │ │  - SMTP Email Gateways       │
 └────────────────────────────┘ └──────────────────────────────┘
 ```
-
 ---
 
 ## 2. Prerequisites & Requirements
@@ -100,22 +97,22 @@ extension=zip
 cd /var/www
 
 # Clone repository
-git clone https://github.com/FushionHub/adbooster_net.git seopp
-cd seopp
+git clone https://github.com/FushionHub/adbooster_net.git adsbooster
+cd adsbooster
 
 # Set ownership to web user (www-data for Apache/Nginx)
-sudo chown -R www-data:www-data /var/www/seopp
+sudo chown -R www-data:www-data /var/www/adsbooster
 
 # Set secure directory and file permissions
-sudo find /var/www/seopp -type d -exec chmod 755 {} \;
-sudo find /var/www/seopp -type f -exec chmod 644 {} \;
+sudo find /var/www/adsbooster -type d -exec chmod 755 {} \;
+sudo find /var/www/adsbooster -type f -exec chmod 644 {} \;
 
 # Ensure uploads and cache directories are writable
-sudo chmod -R 775 /var/www/seopp/assets/uploads
+sudo chmod -R 775 /var/www/adsbooster/assets/uploads
 ```
 
 #### On Windows (Laragon / XAMPP):
-- Place project in `C:\laragon\www\seopp` or `C:\xampp\htdocs\seopp`.
+- Place project in `C:\laragon\www\adsbooster` or `C:\xampp\htdocs\adsbooster`.
 - Ensure directory `assets\uploads` exists and is writable.
 
 ---
@@ -136,14 +133,14 @@ CREATE DATABASE `adsbooster`
 
 3. Import the master SQL schema and seed data from `database/adsbooster_complete.sql`:
 ```bash
-mysql -u root -p adsbooster < /var/www/seopp/database/adsbooster_complete.sql
+mysql -u root -p adsbooster < /var/www/adsbooster/database/adsbooster_complete.sql
 ```
 
 4. Execute the Dual Third-Party Gateway migration to establish `third_party_gateways` and restructured `connected_accounts`:
 ```bash
-php /var/www/seopp/database/migrate_gateways.php
+php /var/www/adsbooster/database/migrate_gateways.php
 # Or import directly:
-# mysql -u root -p adsbooster < /var/www/seopp/database/adsbooster_master.sql
+# mysql -u root -p adsbooster < /var/www/adsbooster/database/adsbooster_master.sql
 ```
 *Note: This script establishes all system tables, gateway configurations, seed settings, pricing plans, and admin accounts.*
 
@@ -165,7 +162,7 @@ define('DB_PASS', getenv('DB_PASS') ?: '');
 Ensure `BASE_URL` reflects your live domain:
 ```php
 // Example for local development:
-define('BASE_URL', 'http://localhost/seopp');
+define('BASE_URL', 'http://localhost/adsbooster');
 
 // Example for production domain:
 define('BASE_URL', 'https://adsbooster.net');
@@ -181,9 +178,9 @@ return [
     'bundle_social_api_key'  => 'bndl_live_your_key_here',
     'zernio_api_key'         => 'zrn_live_your_key_here',
 
-    // AI Engines
+    // AI Engines (text only — image/video generation was retired 2026-12)
     'groq_api_key'           => 'gsk_your_groq_api_key_here',
-    'gemini_api_key'         => 'your_google_gemini_api_key_here',
+    'nvidia_api_key'         => 'nvapi_your_nvidia_nim_key_here',
 
     // Transactional Email Delivery (PHPMailer)
     'smtp_host'              => 'smtp.sendgrid.net',
@@ -214,9 +211,9 @@ Create a VirtualHost configuration (`/etc/apache2/sites-available/adsbooster.con
 <VirtualHost *:80>
     ServerName adsbooster.net
     ServerAlias www.adsbooster.net
-    DocumentRoot /var/www/seopp
+    DocumentRoot /var/www/adsbooster
 
-    <Directory /var/www/seopp>
+    <Directory /var/www/adsbooster>
         Options -Indexes +FollowSymLinks
         AllowOverride All
         Require all granted
@@ -252,7 +249,7 @@ Create `/etc/nginx/sites-available/adsbooster`:
 server {
     listen 80;
     server_name adsbooster.net www.adsbooster.net;
-    root /var/www/seopp;
+    root /var/www/adsbooster;
     index index.php index.html;
 
     # Security Headers
@@ -319,22 +316,21 @@ expose_php = Off
 
 ## 4. Third-Party Services & API Keys
 
-### Groq Cloud, Gemini (Nano Banana 2) & Veo Video Engines
-Adsbooster utilizes Groq's high-speed LPUs for ultra-fast ad copy generation, campaign audits, P2P AI chat, and resume parsing. Google Gemini image models power photorealistic UGC image synthesis and Google Veo powers text-to-video rendering.
-1. Obtain a Groq API key from [Groq Console](https://console.groq.com/keys) and a Google AI Studio key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+### Groq Cloud LPU (text) + NVIDIA NIM fallback
+Adsbooster utilizes Groq's high-speed LPUs for ultra-fast ad copy generation, campaign audits, P2P AI chat, and resume parsing. (Image and video generation engines were retired in December 2026 — creatives are attached by direct upload; the AI now focuses on ads optimization, A/B testing and competitive briefs.)
+1. Obtain a Groq API key from [Groq Console](https://console.groq.com/keys); NVIDIA NIM is the automatic text fallback.
 2. The system automatically handles model failovers in priority order:
    - Text (Groq): `openai/gpt-oss-120b` (Default High Performance), `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, `llama-3.3-70b-versatile`
-   - Images (Gemini): `gemini-3-pro-image-preview` (Nano Banana 2) → `gemini-2.5-flash-image` (Nano Banana) → `gemini-2.0-flash-preview-image-generation`
-   - Video (Gemini): `veo-3.1-generate-preview` → `veo-3.0-generate-preview` → `veo-3.0-generate-001`, then automatic fallback to the built-in Storyboard Studio renderer
-3. Enter keys in `config/apikeys.php` under `'groq_api_key'` and `'gemini_api_key'`, or set the `GEMINI_API_KEY` environment variable on the server.
-4. If external AI endpoints suffer transient timeouts, automated fallback heuristics prevent session drops (curated first-party stills for images, Storyboard Studio for video).
+   - Text (NVIDIA NIM fallback): `mistralai/mistral-large-4-1t-a52b`, `deepseek-ai/deepseek-v4.1-flash`
+3. Enter keys under `'groq_api_key'` / `'nvidia_api_key'` (Admin → Settings or `config/keys.local.php`), or set the `GROQ_API_KEY` / `NVIDIA_API_KEY` environment variables.
+4. If external AI endpoints suffer transient timeouts, a first-party heuristic fallback keeps the session alive.
 
 ### Dual Third-Party Integration: Bundle.social API & Zernio API
 Adsbooster routes **100% of external platform traffic exclusively through two unified third-party gateways**, eliminating the need to register and maintain individual direct platform developer applications (direct Meta Graph, TikTok Marketing, Google Ads API, Snapchat Marketing API).
 
 #### Architectural Division of Responsibility:
 1. **Bundle.social Gateway (`https://api.bundle.social`, all paths `/api/v1/...`, `x-api-key` header) — Organic Engine**:
-   - Manages all multi-account organic publishing (`POST /api/v1/post/` with `{teamId, title, postDate, status, socialAccountTypes, data}`), media upload (`POST /api/v1/upload/from-url`), scheduled post queues, UGC video publishing, comment moderation (`GET|POST /api/v1/comment/`, `PATCH|DELETE /api/v1/comment/{id}`), and per-post analytics (`GET /api/v1/analytics/post`).
+   - Manages all multi-account organic publishing (`POST /api/v1/post/` with `{teamId, title, postDate, status, socialAccountTypes, data}`), media upload (`POST /api/v1/upload/from-url`), scheduled post queues, comment moderation (`GET|POST /api/v1/comment/`, `PATCH|DELETE /api/v1/comment/{id}`), and per-post analytics (`GET /api/v1/analytics/post`).
    - Handles OAuth connection provisioning for 15+ networks: `POST /api/v1/social-account/connect` body `{type, teamId, redirectUrl}` → `{url}`. The Bundle team id is resolved/created server-side via `GET|POST /api/v1/team/`.
    - Generates authorization URLs via `ThirdPartyGateway::getBundleConnectUrl($userId, $platform)` (dashboard route `dashboard.php?action=connect_bundle&platform=…`).
    - **OAuth Landing Callback URL**:
@@ -370,7 +366,7 @@ The base URLs are canonical constants inside `modules/ThirdPartyGateway.php` (`h
 
 
 ### Public REST API v1, Rate Limiting & Webhooks
-1. **Unified Master API Key**: Single key granting access to all resources (`read`, `write`, `ads`, `ai`, `social`, `directory`, `wallet`, `ugc`, `reviews`). Generate keys in `api-settings.php`.
+1. **Unified Master API Key**: Single key granting access to all resources (`read`, `write`, `ads`, `ai`, `social`, `directory`, `wallet`, `reviews`). Generate keys in `api-settings.php`.
 2. **Rate Limiting**: Monitored via the `api_rate_limits` table with a sliding 60-second window (60 requests/minute). Requests exceeding quota receive HTTP 429 with standard headers:
    - `X-RateLimit-Limit: 60`
    - `X-RateLimit-Remaining: 0`
@@ -393,9 +389,9 @@ After deployment, test the following endpoints to verify all components:
 | :------------------------- | :----------------------------------------------------------------------- | :--------------- |
 | `/index.php`               | Homepage with dynamic Verified Directory & Reviews showcase              | HTTP 200         |
 | `/marketplace.php`         | Business & Product Directory with WhatsApp/Phone filters                 | HTTP 200         |
-| `/ugc-generator.php`       | AI UGC Image Creative Studio with Canva-style canvas editor              | HTTP 200         |
-| `/ugc-video-studio.php`    | AI Video Studio — Veo/Nano Banana 2, edit, regenerate, download, run ads | HTTP 200 (login) |
-| `/post-creator.php`        | AI caption + Nano Banana 2 illustration → live multi-network publish     | HTTP 200 (login) |
+| `/post-creator.php`        | Direct media upload with live preview → multi-network publish            | HTTP 200 (login) |
+| `/ugc-generator.php`       | RETIRED — redirects to the Post Composer                                  | HTTP 302         |
+| `/ugc-video-studio.php`    | RETIRED — redirects to the Ad Launcher                                    | HTTP 302         |
 | `/developer-docs.php`      | Encyclopedic A–Z Developer Documentation & code generators               | HTTP 200         |
 | `/api-settings.php`        | Master API Key console, Rate limit monitor & Webhook Tester              | HTTP 200         |
 | `/status.php`              | Live service uptime & network latency telemetry                          | HTTP 200         |
@@ -412,10 +408,10 @@ After deployment, test the following endpoints to verify all components:
 
 ### Feature Smoke Test (after first login)
 
-1. **Image generation** — UGC Studio → generate a creative. With `GEMINI_API_KEY` set, the result reports `gemini-3-pro-image-preview` (Nano Banana 2); without a key it uses first-party fallback stills and still works.
-2. **Video generation** — Video Studio → *Generate video*. Scenes come back with same-origin stills, the browser renders an MP4/WebM, and the library card offers **Edit / Regenerate / Download / Run ad / Post**.
-3. **Edit + Regenerate** — hit *Regenerate* on a library card: same script, fresh stills, same creative id, credits re-charged on save.
-4. **AI post → social** — Post Creator → *Generate Post Content* → *Make an illustration* → *🚀 Publish Live Now* to every connected channel.
+1. **Media upload + preview** — Post Creator or Ad Launcher → click or drag an image/video onto the dropzone → it renders live in the phone preview with the right type badge.
+2. **AI copywriting** — Ad Launcher → *AI Ad Copywriter* with a one-line brief → headline + primary text are filled and the live preview updates.
+3. **Cross-posting** — launch a paid campaign on a connected network → the worker also dispatches the creative organically through the owner's own Bundle.social team (see the campaign targeting_spec `ad_promotion_*` markers).
+4. **Per-user teams** — connect two users separately; each lands in its own Bundle.social team (`Adsbooster – #{userId} …`), never sharing accounts.
 
 
 ---
@@ -430,29 +426,29 @@ sudo crontab -u www-data -e
 Add the following production schedule:
 ```cron
 # 1. Publish due scheduled posts via Bundle.social Gateway (runs every minute)
-* * * * * php /var/www/seopp/cron/publish_scheduled_posts.php >> /var/log/adsbooster_cron.log 2>&1
+* * * * * php /var/www/adsbooster/cron/publish_scheduled_posts.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 2. Async queue worker — EXECUTES every queued gateway job: organic post
 #    dispatch, campaign launch/pause, conversion events (runs every minute).
 #    Without this entry NOTHING external ever executes: no scheduled post is
 #    published, no paid campaign launches, and queued jobs sit in
 #    async_job_queue forever.
-* * * * * php /var/www/seopp/cron/queue_worker.php --once >> /var/log/adsbooster_cron.log 2>&1
+* * * * * php /var/www/adsbooster/cron/queue_worker.php --once >> /var/log/adsbooster_cron.log 2>&1
 
 # 3. Ingest real-time campaign performance metrics from Zernio Ads Gateway (hourly)
-0 * * * * php /var/www/seopp/cron/pull_campaign_metrics.php >> /var/log/adsbooster_cron.log 2>&1
+0 * * * * php /var/www/adsbooster/cron/pull_campaign_metrics.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 4. Autonomous AI Media Buyer & Anti-Burn Kill-Switch daemon (every 15 minutes)
-*/15 * * * * php /var/www/seopp/cron/auto_buyer_daemon.php >> /var/log/adsbooster_cron.log 2>&1
+*/15 * * * * php /var/www/adsbooster/cron/auto_buyer_daemon.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 5. Campaign Doctor — Health analysis & safe autopilot optimizations (daily at 03:00 UTC)
-0 3 * * * php /var/www/seopp/cron/campaign_doctor.php >> /var/log/adsbooster_cron.log 2>&1
+0 3 * * * php /var/www/adsbooster/cron/campaign_doctor.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 6. A/B Split Test Winner Evaluation & budget reallocation (daily at 04:00 UTC)
-0 4 * * * php /var/www/seopp/cron/ab_test_winner.php >> /var/log/adsbooster_cron.log 2>&1
+0 4 * * * php /var/www/adsbooster/cron/ab_test_winner.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 7. Check wallet auto-refill thresholds and notifications (hourly at :30)
-30 * * * * php /var/www/seopp/cron/auto_refill_check.php >> /var/log/adsbooster_cron.log 2>&1
+30 * * * * php /var/www/adsbooster/cron/auto_refill_check.php >> /var/log/adsbooster_cron.log 2>&1
 ```
 
 ---

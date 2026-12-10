@@ -6,8 +6,13 @@
         "phpunit/phpunit": "^11.0"
     },
     "scripts": {
-        "test": "php -d extension=php_pdo_mysql.dll vendor/bin/phpunit",
-        "test:unit": "phpunit --testsuite Unit",
-        "test:coverage": "php -d extension=php_pdo_mysql.dll vendor/bin/phpunit --coverage-text"
+        "test": "vendor/bin/phpunit",
+        "test:unit": "vendor/bin/phpunit --testsuite Unit",
+        "test:coverage": "vendor/bin/phpunit --coverage-text"
+    },
+    "config": {
+        "platform": {
+            "php": "8.3.0"
+        }
     }
 }

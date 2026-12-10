@@ -37,9 +37,9 @@ $pageTitle = 'Service Details - Adsbooster.net'; require __DIR__ . '/includes/he
                                     <i class="ph ph-arrow-right"></i>
                                 </span>
                             </a>
-                            <a href="<?= url('ugc-generator') ?>"
+                            <a href="<?= url('post-creator') ?>"
                                 class="bg-neutral-100 tw-py-3 tw-pe-205 tw-ps-6 text-heading hover-text-white hover-bg-main-600 group tw-text-lg fw-bold d-flex align-items-center justify-content-between tw-duration-200 tw-rounded">
-                                AI UGC Video Studio
+                                Post Composer &amp; Publishing
                                 <span
                                     class="tw-px-205 tw-py-3 text-neutral-600 bg-neutral-100 group-hover-text-main-600 tw-rounded tw-duration-300 d-flex">
                                     <i class="ph ph-arrow-right"></i>

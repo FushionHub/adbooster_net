@@ -30,12 +30,12 @@ $navItems = [
     ['icon' => 'ph-receipt',          'label' => 'Transactions',    'file' => 'transactions.php',    'section' => 'Revenue'],
 
     // AI & Automation
-    ['icon' => 'ph-sparkle',          'label' => 'UGC Studio',      'file' => 'ugc-studio.php',      'section' => 'AI & Automation'],
     ['icon' => 'ph-robot',            'label' => 'AI Media Buyer',  'file' => 'ai-media-buyer.php',  'section' => 'AI & Automation'],
     ['icon' => 'ph-paper-plane-tilt', 'label' => 'Social Publishing','file' => 'social-media.php',   'section' => 'AI & Automation'],
     ['icon' => 'ph-radar',            'label' => 'Server Tracking', 'file' => 'server-tracking.php', 'section' => 'AI & Automation'],
 
     // Communication
+    ['icon' => 'ph-envelope-simple',  'label' => 'Message Users',   'file' => 'message-users.php',   'section' => 'Communication'],
     ['icon' => 'ph-ticket',           'label' => 'Tickets',         'file' => 'tickets.php',         'section' => 'Communication'],
     ['icon' => 'ph-chat-circle',      'label' => 'P2P Chat',        'file' => 'p2p-chat.php',        'section' => 'Communication'],
 
@@ -58,6 +58,8 @@ $navItems = [
     <link href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="<?= BASE_URL ?>/assets/css/admin-pro.css?v=6" rel="stylesheet">
+    <link href="<?= BASE_URL ?>/assets/css/adsbooster-ui.css?v=1" rel="stylesheet">
+  <script>document.documentElement.classList.add("ui-js");</script>
 </head>
 <body>
 
@@ -179,4 +181,5 @@ $navItems = [
     <?php endif; ?>
 
     <script src="<?= BASE_URL ?>/assets/js/admin-app.js?v=5"></script>
+    <script src="<?= BASE_URL ?>/assets/js/adsbooster-ui.js?v=1" defer></script>
 

@@ -30,17 +30,22 @@ class AutoBuyerEngine
      */
     public static function getDefaultRulesTemplate(): array
     {
+        // IMPORTANT: thresholds are in NAIRA — the platform's budget currency
+        // is ₦ end-to-end. (The old USD values made the anti-burn rules
+        // useless: a ₦5,000 spend is ~$3, so "spend > $50" never fired at
+        // typical NGN budgets.) Naira figures derived at the admin-tunable
+        // rate; the ROAS/CTR ratios are currency-free.
         return [
             [
-                'rule_name' => '🚨 Anti-Burn: Pause if CPA > $30 after spend',
+                'rule_name' => 'Anti-Burn: Pause if CPA exceeds ₦46,500 after spend',
                 'condition_metric' => 'cpa',
                 'condition_operator' => '>',
-                'condition_value' => 30.00,
+                'condition_value' => 46500.00,
                 'action_type' => 'pause_campaign',
                 'action_value' => 0
             ],
             [
-                'rule_name' => '⚡ Auto-Scale: Boost Winner Budget +20% if ROAS > 3.0',
+                'rule_name' => 'Auto-Scale: Boost Winner Budget +20% if ROAS > 3.0',
                 'condition_metric' => 'roas',
                 'condition_operator' => '>=',
                 'condition_value' => 3.00,
@@ -48,7 +53,7 @@ class AutoBuyerEngine
                 'action_value' => 20.00
             ],
             [
-                'rule_name' => '📉 Stop Fatigue: Reduce Budget -25% if CTR < 0.8%',
+                'rule_name' => 'Stop Fatigue: Reduce Budget -25% if CTR < 0.8%',
                 'condition_metric' => 'ctr',
                 'condition_operator' => '<',
                 'condition_value' => 0.80,
@@ -56,10 +61,10 @@ class AutoBuyerEngine
                 'action_value' => 25.00
             ],
             [
-                'rule_name' => '🔄 Creative Refresh: Trigger AI Variant if Spend > $50 with 0 Conv',
+                'rule_name' => 'Creative Refresh: Trigger AI Variant if Spend > ₦77,500 with 0 Conversions',
                 'condition_metric' => 'spend_without_conv',
                 'condition_operator' => '>=',
-                'condition_value' => 50.00,
+                'condition_value' => 77500.00,
                 'action_type' => 'trigger_creative_refresh',
                 'action_value' => 0
             ]

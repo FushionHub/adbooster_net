@@ -43,8 +43,17 @@ if ($adminHas2FA && empty($_SESSION['admin_2fa_verified'])) {
     redirect(url('admin/totp-verify'));
 }
 
-// Admins without 2FA are forced to enrol rather than run unprotected.
-if (!$adminHas2FA && empty($_SESSION['admin_2fa_enrol_shown'])) {
-    $_SESSION['admin_2fa_enrol_shown'] = 1;
-    set_flash('warning', 'Two-factor authentication is strongly recommended for admin accounts. Set it up in Security Settings.');
+// Admins without 2FA are FORCED to enrol: the code below used to only flash
+// a warning once and then grant full admin access unprotected — the comment
+// said "forced to enrol" while the code did nothing of the sort. Now the
+// guard redirects to the 2FA setup page and refuses every admin surface
+// until enrollment completes. (security-2fa.php is a user page outside the
+// admin guard, so there is no redirect loop; enrollment flips
+// two_factor_enabled/totp_enabled on the row above.)
+if (!$adminHas2FA) {
+    if (empty($_SESSION['admin_post_2fa_url'])) {
+        $_SESSION['admin_post_2fa_url'] = $_SERVER['REQUEST_URI'] ?? url('admin/index.php');
+    }
+    set_flash('warning', 'Two-factor authentication is required for admin accounts. Set it up below to continue.');
+    redirect(url('security-2fa'));
 }

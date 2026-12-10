@@ -296,19 +296,19 @@ require_once __DIR__ . '/includes/header.php';
                 </div>
 
                 <!-- Q2 -->
-                <div class="faq-card-item" data-category="ai" data-keywords="ugc video studio ai reel generator groq gemini hooks storyboards">
+                <div class="faq-card-item" data-category="ai" data-keywords="ai copywriter ad copy groq optimization ab testing">
                     <div class="faq-card-header">
                         <button class="faq-btn collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faqCol2" aria-expanded="false">
                             <span>
                                 <span class="faq-tag">AI Studio</span>
-                                2. How does the AI UGC Video Studio generate scripts?
+                                2. How does the AI help with my ad campaigns?
                             </span>
                             <span class="faq-icon-indicator"><i class="ph-bold ph-caret-down"></i></span>
                         </button>
                     </div>
                     <div id="faqCol2" class="accordion-collapse collapse" data-bs-parent="#faqAccordionContainer">
                         <div class="faq-body-content">
-                            Our AI Studio utilizes high-throughput Groq LLM (Llama 3.3) and Google Gemini neural models to analyze target audiences and formulate viral 3-second hooks, multi-scene storyboards, camera movement prompts, voiceover dialogues, and on-screen captions. It features an interactive 9:16 vertical smartphone preview with instant export to CapCut and TikTok ad formats.
+                            The AI copywriter (Groq LLM) drafts headlines and primary text from a one-line brief. Around it, the platform optimizes for you: the A/B Test Studio declares winning creatives and moves budget automatically, the AI Media Buyer enforces spend rules with an auto kill-switch, the Campaign Doctor flags rising CPC / falling CTR, and every live campaign is cross-posted to your connected social channels.
                         </div>
                     </div>
                 </div>

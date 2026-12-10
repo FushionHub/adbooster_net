@@ -1004,7 +1004,7 @@ class PaymentProcessor
      *
      * Prefers the app-wide BASE_URL constant (derived from the incoming
      * request: scheme, host AND any subdirectory, e.g.
-     * http://localhost/seopp or https://adsbooster.net). Falling back to a
+     * http://localhost/adsbooster or https://adsbooster.net). Falling back to a
      * bare scheme+host would drop the subdirectory and break the gateway
      * callback URL on subdirectory installs.
      *

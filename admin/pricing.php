@@ -121,7 +121,7 @@ require_once __DIR__ . '/sidebar.php';
                                value="<?= htmlspecialchars((string)($editPlan['ad_credits_included'] ?? '0.00')) ?>">
                     </div>
                     <div class="col">
-                        <label class="form-label-admin">AI Credits</label>
+                        <label class="form-label-admin">AI Copywriter Credits</label>
                         <input type="number" name="ai_credits_included" class="form-control-admin" placeholder="100"
                                value="<?= htmlspecialchars((string)($editPlan['ai_credits_included'] ?? '100')) ?>">
                     </div>

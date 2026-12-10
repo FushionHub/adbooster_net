@@ -24,7 +24,12 @@ $success = '';
 $verifyAllowed = check_rate_limit('2fa_verify_' . $pendingUserId, 10, 900);
 $otpAllowed    = check_rate_limit('2fa_otp_' . $pendingUserId, 3, 900);
 
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && csrf_verify()) {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !csrf_verify()) {
+    // The POST was real but the token was stale/expired — tell the user
+    // plainly instead of silently ignoring the submit (a tab left open
+    // looked like "my code does not work" before).
+    $errors[] = 'Your session expired. Reload the page and try again.';
+} elseif (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && csrf_verify()) {
     $action = (string)($_POST['action'] ?? 'verify_code');
 
     // 1. Send OTP to Email

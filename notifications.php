@@ -5,7 +5,10 @@ require_once __DIR__ . '/includes/app_header.php';
 
 $userId = current_user_id();
 
-if (isset($_GET['action']) && $_GET['action'] === 'mark_all') {
+// Mark-all-read is a STATE CHANGE: it must never run off a plain GET link
+// (a cross-site <img>/link could trigger it silently — CSRF). POST + the
+// central CSRF token, same convention as every other mutating form.
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '') === 'mark_all' && csrf_verify()) {
     db()->update('notifications', ['is_read' => 1, 'read_at' => date('Y-m-d H:i:s')], 'user_id = ? AND is_read = 0', [$userId]);
     set_flash('success', 'All notifications marked as read.');
     redirect(url('notifications'));
@@ -38,9 +41,13 @@ try {
         <a href="?filter=read" class="tab <?= $filter==='read'?'active':'' ?>">Read</a>
     </div>
     <?php if ($unreadCount > 0): ?>
-    <a href="?action=mark_all" class="btn-outline-dark btn-sm" onclick="return confirm('Mark all notifications as read?')">
-        <i class="ph ph-checks"></i> Mark all read
-    </a>
+    <form method="post" action="<?= e(url('notifications')) ?>" onsubmit="return confirm('Mark all notifications as read?')">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="mark_all">
+        <button type="submit" class="btn-outline-dark btn-sm">
+            <i class="ph ph-checks"></i> Mark all read
+        </button>
+    </form>
     <?php endif; ?>
 </div>
 

@@ -13,7 +13,7 @@ cache/*
 .phpunit.cache/
 /tests/php_pcov.dll
 /phpunit-events.txt
-/seopp.zip
+/adsbooster.zip
 uploads/videos/*
 uploads/creatives/*
 uploads/avatars/*
@@ -42,3 +42,12 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# Generated upload content stays out of the repo (the .htaccess guards are committed)
+uploads/**
+!uploads/**/
+!uploads/**/.htaccess
+assets/uploads/**
+!assets/uploads/**/
+!assets/uploads/**/.htaccess
+!assets/images/

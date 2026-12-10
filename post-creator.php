@@ -11,45 +11,8 @@ $userId   = current_user_id();
 $userData = current_user();
 $aiCredits = (int)($userData['ai_credits'] ?? 0);
 
-// ── AJAX: AI post illustration (Google Gemini — Nano Banana 2 first) ──
-// Returns JSON; the composer fills the attached-media card so the image can
-// be published live or scheduled to any connected social account.
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'generate_illustration') {
-    header('Content-Type: application/json');
-    if (!csrf_verify()) {
-        echo json_encode(['success' => false, 'error' => 'Your session expired. Refresh the page and try again.']);
-        exit;
-    }
-    $prompt = trim((string)($_POST['illustration_prompt'] ?? ''));
-    if ($prompt === '') {
-        echo json_encode(['success' => false, 'error' => 'Describe the illustration you want first.']);
-        exit;
-    }
-
-    $illCost = 5; // matches AIEngine::IMAGE_CREDIT_COST
-    if ($aiCredits < $illCost) {
-        echo json_encode(['success' => false, 'error' => "Not enough AI credits — this image costs {$illCost}. Top up in AI Settings."]);
-        exit;
-    }
-
-    require_once __DIR__ . '/modules/gemini_engine.php';
-    $styled = $prompt . '. Scroll-stopping social media post illustration, bold vibrant colors, high contrast, professional marketing visual, clean composition, ultra detailed, no watermark, no text overlays.';
-    $img = GeminiEngine::generateImage($styled, 1024, 1024, 'post_' . $userId . '_' . time());
-
-    if ($img === null) {
-        echo json_encode(['success' => false, 'error' => 'The image engine is unavailable right now. Attach a file or pick from the AI Library instead.']);
-        exit;
-    }
-
-    db()->query("UPDATE users SET ai_credits = GREATEST(0, ai_credits - ?) WHERE id = ?", [$illCost, $userId]);
-    echo json_encode([
-        'success' => true,
-        'url'     => $img['url'],
-        'model'   => $img['model'],
-        'credits' => max(0, $aiCredits - $illCost),
-    ]);
-    exit;
-}
+// UGC / AI image generation has been removed from the product: media is
+// attached by direct upload with a live preview.
 
 // Gateway-shaped connection detection (Bundle.social organic profiles only —
 // the legacy `platform`/`access_token` columns no longer exist).
@@ -75,8 +38,8 @@ $scheduledPosts = db()->fetchAll(
     [$userId]
 );
 
-$userVideos = db()->fetchAll("SELECT * FROM ai_video_creatives WHERE user_id = ? ORDER BY created_at DESC LIMIT 20", [$userId]);
-$userImages = db()->fetchAll("SELECT * FROM ai_creatives WHERE user_id = ? AND type = 'image' ORDER BY created_at DESC LIMIT 20", [$userId]);
+$userVideos = [];
+$userImages = [];
 
 $errors = [];
 $success = '';
@@ -88,30 +51,6 @@ $prefilledCaption = trim($_GET['caption'] ?? '');
 $prefilledMediaType = 'image';
 $prefilledThumb = $prefilledMedia;
 $targetPlatform = trim($_GET['platform'] ?? '');
-
-if (!empty($_GET['creative_id'])) {
-    $imgCreative = db()->fetch("SELECT * FROM ai_creatives WHERE id = ? AND user_id = ?", [(int)$_GET['creative_id'], $userId]);
-    if ($imgCreative) {
-        $data = json_decode($imgCreative['result_output'] ?? '', true) ?: [];
-        $imgUrl = $data['image_url'] ?? $imgCreative['result_output'];
-        $prefilledMedia = $imgUrl;
-        $prefilledMediaType = 'image';
-        $prefilledThumb = $imgUrl;
-        if (!empty($data['hook_headline']) || !empty($data['ad_copy'])) {
-            $prefilledCaption = trim(($data['hook_headline'] ?? '') . "\n\n" . ($data['ad_copy'] ?? ''));
-        }
-    }
-}
-
-if (!empty($_GET['video_id'])) {
-    $videoCreative = db()->fetch("SELECT * FROM ai_video_creatives WHERE id = ? AND user_id = ?", [(int)$_GET['video_id'], $userId]);
-    if ($videoCreative) {
-        $prefilledMedia = $videoCreative['video_url'];
-        $prefilledMediaType = 'video';
-        $prefilledThumb = $videoCreative['thumbnail_url'] ?? 'assets/images/thumbs/about-five-img1.png';
-        $prefilledCaption = $videoCreative['hook_text'] . "\n\n" . $videoCreative['script_body'] . "\n\n" . ($videoCreative['cta_text'] ?? '');
-    }
-}
 
 // Handle AI Generation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'generate_ai') {
@@ -168,16 +107,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $mediaType = trim($_POST['media_type'] ?? 'image');
         $mediaUrl  = trim($_POST['existing_media_url'] ?? '');
 
-        if (!empty($_FILES['media_upload']['tmp_name']) && $_FILES['media_upload']['error'] === UPLOAD_ERR_OK) {
-            $ext = strtolower(pathinfo($_FILES['media_upload']['name'], PATHINFO_EXTENSION));
-            $allowed = ['jpg','jpeg','png','gif','webp','mp4','mov','pdf'];
-            if (in_array($ext, $allowed)) {
-                $uploadDir = ROOT_PATH . '/uploads/posts/' . date('Y/m');
-                if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-                $filename = bin2hex(random_bytes(12)) . '.' . $ext;
-                move_uploaded_file($_FILES['media_upload']['tmp_name'], $uploadDir . '/' . $filename);
-                $mediaUrl = 'uploads/posts/' . date('Y/m') . '/' . $filename;
-                $mediaType = in_array($ext, ['mp4','mov']) ? 'video' : 'image';
+        if (!empty($_FILES['media_upload']['tmp_name']) && $_FILES['media_upload']['error'] !== UPLOAD_ERR_NO_FILE) {
+            // Project-standard upload validation (size ceiling + MIME + ext).
+            $upErr = validate_upload(
+                $_FILES['media_upload'],
+                ['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'mov'],
+                ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime'],
+                50 * 1024 * 1024
+            );
+            if ($upErr !== null) {
+                $errors[] = $upErr;
+            } else {
+                $ext = strtolower(pathinfo($_FILES['media_upload']['name'], PATHINFO_EXTENSION));
+                $stored = store_upload($_FILES['media_upload'], 'uploads/posts/' . date('Y/m'), $ext);
+                if ($stored === null) {
+                    $errors[] = 'Could not store the uploaded file — try again.';
+                } else {
+                    $mediaUrl = $stored;
+                    $mediaType = in_array($ext, ['mp4', 'mov']) ? 'video' : 'image';
+                }
             }
         }
 
@@ -240,18 +188,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if ($platform === '') $errors[] = 'Please select a platform.';
         if ($scheduledAt === '') $errors[] = 'Please choose a scheduled time.';
 
-        if (!empty($_FILES['media_upload']['tmp_name']) && $_FILES['media_upload']['error'] === UPLOAD_ERR_OK) {
-            $ext = strtolower(pathinfo($_FILES['media_upload']['name'], PATHINFO_EXTENSION));
-            $allowed = ['jpg','jpeg','png','gif','webp','mp4','mov','pdf'];
-            if (!in_array($ext, $allowed)) {
-                $errors[] = 'Invalid file type.';
+        if (!empty($_FILES['media_upload']['tmp_name']) && $_FILES['media_upload']['error'] !== UPLOAD_ERR_NO_FILE) {
+            // Project-standard upload validation (size ceiling + MIME + ext).
+            $upErr = validate_upload(
+                $_FILES['media_upload'],
+                ['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'mov'],
+                ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime'],
+                50 * 1024 * 1024
+            );
+            if ($upErr !== null) {
+                $errors[] = $upErr;
             } else {
-                $uploadDir = ROOT_PATH . '/uploads/posts/' . date('Y/m');
-                if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-                $filename = bin2hex(random_bytes(12)) . '.' . $ext;
-                move_uploaded_file($_FILES['media_upload']['tmp_name'], $uploadDir . '/' . $filename);
-                $mediaUrl = 'uploads/posts/' . date('Y/m') . '/' . $filename;
-                $mediaType = in_array($ext, ['mp4','mov']) ? 'video' : 'image';
+                $ext = strtolower(pathinfo($_FILES['media_upload']['name'], PATHINFO_EXTENSION));
+                $stored = store_upload($_FILES['media_upload'], 'uploads/posts/' . date('Y/m'), $ext);
+                if ($stored === null) {
+                    $errors[] = 'Could not store the uploaded file — try again.';
+                } else {
+                    $mediaUrl = $stored;
+                    $mediaType = in_array($ext, ['mp4', 'mov']) ? 'video' : 'image';
+                }
             }
         }
 
@@ -438,35 +393,19 @@ $pcQueueJs = array_map(static function (array $p): array {
                             </div>
                         </div>
 
-                        <!-- Upload + library -->
+                        <!-- Upload -->
                         <div class="mb-4">
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <label class="pc-lbl mb-0">Attach media <span class="pc-soft">(optional)</span></label>
-                                <button type="button" class="pc-pillbtn" data-bs-toggle="modal" data-bs-target="#postAssetLibraryModal">
-                                    <i class="ph-bold ph-squares-four me-1"></i> AI Library
-                                </button>
                             </div>
-                            <div class="pc-dropzone" onclick="document.getElementById('media_upload').click()">
+                            <div class="pc-dropzone" id="postMediaDropzone" onclick="document.getElementById('media_upload').click()">
                                 <i class="ph ph-upload-simple"></i>
                                 <div>Click to choose a file — or drag it here</div>
                                 <span class="pc-soft">JPG, PNG, WebP, MP4, MOV · up to 50 MB</span>
-                                <input type="file" id="media_upload" name="media_upload" accept="image/*,video/*" style="display:none;" onchange="handlePostMedia(this)">
+                                <!-- stopPropagation: the synthetic .click() bubbles back to the
+                                     dropzone and would reopen the file dialog in a loop. -->
+                                <input type="file" id="media_upload" name="media_upload" accept="image/*,video/*" style="display:none;" onclick="event.stopPropagation()" onchange="handlePostMedia(this)">
                             </div>
-                        </div>
-
-                        <!-- AI illustration -->
-                        <div class="mb-4">
-                            <label class="pc-lbl d-block">
-                                <i class="ph-bold ph-sparkle text-accent me-1"></i> Generate an AI post image
-                                <span class="pc-soft">(Nano Banana 2 · 5 credits)</span>
-                            </label>
-                            <div class="d-flex gap-2">
-                                <input type="text" id="ai_illustration_prompt" class="pc-in" placeholder="e.g. Flat-lay of our skincare set on marble with soft morning light">
-                                <button type="button" id="btn-ai-illustration" class="pc-pillbtn text-nowrap" onclick="generatePostIllustration()">
-                                    <i class="ph-bold ph-magic-wand me-1"></i> Generate
-                                </button>
-                            </div>
-                            <span class="pc-soft d-block mt-2">The image attaches automatically — publish it live or queue it right after.</span>
                         </div>
 
                         <!-- Schedule -->
@@ -511,8 +450,13 @@ $pcQueueJs = array_map(static function (array $p): array {
                             </div>
 
                             <div id="mockPostMediaBox" class="pc-mediabox">
-                                <img id="mockPostImg" src="<?= e($prefilledMedia) ?>" alt="Post Creative" style="width:100%;height:100%;object-fit:cover;<?= ($prefilledMedia && $prefilledMediaType === 'image') ? 'display:block;' : 'display:none;' ?>">
-                                <video id="mockPostVideo" src="<?= e($prefilledMedia) ?>" poster="<?= BASE_URL ?>/<?= e($prefilledThumb) ?>" controls loop muted style="width:100%;height:100%;object-fit:cover;<?= ($prefilledMedia && $prefilledMediaType === 'video') ? 'display:block;' : 'display:none;' ?>"></video>
+                                <?php if ($prefilledMedia !== ''): ?>
+                                <img id="mockPostImg" src="<?= e($prefilledMedia) ?>" alt="Post Creative" style="width:100%;height:100%;object-fit:cover;<?= $prefilledMediaType === 'image' ? 'display:block;' : 'display:none;' ?>">
+                                <video id="mockPostVideo" src="<?= e($prefilledMedia) ?>" poster="<?= e($prefilledThumb) ?>" controls loop muted style="width:100%;height:100%;object-fit:cover;<?= $prefilledMediaType === 'video' ? 'display:block;' : 'display:none;' ?>"></video>
+                                <?php else: ?>
+                                <img id="mockPostImg" alt="Post Creative" style="width:100%;height:100%;object-fit:cover;display:none;">
+                                <video id="mockPostVideo" controls loop muted style="width:100%;height:100%;object-fit:cover;display:none;"></video>
+                                <?php endif; ?>
                                 <div id="mockPostPlaceholder" class="pc-mockplaceholder" <?= !empty($prefilledMedia) ? 'style="display:none;"' : '' ?>>
                                     <i class="ph ph-image"></i>
                                     <span>Attached media will display here</span>
@@ -635,107 +579,6 @@ $pcQueueJs = array_map(static function (array $p): array {
 <!-- Queue seed data for the client renderer -->
 <script type="application/json" id="pcQueueData"><?= json_encode($pcQueueJs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
 
-<!-- Modal: Asset Picker from AI Library for Post Creator -->
-<div class="modal fade" id="postAssetLibraryModal" tabindex="-1" aria-labelledby="postAssetLibraryModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content pc-modal">
-            <div class="modal-header pc-modalhead">
-                <h5 class="modal-title text-white fw-bold d-flex align-items-center gap-2" id="postAssetLibraryModalLabel">
-                    <i class="ph-bold ph-squares-four text-accent"></i> Choose from your AI media library
-                </h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body p-4">
-                <ul class="nav nav-pills gap-2 mb-4" id="postLibraryTabs" role="tablist">
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link active rounded-pill px-4 py-2 font-size-13 fw-bold" id="post-lib-videos-tab" data-bs-toggle="pill" data-bs-target="#post-tab-lib-videos" type="button" role="tab">
-                            <i class="ph ph-video-camera me-1"></i> AI Videos (<?= count($userVideos) ?>)
-                        </button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link rounded-pill px-4 py-2 font-size-13 fw-bold" id="post-lib-images-tab" data-bs-toggle="pill" data-bs-target="#post-tab-lib-images" type="button" role="tab">
-                            <i class="ph ph-image me-1"></i> AI UGC Images (<?= count($userImages) ?>)
-                        </button>
-                    </li>
-                </ul>
-
-                <div class="tab-content" id="postLibraryTabsContent">
-                    <!-- Tab: AI Videos -->
-                    <div class="tab-pane fade show active" id="post-tab-lib-videos" role="tabpanel">
-                        <?php if (empty($userVideos)): ?>
-                            <div class="text-center py-5 pc-soft">
-                                <i class="ph ph-video-camera fs-1 mb-2 d-block text-secondary"></i>
-                                <p>No AI video creatives generated yet.</p>
-                                <a href="<?= url('ugc-video-studio') ?>" class="pc-pillbtn">Create AI UGC Video</a>
-                            </div>
-                        <?php else: ?>
-                            <div class="row g-3">
-                                <?php foreach ($userVideos as $vid): ?>
-                                <div class="col-md-6">
-                                    <div class="pc-libcard d-flex flex-column justify-content-between h-100">
-                                        <div class="d-flex gap-3 mb-3">
-                                            <div class="ratio ratio-1x1 rounded-2 overflow-hidden bg-black flex-shrink-0" style="width:72px;">
-                                                <img src="<?= e(media_url($vid['thumbnail_url'] ?? 'assets/images/thumbs/about-five-img1.png')) ?>" class="w-100 h-100 object-fit-cover">
-                                            </div>
-                                            <div class="min-w-0">
-                                                <span class="pc-livebadge mb-1"><?= (int)$vid['duration_seconds'] ?>s <?= e(ucfirst($vid['avatar_id'])) ?></span>
-                                                <h6 class="text-white fw-bold font-size-13 mb-1 text-truncate"><?= e($vid['hook_text']) ?></h6>
-                                                <p class="pc-soft font-size-11 mb-0 text-truncate-2"><?= e($vid['script_body']) ?></p>
-                                            </div>
-                                        </div>
-                                        <button type="button" class="pc-btn pri sm w-100" onclick="selectPostLibraryMedia('video', <?= htmlspecialchars(json_encode(media_url($vid['video_url']), JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode(media_url($vid['thumbnail_url'] ?? 'assets/images/thumbs/about-five-img1.png'), JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode(($vid['hook_text'] ?? '') . "\n\n" . ($vid['script_body'] ?? '') . "\n\n" . ($vid['cta_text'] ?? ''), JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8') ?>)">
-                                            <i class="ph ph-check-circle me-1"></i> Use This Video
-                                        </button>
-                                    </div>
-                                </div>
-                                <?php endforeach; ?>
-                            </div>
-                        <?php endif; ?>
-                    </div>
-
-                    <!-- Tab: AI Images -->
-                    <div class="tab-pane fade" id="post-tab-lib-images" role="tabpanel">
-                        <?php if (empty($userImages)): ?>
-                            <div class="text-center py-5 pc-soft">
-                                <i class="ph ph-image fs-1 mb-2 d-block text-secondary"></i>
-                                <p>No AI images generated yet.</p>
-                                <a href="<?= url('ugc-generator') ?>" class="pc-pillbtn">Generate UGC Images</a>
-                            </div>
-                        <?php else: ?>
-                            <div class="row g-3">
-                                <?php foreach ($userImages as $img):
-                                    $imgData = json_decode($img['result_output'] ?? '', true) ?: [];
-                                    $imgSrc = $imgData['image_url'] ?? $img['result_output'];
-                                    $imgTitle = $imgData['hook_headline'] ?? ($imgData['product_name'] ?? 'UGC Image');
-                                    $imgCopy = $imgData['ad_copy'] ?? '';
-                                ?>
-                                <div class="col-md-6">
-                                    <div class="pc-libcard d-flex flex-column justify-content-between h-100">
-                                        <div class="d-flex gap-3 mb-3">
-                                            <div class="ratio ratio-1x1 rounded-2 overflow-hidden bg-black flex-shrink-0" style="width:72px;">
-                                                <img src="<?= e($imgSrc) ?>" class="w-100 h-100 object-fit-cover">
-                                            </div>
-                                            <div class="min-w-0">
-                                                <span class="pc-livebadge mb-1"><?= e($imgData['aspect_ratio'] ?? '1:1') ?></span>
-                                                <h6 class="text-white fw-bold font-size-13 mb-1 text-truncate"><?= e($imgTitle) ?></h6>
-                                                <p class="pc-soft font-size-11 mb-0 text-truncate-2"><?= e($imgCopy ?: $img['prompt']) ?></p>
-                                            </div>
-                                        </div>
-                                        <button type="button" class="pc-btn pri sm w-100" onclick="selectPostLibraryMedia('image', '<?= e($imgSrc) ?>', '<?= e($imgSrc) ?>', <?= htmlspecialchars(json_encode($imgTitle . "\n\n" . $imgCopy), ENT_QUOTES) ?>)">
-                                            <i class="ph ph-check-circle me-1"></i> Use This Image
-                                        </button>
-                                    </div>
-                                </div>
-                                <?php endforeach; ?>
-                            </div>
-                        <?php endif; ?>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
 <style>
 /* ── Post Creator Studio — soft, easy-going theme ── */
 .pc-wrap{max-width:1320px}
@@ -761,6 +604,7 @@ textarea.pc-in{resize:vertical;min-height:110px;line-height:1.55}
 .pc-xbtn:hover{background:rgba(244,63,94,.1)}
 .pc-dropzone{border:2px dashed rgba(255,255,255,.13);border-radius:14px;padding:22px;text-align:center;background:#0c1424;cursor:pointer;transition:border-color .15s}
 .pc-dropzone:hover{border-color:rgba(200,255,0,.4)}
+.pc-dropzone.pc-dragover{border-color:#c8ff00;background:rgba(200,255,0,.06)}
 .pc-dropzone i{font-size:26px;color:#c8ff00;display:block;margin-bottom:6px}
 .pc-dropzone div{font-weight:600;color:#fff;font-size:13px;margin-bottom:3px}
 .pc-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:999px;padding:13px 26px;font-size:.9rem;font-weight:800;cursor:pointer;transition:.15s;text-decoration:none}
@@ -991,83 +835,68 @@ function updatePostPreview() {
 }
 
 /* ── AI Post Image (Gemini Nano Banana 2) ── */
-async function generatePostIllustration() {
-  const promptEl = document.getElementById('ai_illustration_prompt');
-  const prompt = promptEl ? promptEl.value.trim() : '';
-  if (!prompt) { pcToast('Describe the illustration you want first.', true); if (promptEl) promptEl.focus(); return; }
+/* ── Media attach + live preview (direct upload) ──
+   Preview uses blob object URLs (instant, no 50 MB base64 freeze) and
+   revokes the previous one so large files never leak memory. */
+let pcMediaObjectUrl = null;
 
-  const btn = document.getElementById('btn-ai-illustration');
-  const orig = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = '<i class="ph-bold ph-circle-notch" style="animation:spin 1s linear infinite"></i> Creating…';
-
-  try {
-    const fd = new FormData();
-    fd.append('action', 'generate_illustration');
-    fd.append('csrf_token', PC.csrf);
-    fd.append('illustration_prompt', prompt);
-    const res = await fetch(window.location.pathname + window.location.search, { method: 'POST', body: fd, credentials: 'same-origin' });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Image generation failed. Please try again.');
-
-    selectPostLibraryMedia('image', data.url, data.url, '');
-    pcToast('Illustration ready — attached to your post.');
-  } catch (e) {
-    pcToast(e.message, true);
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = orig;
-  }
-}
-
-function selectPostLibraryMedia(type, mediaUrl, thumbUrl, caption) {
-    document.getElementById('inp_existing_media_url').value = mediaUrl;
-    document.getElementById('inp_media_type').value = type;
-
-    if (caption) {
-        document.getElementById('caption').value = caption;
-        updatePostPreview();
+function pcAttachMediaFile(file) {
+    if (!file) return;
+    const isVideo = file.type.startsWith('video/');
+    const isImage = file.type.startsWith('image/');
+    if (!isVideo && !isImage) {
+        pcToast('Only image or video files can be attached.', true);
+        return;
     }
 
-    const card = document.getElementById('attachedMediaCard');
-    const thumb = document.getElementById('attachedThumbImg');
-    const name = document.getElementById('attachedMediaName');
-    const badge = document.getElementById('attachedMediaTypeBadge');
+    // Hidden field mirrors the file type so the form posts a truthful type.
+    const typeInput = document.getElementById('inp_media_type');
+    if (typeInput) typeInput.value = isVideo ? 'video' : 'image';
 
-    if (card) card.style.display = 'block';
-    if (thumb) thumb.src = thumbUrl || mediaUrl;
-    if (name) name.textContent = mediaUrl;
-    if (badge) badge.textContent = type.toUpperCase();
+    if (pcMediaObjectUrl) { URL.revokeObjectURL(pcMediaObjectUrl); pcMediaObjectUrl = null; }
+    pcMediaObjectUrl = URL.createObjectURL(file);
 
     const prevImg = document.getElementById('mockPostImg');
     const prevVideo = document.getElementById('mockPostVideo');
     const prevPlaceholder = document.getElementById('mockPostPlaceholder');
 
-    if (type === 'video') {
+    if (isVideo) {
         if (prevImg) prevImg.style.display = 'none';
         if (prevVideo) {
-            prevVideo.src = mediaUrl;
-            prevVideo.poster = thumbUrl;
+            prevVideo.src = pcMediaObjectUrl;
             prevVideo.style.display = 'block';
+            prevVideo.load();
         }
     } else {
         if (prevVideo) prevVideo.style.display = 'none';
         if (prevImg) {
-            prevImg.src = mediaUrl;
+            prevImg.src = pcMediaObjectUrl;
             prevImg.style.display = 'block';
         }
     }
     if (prevPlaceholder) prevPlaceholder.style.display = 'none';
 
-    // Close modal
-    const modalEl = document.getElementById('postAssetLibraryModal');
-    const modal = bootstrap.Modal.getInstance(modalEl);
-    if (modal) modal.hide();
+    const card = document.getElementById('attachedMediaCard');
+    if (card) {
+        card.style.display = 'block';
+        const nameEl = document.getElementById('attachedMediaName');
+        const badgeEl = document.getElementById('attachedMediaTypeBadge');
+        if (nameEl) nameEl.textContent = file.name;
+        if (badgeEl) badgeEl.textContent = isVideo ? 'VIDEO' : 'IMAGE';
+    }
+}
+
+function handlePostMedia(input) {
+    if (input.files && input.files[0]) {
+        pcAttachMediaFile(input.files[0]);
+    }
 }
 
 function clearPostMedia() {
     document.getElementById('inp_existing_media_url').value = '';
     document.getElementById('inp_media_type').value = 'image';
+
+    if (pcMediaObjectUrl) { URL.revokeObjectURL(pcMediaObjectUrl); pcMediaObjectUrl = null; }
 
     const card = document.getElementById('attachedMediaCard');
     if (card) card.style.display = 'none';
@@ -1080,42 +909,27 @@ function clearPostMedia() {
     if (prevPlaceholder) prevPlaceholder.style.display = 'block';
 }
 
-function handlePostMedia(input) {
-    if (input.files && input.files[0]) {
-        const file = input.files[0];
-        const isVideo = file.type.startsWith('video/');
-        const reader = new FileReader();
-
-        reader.onload = function(e) {
-            const prevImg = document.getElementById('mockPostImg');
-            const prevVideo = document.getElementById('mockPostVideo');
-            const prevPlaceholder = document.getElementById('mockPostPlaceholder');
-
-            if (isVideo) {
-                if (prevImg) prevImg.style.display = 'none';
-                if (prevVideo) {
-                    prevVideo.src = e.target.result;
-                    prevVideo.style.display = 'block';
-                }
-            } else {
-                if (prevVideo) prevVideo.style.display = 'none';
-                if (prevImg) {
-                    prevImg.src = e.target.result;
-                    prevImg.style.display = 'block';
-                }
-            }
-            if (prevPlaceholder) prevPlaceholder.style.display = 'none';
-
-            const card = document.getElementById('attachedMediaCard');
-            if (card) {
-                card.style.display = 'block';
-                document.getElementById('attachedMediaName').textContent = file.name;
-                document.getElementById('attachedMediaTypeBadge').textContent = isVideo ? 'VIDEO' : 'IMAGE';
-            }
-        };
-        reader.readAsDataURL(file);
-    }
-}
+/* Drag & drop on the dropzone (previously advertised but never wired). */
+document.addEventListener('DOMContentLoaded', function () {
+    const dz = document.getElementById('postMediaDropzone');
+    const input = document.getElementById('media_upload');
+    if (!dz || !input) return;
+    ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, function (e) {
+        e.preventDefault(); e.stopPropagation();
+        dz.classList.add('pc-dragover');
+    }));
+    ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, function (e) {
+        e.preventDefault(); e.stopPropagation();
+        dz.classList.remove('pc-dragover');
+    }));
+    dz.addEventListener('drop', function (e) {
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) {
+            input.files = files;
+            pcAttachMediaFile(files[0]);
+        }
+    });
+});
 
 document.addEventListener('DOMContentLoaded', pcRenderQueue);
 </script>

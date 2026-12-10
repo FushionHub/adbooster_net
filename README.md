@@ -1,284 +1,229 @@
-# Adsbooster.net — Create it. Connect it. Publish it. Advertise it.
+<div align="center">
 
-<p align="center">
-  <img src="docs/assets/readme-banner.svg" alt="Adsbooster.net — AI Ad Optimization · UGC Creative Studio · Multi-Network Publishing" width="100%"/>
-</p>
+# Adsbooster.net
 
-[![PHP Version](https://img.shields.io/badge/PHP-8.3+-777BB4?style=flat-square&logo=php&logoColor=white)](https://php.net)
-[![Database](https://img.shields.io/badge/MySQL-8.0%2B%20%7C%20MariaDB-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://mysql.com)
+**Run paid ads and organic publishing from one naira-denominated dashboard.**
+
+Launch campaigns on Meta, TikTok and Google through the Zernio ad engine —
+publish to Facebook, Instagram, TikTok, X and LinkedIn through your own
+Bundle.social team — and let the background worker do the waiting.
+
+[![PHP](https://img.shields.io/badge/PHP-8.3+-777BB4?style=flat-square&logo=php&logoColor=white)](https://php.net)
+[![MySQL](https://img.shields.io/badge/MySQL-8.0%2B%20%7C%20MariaDB-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://mysql.com)
+[![Currency](https://img.shields.io/badge/Currency-NGN%20%F0%9F%87%B3%F0%9F%87%AC-16a34a?style=flat-square)](#pricing--wallet)
+[![Timezone](https://img.shields.io/badge/Timezone-Africa%2FLagos-0ea5e9?style=flat-square)](#timezone)
 [![License](https://img.shields.io/badge/License-Proprietary-blue?style=flat-square)](#)
 
----
-
-## About the project
-
-**Adsbooster.net** is a complete, self-hosted marketing platform. Everything a business
-or freelancer needs to grow online lives in one place:
-
-1. **Make the content** — AI studios generate photorealistic product photos and videos
-   of people holding your product (no camera, no models), write the ad copy, and let
-   you edit everything in the browser.
-2. **Connect the accounts** — your social networks and ad accounts are linked through
-   two professional connection gateways. You click "connect", sign in at the network's
-   own website, and come back. **No passwords or secret keys are ever stored on your
-   server** — only the connection itself.
-3. **Publish everywhere** — write a post once and send it to Facebook, Instagram,
-   TikTok, X, LinkedIn and Pinterest immediately or at a scheduled date and time.
-4. **Run the ads** — turn the same creative into paid ads on Meta, TikTok, Google,
-   LinkedIn, Pinterest and Reddit with a daily budget, an audience and a goal. Pause,
-   resume or scale any campaign with one click.
-5. **Let the background worker do the waiting** — a scheduled task sends posts at
-   their exact time, launches queued ads, pulls real results back into your dashboard
-   and emails reminders before every scheduled post.
-
-Everything runs on plain PHP and MySQL — no frameworks, no build tools, no Node.js.
-Upload the files, create a database, open the website in a browser: the platform
-installs itself.
+</div>
 
 ---
 
-## How it works (the big picture)
+## What it does
 
-<p align="center">
-  <img src="docs/assets/illustration-how-it-works.svg" alt="How Adsbooster works: create content, connect accounts, the background worker publishes and optimizes" width="100%"/>
-</p>
-
-The only thing that must be set up **outside** the website itself is the scheduled
-background task ("cron job") described in the installation guide — without it, posts
-wait but never actually go out and queued ads never launch.
-
----
-
-## Every feature, in plain words
-
-### The AI studios — make the content
-
-| Feature | What it does for you |
+| | |
 |---|---|
-| **UGC Photo Studio** | Generates photorealistic images of everyday people holding, unboxing or using your product. Pick a creator personality (Gen-Z creator, fitness athlete, homemaker…), a shooting style (selfie hold, kitchen scene, flat lay…) and a size (square for feeds, vertical for Reels/TikTok, wide for banners). Includes a built-in editor with filters, badges like "BEST SELLER" and headline text. One click saves the image or sends it straight into the Post Creator. |
-| **AI Video Studio** | Turns a short script into a real MP4 video: AI-painted scenes, camera zoom, bouncing captions, a music beat and a voice-over. Edit any video later, regenerate the scenes with a fresh look, download it, run it as an ad, or post it — all from one library. A completely **free route needs no API key at all**, so videos work out of the box. |
+| **Launch ads** | Pick the network, budget (₦), audience and creative. Zernio launches it out-of-band and Adsbooster only flips the status when the network confirms. |
+| **Cross-post automatically** | The moment a campaign is live, its creative and copy are posted to your connected social channels on the same networks — through **your own** Bundle.social team. |
+| **Publish organically** | Write once, publish or schedule to every connected profile. Per-user teams mean your accounts never mix with anyone else's. |
+| **Optimize** | A/B testing with automatic budget moving, AI Media Buyer kill-switch rules (naira thresholds), campaign health checks, and live Zernio status sync (pauses/completions on the network reflect locally, with notifications). |
+| **Track conversions** | Server-side CAPI/TikTok events routed through the gateway — no platform tokens ever stored locally. |
+| **Get paid** | Naira wallet, Paystack + Flutterwave, invoices, referrals with automatic rewards, escrow-backed creator bounties. |
 
-![UGC Photo Studio](docs/screenshots/ugc-generator.jpg)
-![AI Video Studio](docs/screenshots/ugc-video-studio.jpg)
+## The architecture in one picture
 
-### The publishing engine — post everywhere without logging into anything
+```
+                    ┌──────────────────────────────┐
+  visitors ────────►│  PHP 8.3 monolith (no fw)    │
+  members  ────────►│  server-rendered + vanilla JS│
+                    └──────────────┬───────────────┘
+                                   │ enqueue (async_job_queue)
+                                   ▼
+                    ┌──────────────────────────────┐
+                    │  cron/queue_worker.php       │   ← the ONLY gateway caller
+                    │  claim → backoff → confirm   │
+                    └───────┬──────────────┬───────┘
+                            │              │
+              ┌─────────────▼──┐        ┌──▼─────────────┐
+              │ Zernio (ads)   │        │ Bundle.social  │
+              │ launch/pause/  │        │ per-user teams,│
+              │ budget/metrics │        │ posts, uploads │
+              │ conversions    │        │ comments       │
+              └───────┬────────┘        └──┬─────────────┘
+                      │  confirmed answers only  │
+                      ▼                          ▼
+              local rows update ◄──── simulated payloads refused
+```
 
-| Feature | What it does for you |
+**The one rule that keeps it honest:** request handlers never call a gateway.
+They persist a local row and enqueue a job; the worker calls the network; only
+a confirmed, non-simulated answer ever updates your data.
+
+## Feature map
+
+### Publishing engine
+| Feature | What it does |
 |---|---|
-| **Social Connect** | One page shows every network. Click "connect", sign in at Facebook/TikTok/X/LinkedIn/Pinterest on **their** website, come back — the connection is verified and stored. Disconnect anytime. |
-| **Post Creator** | A studio to write the text, attach photos or videos from the AI studios, preview it, and send it now or later to any connected network at once. |
-| **Content Calendar** | A month view of every planned post. Drag a post to another day, attach notes to any day, and choose how many email reminders you want before the post goes out (up to five, timed from 7 days to 15 minutes before). |
-| **Comments & results** | Read and reply to comments from inside the platform, and see likes, views and reach for every published post. |
+| Social Connect | OAuth through the gateway — sign in at the network's own site; the connection is verified before it is stored. |
+| Per-user teams | Each user owns a dedicated Bundle.social team (created on first connect). Accounts from older installs are copied over automatically. |
+| Post Creator | Attach your image/video (click or drag, live phone preview), publish now or schedule. |
+| Content Calendar | Month view, drag to reschedule, per-day notes, up to five email reminders per post. |
+| Ad → organic cross-posting | Live campaigns are promoted organically on the channels they target — only after gateway confirmation. |
+| Comments & results | Read, reply and moderate comments; pull likes, views and reach per post. |
 
-![Social Connect](docs/screenshots/social-connect.jpg)
-![Post Creator](docs/screenshots/post-creator.jpg)
-![Content Calendar](docs/screenshots/calendar.jpg)
-
-### The ads engine — paid campaigns without touching an ad manager
-
-| Feature | What it does for you |
+### Ads engine
+| Feature | What it does |
 |---|---|
-| **Ad Launcher** | Pick your connected ad account, choose the goal (traffic, engagement, awareness…), set a daily budget, write the headline and text, choose the audience age/countries/interests, and launch. The platform translates everything correctly for each network. |
-| **Campaign Manager** | Every campaign on one screen with one-click **pause / resume** (live on the network), budget scaling, and real spend/result numbers pulled in automatically every hour. |
-| **Competitor Ad Spy** | See the ads competitors run, and reverse-engineer what works. |
-| **Audience Builder** | Build detailed audience groups (age, location, interests) and AI "lookalike" audiences from your best customers. |
-| **A/B Test Studio** | Run two versions of a creative against each other; the platform declares the winner and moves the budget to it automatically. |
-| **Anti-burn Auto-Pilot** | Safety rules that watch your spend: if a campaign burns money without results, it is paused automatically. |
-| **Store Import** | Paste your Shopify or WooCommerce store address and the platform imports products and builds ready-to-run campaign packs. |
+| Ad Launcher | Budget in ₦ with the network minimum enforced in naira, targeting (age/geo/interests), headline + copy AI assistance. |
+| Campaign Manager | One-click pause/resume (gateway-first), budget scaling, spend pulled hourly. |
+| Zernio status sync | A paused or completed campaign on the network becomes paused/completed locally — with an email, automatically. |
+| A/B Test Studio | Split variants; the winner is declared and the budget moves by itself. |
+| AI Media Buyer | Naira-threshold rules (pause/scale/reduce) with an automatic kill-switch. |
+| Ad Spy | Competitive briefs from proven ad templates. |
+| Audience Builder | Segments and lookalike audiences from your best customers. |
 
-![Ad Launcher](docs/screenshots/create-ad.jpg)
-
-### The growth toolbox — get seen and get clients
-
-| Feature | What it does for you |
+### Business side
+| Feature | What it does |
 |---|---|
-| **Business Directory** | A verified directory of businesses and products with direct WhatsApp / call buttons for buyers. |
-| **Talent Marketplace** | Post or find jobs, contracts and bounties for media buyers, creators and copywriters. |
-| **P2P Chat & Deals** | Chat directly with clients or freelancers, and propose structured deals with an agreed amount and milestones. |
-| **Referral Programme** | Every member gets a personal invite link. When a referred person pays for a plan or credits, the referrer is rewarded **automatically** — with full admin control. |
-| **Reviews** | Members review the platform; the best verified reviews are showcased on the homepage. |
+| Plans & wallet | NGN-native pricing; Paystack + Flutterwave with signature-verified webhooks. |
+| Invoices & receipts | Generated per successful transaction and emailed branded. |
+| Admin messaging | Email everyone, paid members only, free members only, or one user — chunked delivery, every send logged. |
+| Referrals | Automatic rewards when a referred user tops up. |
+| Developer API | REST v1 with a master key, rate limits, signed webhooks, and a JS SDK. |
 
-![Referrals](docs/screenshots/referrals.jpg)
+## Pricing & wallet
 
-### The business side — plans, payments and safety
+Everything is **NGN-native** — prices are never converted from USD, so the
+amount you see is the amount you pay. Wallet credits, plan fees, campaign
+budgets and the AI Media Buyer thresholds are all in naira. The admin plan
+builder edits ₦ prices with a mirrored `price_ngn` column so every surface
+agrees.
 
-| Feature | What it does for you |
-|---|---|
-| **Plans & Credits** | Subscriptions and ad/AI credit packs. Payments run through **Paystack** and **Flutterwave**; every payment is verified with the gateway before anything is credited. |
-| **Billing & Invoices** | Members see their wallet, history and PDF invoices. |
-| **Two-Factor Login** | Standard authenticator-app codes, email codes as fallback, and 8 one-time recovery codes. Admins always must pass the second step. |
-| **Developer API & Webhooks** | One master key lets other tools talk to the platform, with ready-made SDKs, a rate limit and signed webhooks. |
-| **Admin Control Suite** | 25+ admin pages: users (with "view as user"), pricing, campaign inspection, transactions with webhook URLs, referrals, fraud watch, support tickets, SEO, translations, system health and more. |
+## Timezone
 
-![Dashboard](docs/screenshots/dashboard.jpg)
-![Admin](docs/screenshots/admin-dashboard.jpg)
+The product runs on **Africa/Lagos (WAT, UTC+1)** — set once in the bootstrap
+and inherited everywhere: PHP renders, MySQL session `time_zone` pinning
+(`date('P')` → `+01:00`), cron schedules, post scheduling and billing cycles.
 
-> The complete library of **58 page captures** — public, member and admin — lives in
-> [`docs/screenshots/`](docs/screenshots/).
+## Installation
 
----
+> Full guide with troubleshooting and cPanel specifics:
+> [`docs/installation.md`](docs/installation.md).
 
-## Project structure — what lives where
+**You need:** PHP 8.3+ (with `curl`, `pdo_mysql`, `mbstring`), MySQL 8 / MariaDB,
+and a once-per-minute cron.
 
-No programming knowledge needed to read this: each folder is described by what it
-*holds*, not how it is coded.
+```bash
+# 1. Point a vhost at the project (or drop it in htdocs)
+# 2. Create an empty database named `adsbooster`
+# 3. Open the site — the schema installs itself on first load
+# 4. Composer (required for PHPMailer):
+composer install
+# 5. Credentials — NEVER edit committed files:
+cp config/keys.local.php.example config/keys.local.php   # then fill it in
+```
+
+Add the cron (cPanel → Cron Jobs, every minute):
+
+```
+/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/queue_worker.php --once
+```
+
+Useful worker flags:
+
+```bash
+php cron/queue_worker.php --once              # one batch, exit (scheduler mode)
+php cron/queue_worker.php                     # daemon (holds a flock single-instance lock)
+php cron/queue_worker.php --retry-failed      # re-queue sandbox-held jobs
+```
+
+## Credentials policy (read before deploying)
+
+**Never commit live keys.** Resolution order: `config/keys.local.php`
+(git-ignored, .htaccess-blocked) → environment variables → `site_settings`.
+The admin panel shows gateway/payment health read-only and **cannot** edit
+keys — that is deliberate: the admin panel must never be a way to read or
+replace live credentials.
+
+> December 2026: live keys were found committed in `config/apikeys.php`.
+> They have been removed from source and quarantined in
+> `config/keys.local.php` — treat them as compromised and rotate every one
+> of them at the provider before going live.
+
+## Project structure
 
 ```
 adsbooster/
-│
-├── index.php, login.php, register.php, pricing.php   ← the public website pages
-│
-├── dashboard.php, post-creator.php, calendar.php,    ← the member pages
-│   create-ad.php, social-connect.php
-│
-├── admin/                     ← the admin control suite (25+ management pages)
-│
-├── includes/                  ← shared page pieces (header, footer, popups)
-│
-├── modules/                   ← the "brain": one file per ability
-│   ├── the two connection gateways (social + ads)
-│   ├── the publishing engine and the background job queue
-│   ├── the AI studios (photos, video, text)
-│   ├── payments, referrals, emails and two-factor login
-│   └── audience builder, A/B tests, auto-pilot, store import
-│
-├── cron/                      ← background tasks for the hosting scheduler
-│   ├── queue_worker.php       ← THE IMPORTANT ONE: sends posts & launches ads
-│   ├── publish_scheduled_posts.php, campaign_doctor.php,
-│   ├── auto_refill_check.php, auto_buyer_daemon.php,
-│   └── pull_campaign_metrics.php, ab_test_winner.php
-│
-├── api/                       ← for outside tools connecting to the platform
-├── sdk/                       ← ready-made client libraries for developers
-│
-├── config/                    ← settings files (database access, keys)
-├── database/                  ← the database installer & repair files
-│
-├── assets/                    ← styles, fonts, icons, scripts (the look)
-│
-├── uploads/                   ← everything users create (images, videos, avatars)
-│
-└── docs/                      ← you are here
-    ├── features.md            ← every feature, step by step, with screenshots
-    ├── installation.md        ← the step-by-step install guide (local & cPanel)
-    ├── payments-webhooks.md   ← payment verification & webhook setup
-    ├── referrals.md           ← the referral programme
-    ├── screenshots/           ← captures of 58 pages
-    └── assets/                ← diagrams & illustrations
+├── *.php                    ← page controllers + views (public, member)
+├── admin/                   ← the admin suite (users, messaging, plans, health…)
+├── includes/                ← shared chrome: headers, footers, guards, SEO meta
+├── modules/                 ← the brain: gateways, queue, engines, payments
+│   ├── ThirdPartyGateway.php    ← the ONLY outbound surface (Zernio + Bundle.social)
+│   ├── AsyncQueue.php           ← claim / backoff / supersede job runner
+│   ├── admin_messaging.php      ← paid/free/single audience email engine
+│   └── …                        ← one file per ability
+├── cron/                    ← CLI-only scheduled tasks (queue_worker is the key one)
+├── api/v1/                  ← REST API v1 (+ served UMD SDK)
+├── config/                  ← bootstrap, db, keys (keys.local.php = real secrets)
+├── database/                ← master schema (adsbooster_complete.sql) + migrations
+├── assets/                  ← css/js (incl. the shared adsbooster-ui layer)
+└── docs/                    ← installation, features, payments, referrals
 ```
 
-**The wireframe in one sentence:** public pages pull people in → members create
-content in the studios and connect accounts on the connect page → the calendar and
-post creator schedule the work → the background worker executes it through the two
-connection gateways → results and money flow back to the dashboard → admins watch
-over everything from the admin suite.
+## Documentation
 
----
-
-## Installation — step by step
-
-> The complete guide with every detail, troubleshooting and the cPanel setup lives in
-> **[docs/installation.md](docs/installation.md)**. This is the short version.
-
-### What you need
-
-- A computer (local) or a hosting account (live) with **PHP 8.3 or newer** and
-  **MySQL 8 / MariaDB**
-- The project files (clone or download this repository)
-
-### Local installation (Windows — Laragon or XAMPP)
-
-1. **Put the files in your web folder** — e.g. `C:\laragon\www\adsbooster`
-   (Laragon) or `C:\xampp\htdocs\adsbooster` (XAMPP).
-2. **Start Apache and MySQL** from the Laragon / XAMPP control panel.
-3. **Create an empty database** named `adsbooster` — open
-   `http://localhost/phpmyadmin`, click *New*, type the name, click *Create*.
-4. **Open the website** — `http://localhost/adsbooster`. On the first page load the
-   platform **creates all its own tables automatically**. That's it — no SQL to run,
-   nothing to edit.
-5. **Create your account** through the normal register page. To make yourself the
-   administrator, open phpMyAdmin → database `adsbooster` → table `users` → your
-   row → set `role` to `admin`.
-6. **Open the site and sign in** — `http://localhost/adsbooster/login`.
-
-### Going live on cPanel hosting
-
-1. Upload all project files into `public_html`.
-2. Create a database + user in cPanel → *MySQL Databases*, and grant the user
-   **all privileges**.
-3. Visit your domain — the self-installer builds the schema. If your database name,
-   user or password differs from the defaults, create `config/db.local.php`
-   (there is an example inside `docs/installation.md`).
-4. **Add the cron job** (cPanel → *Cron Jobs*) — this is what actually sends posts
-   and launches ads:
-
-   ```
-   /usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/queue_worker.php --once >> /home/YOURUSER/public_html/crons/queue_worker.log 2>&1
-   ```
-   scheduled **once per minute**. (First create the `crons` folder in File Manager.)
-   The other cron tasks and their schedules are listed in `docs/installation.md`.
-
-### Connecting the accounts (the 10-minute checklist)
-
-1. **Social networks (posting):** Admin → Settings → paste the two gateway keys
-   (Bundle.social and Zernio). Then each user opens **Social Connect**, clicks a
-   network, signs in at the network's own site, and returns — the connection is
-   verified before it is stored.
-2. **Ad accounts (paid ads):** same page, "Google Ads" and other ad networks connect
-   through the Zernio gateway the same way.
-3. **Payments (Paystack / Flutterwave):** paste the API keys in Admin → Settings,
-   then paste the webhook URLs shown in Admin → Transactions into each gateway's
-   dashboard. Full details: [`docs/payments-webhooks.md`](docs/payments-webhooks.md).
-4. **AI studios (optional):** a Gemini key upgrades photos/videos to the premium
-   engines and a Groq key upgrades the copywriting — but both studios already work
-   for free without any key.
-
----
-
-## Documentation index
-
-| Document | What's inside |
+| Document | Contents |
 |---|---|
-| **[docs/installation.md](docs/installation.md)** | The complete step-by-step install: local (Laragon/XAMPP), cPanel live hosting, cron jobs, troubleshooting |
-| **[docs/features.md](docs/features.md)** | Every feature broken down in plain language, with screenshots and usage steps |
-| **[docs/payments-webhooks.md](docs/payments-webhooks.md)** | Payment verification, webhook URLs and security |
-| **[docs/referrals.md](docs/referrals.md)** | The referral programme, automatic rewards and admin controls |
-| **[docs/screenshots/](docs/screenshots/)** | Captures of all 58 pages |
-| **[DEPLOYMENT.md](DEPLOYMENT.md)** | Advanced live-server setup: Apache VirtualHost, Nginx, SSL |
+| [`docs/installation.md`](docs/installation.md) | Local + cPanel install, cron jobs, troubleshooting |
+| [`docs/features.md`](docs/features.md) | Every feature, step by step |
+| [`docs/payments-webhooks.md`](docs/payments-webhooks.md) | Payment verification & webhook URLs |
+| [`docs/referrals.md`](docs/referrals.md) | The referral programme |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Apache/Nginx, SSL, key provisioning |
+| [`error-found-prompt.txt`](error-found-prompt.txt) | Full audit: errors found + solutions |
+| [`llms.txt`](llms.txt) | Answer-engine (AEO/GEO) index of the product |
 
----
+## SEO / AEO / GEO
+
+- **SEO**: per-page title/description overrides (Admin → SEO), canonical URLs,
+  OpenGraph + Twitter cards, a live `sitemap.xml` built from real content,
+  and a crawler policy (`robots.txt`) that indexes the marketing surface and
+  blocks every private one.
+- **AEO**: the FAQ page's visible Q&A is mirrored into schema.org `FAQPage`
+  JSON-LD, so answer engines quote exactly what users see.
+- **GEO**: `llms.txt` + `llms-full.md` describe the product for generative
+  engines, and JSON-LD (`Organization`, `WebSite`, `SoftwareApplication`,
+  ₦ offers, Lagos address) is emitted on every public page.
 
 ## Repository & SDK
 
 | Resource | URL |
 |---|---|
-| **Project repository** | <https://github.com/FushionHub/adbooster_net> |
-| **Official JavaScript/TypeScript SDK** | <https://github.com/FushionHub/adsbooster-js-sdk> |
+| Project repository | <https://github.com/FushionHub/adbooster_net> |
+| JS/TS SDK | <https://github.com/FushionHub/adsbooster-js-sdk> |
 | SDK on npm | <https://www.npmjs.com/package/adsbooster-js-sdk> |
-| Browsable UMD SDK served by the app | `/api/v1/sdk/adsbooster.js` |
-
-The SDK is the official way to drive Adsbooster from JavaScript or TypeScript —
-campaigns, posts, credits and webhooks — and is documented in
-[llms-full.md](llms-full.md) and the in-app developer docs (`developer-docs.php`).
+| UMD build served by the app | `/api/v1/sdk/adsbooster.js` |
 
 ```bash
 npm install adsbooster-js-sdk
 ```
 
 ```js
-const { Adsbooster } = require('adsbooster-js-sdk');   // Node / CommonJS
-import { Adsbooster } from 'adsbooster-js-sdk';         // ESM / TypeScript
+import { Adsbooster } from 'adsbooster-js-sdk';
 
 const client = new Adsbooster({ apiKey: process.env.ADSBOOSTER_API_KEY });
 const balance = await client.credits.balance();
+const camp = await client.campaigns.create({ name: 'Q1 Drop', platform: 'meta', budget_amount: 25000 });
+await client.posts.create({ platform: 'tiktok', caption: 'New drop 🚀 #ad', media_url: 'https://cdn.example.com/drop.mp4' });
 ```
 
-Browser users can load the same build from a CDN:
+## Security posture
 
-```html
-<script src="https://cdn.jsdelivr.net/npm/adsbooster-js-sdk/dist/adsbooster.js"></script>
-```
+Prepared statements everywhere · CSRF on every mutation · `e()` escaping ·
+upload validation with MIME + size ceilings · SSRF guards before outbound
+HTTP · HMAC-signed single-use OAuth states · hashed reset codes and remember
+tokens · rate limiting on auth · 2FA (TOTP + email + backup codes) enforced
+for admins · simulated gateway payloads never persisted · CLI-only cron ·
+`config/` + `database/` + `uploads/` execution blocked by `.htaccess`.
 
 ---
 
-*© 2026 Jamachi Mauricennadi · Adsbooster.net. All rights reserved.*
+*© 2026 Jamachi Mauricennadi · Adsbooster.net. Built in Lagos, Nigeria.*

@@ -103,7 +103,7 @@ function plan_card(array $plan, string $cur, string $symbol): void
             <span class="rate-credits-label">Credits included</span>
             <span class="rate-credits-value">
                 <span class="rate-credit-line"><?= e(plan_money((float)($plan['ad_credits_included'] ?? 0), $cur, $symbol)) ?> <span class="rate-credits-unit">ad credits</span></span>
-                <span class="rate-credit-line"><?= (int)($plan['ai_credits_included'] ?? 0) ?> <span class="rate-credits-unit">AI credits</span></span>
+                <span class="rate-credit-line"><?= (int)($plan['ai_credits_included'] ?? 0) ?> <span class="rate-credits-unit">AI copywriter credits</span></span>
             </span>
         </div>
 
@@ -171,7 +171,7 @@ function one_off_card(array $plan, string $cur, string $symbol): void
             <span class="rate-credits-label">Credits included</span>
             <span class="rate-credits-value">
                 <span class="rate-credit-line"><?= e(plan_money((float)($plan['ad_credits_included'] ?? 0), $cur, $symbol)) ?> <span class="rate-credits-unit">ad credits</span></span>
-                <span class="rate-credit-line"><?= (int)($plan['ai_credits_included'] ?? 0) ?> <span class="rate-credits-unit">AI credits</span></span>
+                <span class="rate-credit-line"><?= (int)($plan['ai_credits_included'] ?? 0) ?> <span class="rate-credits-unit">AI copywriter credits</span></span>
             </span>
         </div>
 

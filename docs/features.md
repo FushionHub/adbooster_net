@@ -8,8 +8,8 @@ Screenshots are captured from the running platform. For installation, see
 
 1. [Getting started & the welcome wizard](#1-getting-started--the-welcome-wizard)
 2. [Connecting your accounts](#2-connecting-your-accounts)
-3. [AI Photo Studio (UGC)](#3-ai-photo-studio-ugc)
-4. [AI Video Studio](#4-ai-video-studio)
+3. [Attaching your creative (upload & AI copywriting)](#3-attaching-your-creative-upload--ai-copywriting)
+4. [Ad-to-social cross-posting](#4-ad-to-social-cross-posting)
 5. [Post Creator & publishing](#5-post-creator--publishing)
 6. [Content Calendar & reminders](#6-content-calendar--reminders)
 7. [Comments & post results](#7-comments--post-results)
@@ -60,55 +60,40 @@ This single page links every social network (for posting) and every ad network
 
 ![Social Connect](screenshots/social-connect.jpg)
 
-## 3. AI Photo Studio (UGC)
+## 3. Attaching your creative (upload & AI copywriting)
 
-Creates photorealistic pictures of people holding your product — no camera, no
-models, no designer.
+Media is attached by **direct upload** — no generation studio is involved.
 
-1. Describe your product (or paste your website — the studio reads it).
-2. Pick a **creator personality** (Gen-Z creator, fitness athlete, tech reviewer…),
-   a **shooting style** (selfie hold, unboxing, kitchen scene, flat lay…) and a
-   **size** (square for feed, vertical for Reels/TikTok, wide for banners).
-3. Click **Generate** — get the photo plus ready-made ad copy.
-4. Use the built-in editor: filters, badges ("BEST SELLER", "50% OFF"…), headline
-   text.
-5. **Download** it, or click **Create Post** to send it straight into the Post
-   Creator.
-6. Not happy? **Regenerate variations** keeps the concept, changes the shot.
+1. In the **Post Creator** or the **Ad Launcher**, click the upload area (or drag a
+   file onto it) and pick an image or video from your device — JPG, PNG, WebP, GIF,
+   MP4 or MOV, up to 50 MB.
+2. The moment a file is chosen it renders **live inside the phone mockup preview** —
+   images and videos both, with the correct type badge.
+3. Need copy? The **AI Ad Copywriter** drafts a headline and primary text from a
+   one-line brief; edit freely before launching.
+4. Previously generated creatives can still be prefilled through
+   `post-creator.php?creative_id=…` / `?video_id=…` links.
 
-> Works **without any API key** using the built-in free engine; a Gemini key
-> upgrades it to the premium engine.
+## 4. Ad-to-social cross-posting
 
-![UGC Photo Studio](screenshots/ugc-generator.jpg)
+When a paid campaign is confirmed live by the ad gateway, the background worker
+**also publishes it organically**:
 
-## 4. AI Video Studio
-
-Turns a short script into a real video file.
-
-1. Write your script (or let the AI write it from your product).
-2. Choose a creator avatar, a caption style, a duration (10–120 s) and a size
-   (vertical 9:16, square, wide 16:9).
-3. Click **Render** — AI paints each scene, and the video is assembled with camera
-   zoom, captions, a beat and a voice-over.
-4. In the **library** each video can be:
-   - **Edited** — change the script/scenes and re-render in place,
-   - **Regenerated** — same script, brand-new scenes,
-   - **Downloaded** — one click, standard MP4,
-   - **Run as an ad** — jumps into the Ad Launcher with the video attached,
-   - **Posted** — jumps into the Post Creator.
-
-> The default rendering route is completely free and needs no key. Cloud render
-> engines activate automatically when their keys are present, and always fall back
-> to the built-in compositor — a render never fails half-way.
-
-![AI Video Studio](screenshots/ugc-video-studio.jpg)
+1. The campaign's creative and copy are dispatched through the owner's own
+   **Bundle.social team** (each user owns a dedicated team holding all the social
+   accounts he/she connected).
+2. Only channels the campaign actually targets and the user actually connected are
+   used — Meta maps to Facebook + Instagram, TikTok to TikTok, Snapchat to Snapchat,
+   Pinterest to Pinterest, Google to YouTube.
+3. A sandbox answer is **held, never recorded**; the promotion markers are written
+   only after the gateway confirms the post.
 
 ## 5. Post Creator & publishing
 
 Publish to every connected network from one screen.
 
 1. Write your text once.
-2. Attach photos/videos (yours or freshly generated in the studios).
+2. Attach your own photos/videos — click or drag, with an instant live preview.
 3. Tick the networks to publish to — each shows a live preview.
 4. Choose **Send now** or **Schedule** (pick date & time), optionally add a first
    comment.

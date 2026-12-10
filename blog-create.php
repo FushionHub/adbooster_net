@@ -197,19 +197,19 @@ require_once __DIR__ . '/includes/app_header.php';
                 <div class="mb-3">
                     <label class="form-label text-muted font-size-13">Status</label>
                     <select name="status" class="form-select bg-dark border-secondary text-white rounded-3">
-                        <option value="published" selected>ðŸš€ Published (Live on Site)</option>
-                        <option value="draft">ðŸ“ Save as Draft</option>
+                        <option value="published" selected>Published (Live on Site)</option>
+                        <option value="draft"> Save as Draft<</option>
                     </select>
                 </div>
 
                 <div class="mb-3">
                     <label class="form-label text-muted font-size-13">Category</label>
                     <select name="category" class="form-select bg-dark border-secondary text-white rounded-3">
-                        <option value="Advertising" selected>ðŸ“¢ Advertising &amp; Campaigns</option>
-                        <option value="AI & Automation">ðŸ¤– AI &amp; Copy Automation</option>
-                        <option value="SEO & Growth">ðŸ“ˆ SEO &amp; Growth Hacking</option>
-                        <option value="Social Media">ðŸ“± Social Media Strategies</option>
-                        <option value="Directory & Places">ðŸ“ Directory &amp; Local Business</option>
+                        <option value="Advertising" selected>Advertising &amp; Campaigns</option>
+                        <option value="AI & Automation">AI &amp; Copy Automation</option>
+                        <option value="SEO & Growth">SEO &amp; Growth Hacking</option>
+                        <option value="Social Media">Social Media Strategies</option>
+                        <option value="Directory & Places"> Directory &amp; Local Business<</option>
                         <option value="Platform News">âœ¨ Platform News &amp; Updates</option>
                     </select>
                 </div>

@@ -29,8 +29,8 @@ try {
     // Seed default endpoints
     $pdo->exec("
         INSERT INTO `third_party_gateways` (`provider_key`, `api_key`, `base_url`, `is_active`) VALUES
-        ('bundle_social', 'YOUR_BUNDLE_SOCIAL_API_KEY', 'https://api.bundle.social/v1', 1),
-        ('zernio', 'YOUR_ZERNIO_API_KEY', 'https://api.zernio.com/v1', 1)
+        ('bundle_social', 'YOUR_BUNDLE_SOCIAL_API_KEY', 'https://api.bundle.social', 1),
+        ('zernio', 'YOUR_ZERNIO_API_KEY', 'https://zernio.com/api/v1', 1)
         ON DUPLICATE KEY UPDATE `updated_at` = NOW();
     ");
     echo " [x] `third_party_gateways` created and seeded.\n";
@@ -77,9 +77,9 @@ try {
     // 5. Seed site_settings for third-party gateways if missing
     $settingKeys = [
         'bundle_social_api_key'  => 'YOUR_BUNDLE_SOCIAL_API_KEY',
-        'bundle_social_base_url' => 'https://api.bundle.social/v1',
+        'bundle_social_base_url' => 'https://api.bundle.social',
         'zernio_api_key'         => 'YOUR_ZERNIO_API_KEY',
-        'zernio_base_url'        => 'https://api.zernio.com/v1',
+        'zernio_base_url'        => 'https://zernio.com/api/v1',
     ];
     foreach ($settingKeys as $k => $v) {
         $exists = $pdo->query("SELECT 1 FROM `site_settings` WHERE `setting_key` = " . $pdo->quote($k))->fetch();

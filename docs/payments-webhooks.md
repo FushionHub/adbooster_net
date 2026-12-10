@@ -19,9 +19,9 @@ returns to the browser.
 | **Paystack** | `https://adsbooster.net/payment/webhook/paystack` | Dashboard → **Settings → API Keys & Webhooks → URL** | `x-paystack-signature` |
 
 > **Local development** — the URL follows the install path. On this machine the app runs at
-> `http://localhost/seopp`, so the URLs are:
-> `http://localhost/seopp/payment/webhook/flutterwave` and
-> `http://localhost/seopp/payment/webhook/paystack`.
+> `http://localhost/adsbooster`, so the URLs are:
+> `http://localhost/adsbooster/payment/webhook/flutterwave` and
+> `http://localhost/adsbooster/payment/webhook/paystack`.
 >
 > Gateways cannot reach `localhost` — for real webhooks you need the public HTTPS URL.
 > The live URLs are shown in **Admin → Transactions** with a copy button, so you never have
@@ -209,19 +209,19 @@ Programme settings, per-referral payout, bulk *Pay all pending*, reset and rejec
 
 ```bash
 # 1. Unsigned request → must be refused
-curl -i -X POST http://localhost/seopp/payment/webhook/flutterwave \
+curl -i -X POST http://localhost/adsbooster/payment/webhook/flutterwave \
      -H 'Content-Type: application/json' \
      -d '{"event":"charge.completed","data":{"tx_ref":"SMOKE-1","status":"successful"}}'
 # → HTTP 401
 
 # 2. Unknown gateway → must be refused
-curl -i -X POST http://localhost/seopp/payment/webhook/nosuchgateway -d '{}'
+curl -i -X POST http://localhost/adsbooster/payment/webhook/nosuchgateway -d '{}'
 # → HTTP 404
 
 # 3. Signed request with a real reference → settles the transaction
 #    (Flutterwave verif-hash = sha256 of the webhook secret)
 VERIF=$(php -r 'echo hash("sha256", "YOUR_FLUTTERWAVE_SECRET");')
-curl -i -X POST http://localhost/seopp/payment/webhook/flutterwave \
+curl -i -X POST http://localhost/adsbooster/payment/webhook/flutterwave \
      -H "verif-hash: $VERIF" \
      -H 'Content-Type: application/json' \
      -d '{"event":"charge.completed","data":{"tx_ref":"REAL_REFERENCE","status":"successful"}}'

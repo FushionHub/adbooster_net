@@ -1,0 +1,39 @@
+{
+  "name": "adsbooster-js-sdk",
+  "version": "1.2.0",
+  "description": "Official JavaScript/TypeScript client for the Adsbooster.net REST API v1 — campaigns, multi-network publishing, CAPI conversions, credits and webhooks. Zero dependencies, UMD + Node.",
+  "main": "adsbooster.js",
+  "types": "adsbooster.d.ts",
+  "files": [
+    "adsbooster.js",
+    "adsbooster.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "adsbooster",
+    "advertising",
+    "meta-ads",
+    "tiktok-ads",
+    "google-ads",
+    "social-publishing",
+    "capi",
+    "conversions-api",
+    "nigeria",
+    "naira"
+  ],
+  "author": "Jamachi Mauricennadi <support@adsbooster.net>",
+  "license": "MIT",
+  "homepage": "https://github.com/FushionHub/adsbooster-js-sdk#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FushionHub/adsbooster-js-sdk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/FushionHub/adsbooster-js-sdk/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false
+}

@@ -62,6 +62,13 @@ define('BASE_URL', $baseUrl);
 define('ROOT_PATH', dirname(__DIR__));
 define('ASSETS_URL', BASE_URL . '/assets');
 
+// ── Product timezone: Africa/Lagos (WAT, UTC+1) ────────────────────────────
+// Every date() render, schedule slot and cron decision uses Lagos wall-clock.
+// The Database layer pins the MySQL session time_zone to PHP's current UTC
+// offset (config/db.php), so NOW() comparisons agree with PHP everywhere —
+// changing this one constant moves the whole product consistently.
+date_default_timezone_set('Africa/Lagos');
+
 // PHP-level HTTPS redirect — belt & suspenders for hosts where mod_rewrite
 // is disabled and the vhost itself does not force TLS. Only fires for genuine
 // plain-HTTP hits on the production host, so there is no redirect loop.
@@ -629,7 +636,7 @@ function get_flash(string $type): ?string
 // ============================================================
 function csrf_verify(): bool
 {
-    $token = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+    $token = ($_REQUEST['csrf_token'] ?? $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
     return verify_csrf($token);
 }
 
@@ -659,6 +666,10 @@ function auth_login(array $user): void
     }
 
     session_regenerate_id(true);
+    // Rotate the CSRF token with the privilege boundary: the pre-login token
+    // was issued to an anonymous session and must never survive into an
+    // authenticated one (fixation of a token across an escalation).
+    unset($_SESSION['csrf_token']);
     $_SESSION['user_id']         = (int)$user['id'];
     $_SESSION['user_role']       = $user['role'];
     $_SESSION['user_name']       = $user['full_name'];
@@ -682,6 +693,8 @@ function auth_admin_login(array $admin): void
     }
 
     session_regenerate_id(true);
+    // Rotate the CSRF token with the privilege boundary (see auth_login).
+    unset($_SESSION['csrf_token']);
     $_SESSION['admin_id']    = (int)$admin['id'];
     $_SESSION['admin_email'] = $admin['email'];
     $_SESSION['admin_name']  = $admin['full_name'];
@@ -707,6 +720,21 @@ function check_rate_limit(string $key, int $maxAttempts, int $windowSeconds): bo
     $cacheDir = ROOT_PATH . '/cache/rate_limit';
     if (!is_dir($cacheDir)) {
         mkdir($cacheDir, 0755, true);
+    }
+
+    // Opportunistic sweep: roughly once an hour delete counter files whose
+    // window expired long ago. Without this the rate_limit directory grew
+    // unbounded. (Best-effort — a busy host simply skips the sweep; the
+    // @unlink of stale files never blocks the current check.)
+    static $sweptAt = 0;
+    if (time() - $sweptAt > 3600) {
+        $sweptAt = time();
+        foreach (glob($cacheDir . '/*.json') ?: [] as $old) {
+            $age = time() - (int)@filemtime($old);
+            if ($age > max(3600, $windowSeconds * 2)) {
+                @unlink($old);
+            }
+        }
     }
 
     $ip       = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';

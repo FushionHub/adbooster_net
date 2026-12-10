@@ -1,0 +1,39 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  phpunit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, pdo_mysql, mbstring, json
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Lint every PHP file
+        run: |
+          FAILS=0
+          for f in $(find . -name "*.php" -not -path "./vendor/*"); do
+            php -l "$f" > /dev/null 2>&1 || { echo "SYNTAX FAIL: $f"; FAILS=$((FAILS+1)); }
+          done
+          echo "syntax failures: $FAILS"
+          [ "$FAILS" -eq 0 ]
+
+      - name: Run PHPUnit (unit suite — no DB required)
+        run: vendor/bin/phpunit --testsuite Unit
+
+      - name: Node syntax check for served JS
+        run: |
+          node --check api/v1/sdk/adsbooster.js
+          node --check assets/js/adsbooster-ui.js

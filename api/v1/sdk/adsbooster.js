@@ -26,7 +26,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
   var DEFAULT_TIMEOUT = 30000;   // ms
   var DEFAULT_RETRIES = 2;       // retries on 429/5xx (initial attempt excluded)
   var AI_CREDITS_PER_USD = 100;  // documented platform rate
@@ -119,9 +119,11 @@
     }
 
     // Resource namespaces
+    // NOTE: the `ugc` namespace was REMOVED (December 2026) — the AI UGC
+    // image studio retired and POST/GET /ugc.php answers 410 GONE. Media is
+    // attached by URL on posts.create({ media_url }).
     this.campaigns  = new CampaignsResource(this);
     this.posts      = new PostsResource(this);
-    this.ugc        = new UgcResource(this);
     this.credits    = new CreditsResource(this);
     this.directory  = new DirectoryResource(this);
     this.reviews    = new ReviewsResource(this);
@@ -295,25 +297,9 @@
     return this._c.request('DELETE', '/posts.php?id=' + encodeURIComponent(id));
   };
 
-  /* ──────────────────────── Resource: UGC ─────────────────────── */
-
-  function UgcResource(client) { this._c = client; }
-
-  /** GET /ugc.php — recent AI creatives. opts: { limit ≤ 50 } */
-  UgcResource.prototype.listRecent = function (opts) {
-    return this._c.request('GET', '/ugc.php' + buildQuery(opts || {}));
-  };
-
-  /**
-   * POST /ugc.php — generate a photoreal UGC image (Nano Banana 2 stack).
-   * payload: { product_name, ugc_style, creator_persona, aspect_ratio, target_audience, headline, badge_text }
-   */
-  UgcResource.prototype.generateImage = function (payload) {
-    if (!payload || !payload.product_name) {
-      return Promise.reject(new AdsboosterError("ugc.generateImage() requires { product_name: '…' }."));
-    }
-    return this._c.request('POST', '/ugc.php', payload);
-  };
+  /* Resource: UGC — REMOVED (December 2026).
+     The AI UGC image studio was retired; POST/GET /ugc.php answer 410 GONE.
+     Attach creatives by URL: posts.create({ media_url: 'https://…' }). */
 
   /* ────────────────────── Resource: Credits ───────────────────── */
 

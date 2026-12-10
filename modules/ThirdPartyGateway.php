@@ -46,8 +46,15 @@ class ThirdPartyGateway
         'bluesky' => 'BLUESKY', 'snapchat' => 'SNAPCHAT',
     ];
 
-    /** Per-request Bundle team cache (server-side persisted; resolved lazily). */
+    /** Per-request Bundle team cache for the SHARED organization team (legacy). */
     private static ?string $bundleTeamId = null;
+
+    /**
+     * Per-request Bundle team cache keyed by Adsbooster user id.
+     * Each user owns a dedicated Bundle.social team that holds ALL of the
+     * social accounts he/she connected — one user, one team, full isolation.
+     */
+    private static array $bundleTeamIdsByUser = [];
 
     /** Human-readable reason the last connect-URL build refused (null when none). */
     private static ?string $lastConnectFailure = null;
@@ -639,6 +646,22 @@ class ThirdPartyGateway
             return null;
         }
 
+        // ATOMICITY OF CHECK-AND-CONSUME:
+        // PHP's session handler takes an EXCLUSIVE lock on the session from
+        // session_start() until script end (this codebase never calls
+        // session_write_close() early), so two concurrent callbacks from the
+        // same session SERIALIZE: the second one blocks, then re-reads the
+        // session and finds the nonce already consumed → null. The
+        // read→verify→consume sequence below is therefore race-free under the
+        // stock session backend, and single-use is enforced by the registry
+        // removal itself. Do NOT "optimize" this into pop-then-verify: a
+        // cross-provider or forged attempt must NOT burn the pending state —
+        // the legitimate journey that follows must still succeed (pinned by
+        // database/smoke_gateways.php).
+        //
+        // If the session backend is ever swapped for a store WITHOUT locks
+        // (e.g. Redis with locking disabled), replace this registry with an
+        // atomic compare-and-delete on that store before trusting single-use.
         $pending = $_SESSION['gateway_state_pending'][$nonce] ?? null;
         if ($pending === null) {
             return null; // unknown, purged, or already consumed (single-use)
@@ -648,10 +671,15 @@ class ThirdPartyGateway
         $expected = hash_hmac('sha256', $payload, self::connectSecret());
 
         if (!hash_equals((string)$pending['sig'], $expected) || ($pending['provider'] ?? '') !== $provider) {
+            // Rejected WITHOUT consuming: a cross-provider replay or forgery
+            // must not invalidate the state for its legitimate journey.
+            error_log('ThirdPartyGateway: gateway state rejected (provider/journey mismatch or forged signature) for user '
+                . $currentUserId . ', nonce ' . $nonce . ', presented provider ' . $provider);
             return null;
         }
 
-        // Consume: the state cannot be replayed.
+        // Consume: the state cannot be replayed. The session lock makes this
+        // write atomic with the read above (see the comment block above).
         unset($_SESSION['gateway_state_pending'][$nonce]);
 
         return preg_replace('~[^a-z0-9_\-]~', '', $platform) ?: null;
@@ -730,6 +758,123 @@ class ThirdPartyGateway
     }
 
     /**
+     * Deterministic per-user Bundle.social team name.
+     *
+     * Bundle.social team names are 3-80 chars. The Adsbooster user id makes
+     * the name stable across email/name changes; the email keeps it
+     * recognizable on the provider side.
+     */
+    public static function bundleTeamNameForUser(int $userId): string
+    {
+        $email = '';
+        $name  = '';
+        try {
+            $u = db()->fetchOne("SELECT email, full_name FROM users WHERE id = ?", [$userId]);
+            $email = trim((string)($u['email'] ?? ''));
+            $name  = trim((string)($u['full_name'] ?? ''));
+        } catch (\Throwable $e) {
+            // DB unavailable (CLI cold context) — id-only name still works.
+        }
+        $base = $email !== '' ? $email : ($name !== '' ? $name : 'user');
+        // Collapse to one line and cap so the composed name never exceeds 80.
+        $base = preg_replace('~\s+~', ' ', $base) ?? $base;
+        $maxBase = 80 - strlen('Adsbooster – #') - strlen((string)$userId) - 1;
+        $base = mb_substr($base, 0, max(1, $maxBase));
+        return "Adsbooster – #{$userId} {$base}";
+    }
+
+    /**
+     * Resolve (or lazily create) the PER-USER Bundle.social team.
+     *
+     * Every Adsbooster user owns a dedicated team that contains all social
+     * accounts he/she connected/owns — posts, media uploads and comments of
+     * that user live inside their own team, never mixed with another user's.
+     *
+     * Resolution (Bundle.social is the source of truth, no local ids stored):
+     *   1. GET /api/v1/team/ → exact name match of bundleTeamNameForUser()
+     *   2. Miss → POST /api/v1/team/ {name} → the fresh team id
+     *   3. Fresh team + pre-existing connected rows (accounts attached to the
+     *      legacy shared team before this feature) → best-effort
+     *      POST /api/v1/social-account/copy from the shared team so the
+     *      user's accounts land in their own team automatically.
+     *
+     * @param int $userId Adsbooster user id (> 0).
+     * @return string|null The Bundle.social team id, or null when the
+     *         gateway could not be reached (lastBundleTeamFailure explains).
+     */
+    public static function bundleTeamIdForUser(int $userId): ?string
+    {
+        if ($userId <= 0) {
+            return self::bundleTeamId();
+        }
+        if (isset(self::$bundleTeamIdsByUser[$userId])) {
+            return self::$bundleTeamIdsByUser[$userId];
+        }
+
+        self::$lastBundleTeamFailure = null;
+        $teamName = self::bundleTeamNameForUser($userId);
+
+        $res = self::makeRequest('bundle_social', 'team/', 'GET', [], ['query' => ['limit' => 50]]);
+        $items = [];
+        if (!empty($res['success'])) {
+            $raw = $res['data']['items'] ?? ($res['data'] ?? []);
+            if (is_array($raw)) {
+                $items = array_values(array_filter($raw, 'is_array'));
+            }
+        } else {
+            self::$lastBundleTeamFailure = self::describeFailure('bundle_social', $res);
+        }
+
+        foreach ($items as $team) {
+            if (($team['name'] ?? '') === $teamName && !empty($team['id'])) {
+                return self::$bundleTeamIdsByUser[$userId] = (string)$team['id'];
+            }
+        }
+
+        // No per-user team yet — create it.
+        $create = self::makeRequest('bundle_social', 'team/', 'POST', ['name' => $teamName]);
+        if (empty($create['success']) || empty($create['data']['id'])) {
+            self::$lastBundleTeamFailure = self::describeFailure('bundle_social', $create);
+            return self::$bundleTeamIdsByUser[$userId] = null;
+        }
+        $teamId = (string)$create['data']['id'];
+        self::$bundleTeamIdsByUser[$userId] = $teamId;
+
+        // One-time migration: accounts connected BEFORE per-user teams lived
+        // in the shared "Adsbooster" team. Copy every type this user has a
+        // connected row for into their own team (best-effort — a refusal
+        // here never blocks the connect/publish flow; the provider list is
+        // the source of truth either way).
+        $sharedTeamId = self::bundleTeamId();
+        if ($sharedTeamId !== null && $sharedTeamId !== $teamId) {
+            try {
+                $types = [];
+                foreach (db()->fetchAll(
+                    "SELECT DISTINCT platform_name FROM connected_accounts
+                     WHERE user_id = ? AND gateway_provider = 'bundle_social' AND status = 'connected'",
+                    [$userId]
+                ) as $r) {
+                    $t = self::bundleType((string)($r['platform_name'] ?? ''));
+                    if ($t !== null) {
+                        $types[] = $t;
+                    }
+                }
+                if ($types) {
+                    self::makeRequest('bundle_social', 'social-account/copy', 'POST', [
+                        'fromTeamId'         => $sharedTeamId,
+                        'toTeamId'           => $teamId,
+                        'socialAccountTypes' => $types,
+                    ]);
+                }
+            } catch (\Throwable $copyErr) {
+                error_log('Bundle.team per-user copy failed for user ' . $userId . ': ' . $copyErr->getMessage());
+            }
+        }
+
+        return $teamId;
+    }
+
+    /**
      * Generate the social-account connection URL via Bundle.social.
      *
      * Real flow: POST /api/v1/social-account/connect with JSON body
@@ -754,7 +899,7 @@ class ThirdPartyGateway
             return '';
         }
 
-        $teamId = self::bundleTeamId();
+        $teamId = self::bundleTeamIdForUser($userId);
         if ($teamId === null) {
             $reason = self::$lastBundleTeamFailure
                 ?: 'Bundle.social team could not be resolved and no further detail was returned by the gateway.';
@@ -795,7 +940,17 @@ class ThirdPartyGateway
      */
     public static function createOrganicPost(array $postPayload): array
     {
-        $teamId = (string)($postPayload['team_id'] ?? '') ?: (string)(self::bundleTeamId() ?? '');
+        // Team resolution order: explicit team_id → PER-USER team (the owning
+        // user's own Bundle team, where his/her connected accounts live) →
+        // legacy shared team (payloads that predate per-user teams).
+        $userId = (int)($postPayload['user_id'] ?? 0);
+        $teamId = (string)($postPayload['team_id'] ?? '');
+        if ($teamId === '' && $userId > 0) {
+            $teamId = (string)(self::bundleTeamIdForUser($userId) ?? '');
+        }
+        if ($teamId === '') {
+            $teamId = (string)(self::bundleTeamId() ?? '');
+        }
         if ($teamId === '') {
             return [
                 'success'     => false,
@@ -1019,11 +1174,14 @@ class ThirdPartyGateway
      * trusted — earlier code fabricated ids like 'bndl_facebook_…' and marked
      * accounts connected that did not exist on the gateway.
      *
+     * @param string $type   Bundle.social UPPERCASE platform type.
+     * @param int    $userId Owning Adsbooster user — the account is verified
+     *         inside the user's OWN per-user team (0 = legacy shared team).
      * @return array{success:bool, error?:string, account?:array{id:string,name:string,avatar:string}}
      */
-    public static function verifyBundleAccount(string $type): array
+    public static function verifyBundleAccount(string $type, int $userId = 0): array
     {
-        $teamId = self::bundleTeamId();
+        $teamId = $userId > 0 ? self::bundleTeamIdForUser($userId) : self::bundleTeamId();
         if ($teamId === null) {
             return ['success' => false, 'error' => 'the Bundle.social team could not be resolved (API key or connectivity issue)'];
         }
@@ -1041,6 +1199,16 @@ class ThirdPartyGateway
                 $err = 'HTTP ' . (string)($res['status_code'] ?? 0);
             }
             return ['success' => false, 'error' => mb_substr($err, 0, 300)];
+        }
+
+        // Simulated-data guard (fail-closed): with a placeholder API key the
+        // sandbox envelope still carries a plausible `id`, which used to slip
+        // past the candidate loop and let the OAuth callbacks persist a
+        // fabricated account id into `connected_accounts` as a REAL
+        // connection. A simulated answer is by definition not a verified
+        // connection — refuse it here so no caller can persist it.
+        if (!empty($res['data']['simulated'])) {
+            return ['success' => false, 'error' => 'the gateway answered from its sandbox (placeholder API key) — the connection cannot be verified as real'];
         }
 
         $data = $res['data'] ?? [];
@@ -1155,10 +1323,15 @@ class ThirdPartyGateway
      * Reply to a comment from the connected account (async via the queue)
      * (real endpoint: POST /api/v1/comment/ — a reply is a new comment whose
      * internalParentCommentId references the parent comment).
+     *
+     * @param int $userId Owning user — resolves the comment's team inside the
+     *        user's own per-user team (0 = legacy shared team).
      */
-    public static function replyToComment(string $commentId, string $replyText): array
+    public static function replyToComment(string $commentId, string $replyText, int $userId = 0): array
     {
-        $teamId = (string)(self::bundleTeamId() ?? '');
+        $teamId = $userId > 0
+            ? (string)(self::bundleTeamIdForUser($userId) ?? '')
+            : (string)(self::bundleTeamId() ?? '');
         if ($teamId === '') {
             return [
                 'success'     => false,
@@ -1623,6 +1796,14 @@ class ThirdPartyGateway
     {
         $res = self::makeRequest('zernio', 'accounts', 'GET');
         if (empty($res['success']) || !is_array($res['data'] ?? null)) {
+            return [];
+        }
+        // Simulated-data guard (fail-closed): a placeholder API key must
+        // never surface sandbox accounts as verified Zernio connections —
+        // the ad-account OAuth callbacks iterate THIS list and persist the
+        // matched id into `connected_accounts`. An empty list makes every
+        // caller refuse honestly instead of recording a fabricated account.
+        if (!empty($res['data']['simulated'])) {
             return [];
         }
         $items = $res['data']['accounts'] ?? ($res['data']['items'] ?? []);

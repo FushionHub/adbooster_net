@@ -40,7 +40,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     } catch (\Throwable $e) {}
 
                     $_SESSION['reset_user_id'] = (int)$user['id'];
-                    $_SESSION['reset_code'] = $code;
+                    // Store the session copy HASHED — same policy as the DB
+                    // column. A hijacked session must never hand out the
+                    // live reset code.
+                    $_SESSION['reset_code'] = password_hash($code, PASSWORD_DEFAULT);
                     $_SESSION['reset_expires'] = time() + 900;
                     $_SESSION['reset_email'] = $email;
                     $_SESSION['reset_step'] = 2;
@@ -93,7 +96,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 // Fallback session check
-                if (!$isValid && !empty($_SESSION['reset_code']) && hash_equals((string)$_SESSION['reset_code'], $code)) {
+                if (!$isValid && !empty($_SESSION['reset_code'])
+                    && password_verify($code, (string)$_SESSION['reset_code'])) {
                     if (($_SESSION['reset_expires'] ?? 0) >= time()) {
                         $isValid = true;
                     } else {

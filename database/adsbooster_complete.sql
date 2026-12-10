@@ -815,29 +815,10 @@ CREATE TABLE IF NOT EXISTS `marketplace_items` (
   KEY `idx_mp_user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_general_ci;
 
--- -----------------------------------------------------
--- Table structure for `marketplace_listings`
--- -----------------------------------------------------
-CREATE TABLE IF NOT EXISTS `marketplace_listings` (
-  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
-  `user_id` int NOT NULL,
-  `title` varchar(191) COLLATE utf8mb4_general_ci NOT NULL,
-  `slug` varchar(220) COLLATE utf8mb4_general_ci NOT NULL,
-  `category` varchar(80) COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `address` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `phone` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `whatsapp` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `description` text COLLATE utf8mb4_general_ci,
-  `website_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `status` varchar(20) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active',
-  `is_verified` tinyint(1) NOT NULL DEFAULT '0',
-  `rating` decimal(3,1) DEFAULT NULL,
-  `created_at` datetime DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_marketplace_listings_user` (`user_id`),
-  KEY `idx_marketplace_listings_slug` (`slug`(191)),
-  KEY `idx_marketplace_listings_category` (`category`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_general_ci;
+-- NOTE: `marketplace_listings` was REMOVED from this schema (December 2026):
+-- the application code references `marketplace_items` exclusively (17
+-- references); the listings table had zero consumers and only invited
+-- writes to the wrong table.
 
 -- -----------------------------------------------------
 -- Table structure for `notifications`
@@ -1019,12 +1000,12 @@ CREATE TABLE IF NOT EXISTS `lead_orders` (
 
 -- Seed data for `pricing_plans` (INSERT IGNORE — existing rows win)
 INSERT IGNORE INTO `pricing_plans` (`id`, `name`, `description`, `price`, `billing_cycle`, `ad_credits_included`, `ai_credits_included`, `features_json`, `is_featured`, `status`, `created_at`) VALUES
-(1, 'Starter', 'Everything a solo creator needs to publish consistently and run small paid tests.', '9.00', 'monthly', 5, 900, '[\"2 connected social accounts (Meta, Instagram, TikTok, X, LinkedIn, Pinterest, Snapchat)\", \"5 paid campaigns per month across every ad network\", \"Unlimited scheduled organic posts with the content calendar\", \"Image Studio — 180 AI UGC creatives per month (5 AI credits each)\", \"AI script writer — 900 scripts per month (1 AI credit each)\", \"Conversion tracking with the Server Tracking pixel + CAPI bridge\", \"1 team seat · developer API access at 60 requests/minute\"]', 0, 'active', '2026-11-05 19:54:22'),
-(2, 'Growth', 'For growing brands: more networks, A/B testing, audiences and a bigger creative budget.', '24.00', 'monthly', 15, 2400, '[\"5 connected social accounts across every supported network\", \"25 paid campaigns per month — launch, pause and resume from one dashboard\", \"A/B creative testing with up to 4 variants per campaign\", \"Audience Builder — demographic, geo and interest cohorts\", \"Unlimited scheduled posts + content calendar rescheduling\", \"Image Studio — 480 AI UGC creatives per month\", \"AI storyboard video studio and script writer\", \"Server-side conversion tracking with the CAPI bridge\", \"3 team seats · developer API access at 60 requests/minute\", \"Priority email support\"]', 1, 'active', '2026-11-05 19:54:22'),
-(3, 'Pro', 'For agencies and scaling brands running multi-network funnels every single day.', '59.00', 'monthly', 45, 5900, '[\"15 connected social accounts and unlimited ad accounts\", \"Unlimited paid campaigns with the Campaign Doctor recommendations\", \"A/B creative testing, Audience Builder and advanced targeting\", \"Unlimited scheduled posts across every connected profile\", \"Image Studio — 1,180 AI UGC creatives per month\", \"AI storyboard video studio, script writer and batch generation\", \"Server-side conversion tracking with the CAPI bridge\", \"Marketplace & directory listing + creator bounty participation\", \"10 team seats · developer API access at 60 requests/minute\", \"Webhooks for campaign, post and payment events\", \"Priority support with a 24-hour response target\"]', 0, 'active', '2026-11-05 19:54:23'),
-(4, 'Scale', 'The full platform for high-volume teams, agencies and white-label operations.', '149.00', 'monthly', 120, 14900, '[\"Unlimited connected social accounts, ad accounts and team seats\", \"Unlimited paid campaigns with the Campaign Doctor and auto-optimisation\", \"Full A/B testing matrix, Audience Builder and advanced targeting\", \"Unlimited scheduled posts, bulk actions and content calendar\", \"Image Studio — 2,980 AI UGC creatives per month\", \"AI storyboard video studio, script writer and batch generation\", \"Server-side conversion tracking with the CAPI bridge\", \"Priority marketplace & directory listing + creator bounty management\", \"White-label reports and branded client portals\", \"Developer API access with the highest rate limit and webhooks\", \"Dedicated account manager and 4-hour response target\"]', 0, 'active', '2026-11-05 19:54:23'),
-(5, 'Launch Kit', 'A single payment that unlocks the whole platform for 30 days. No card on file, no renewal.', '9.00', 'pay_as_you_go', 5, 900, '[\"30 days of full platform access — every feature unlocked\", \"2 connected social accounts\", \"5 paid campaigns during the window\", \"Unlimited scheduled organic posts\", \"Image Studio — 180 AI UGC creatives\", \"AI script writer — 900 scripts\", \"Server-side conversion tracking + CAPI bridge\", \"Never renews — you are only charged once\"]', 0, 'active', '2026-11-05 19:54:23'),
-(6, 'Power Pack', 'Our most popular one-off pack: everything unlocked for 30 days with a serious creative budget.', '29.00', 'pay_as_you_go', 20, 2900, '[\"30 days of full platform access — every feature unlocked\", \"5 connected social accounts and 25 paid campaigns\", \"A/B creative testing and Audience Builder included\", \"Unlimited scheduled posts + content calendar\", \"Image Studio — 580 AI UGC creatives\", \"AI storyboard video studio and script writer\", \"Server-side conversion tracking + CAPI bridge\", \"Marketplace & directory listing for the full window\", \"Never renews — you are only charged once\"]', 1, 'active', '2026-11-05 19:54:23');
+(1, 'Starter', 'Everything a solo creator needs to publish consistently and run small paid tests.', '9.00', 'monthly', 5, 900, '[\"2 connected social accounts (Meta, Instagram, TikTok, X, LinkedIn, Pinterest, Snapchat)\", \"5 paid campaigns per month across every ad network\", \"Unlimited scheduled organic posts with the content calendar\", \"AI copywriter — 900 generations per month (1 AI credit each)\", \"Ad-to-social cross-posting — live campaigns promoted on your channels\", \"Conversion tracking with the Server Tracking pixel + CAPI bridge\", \"1 team seat · developer API access at 60 requests/minute\"]', 0, 'active', '2026-11-05 19:54:22'),
+(2, 'Growth', 'For growing brands: more networks, A/B testing, audiences and a bigger creative budget.', '24.00', 'monthly', 15, 2400, '[\"5 connected social accounts across every supported network\", \"25 paid campaigns per month — launch, pause and resume from one dashboard\", \"A/B creative testing with up to 4 variants per campaign\", \"Audience Builder — demographic, geo and interest cohorts\", \"Unlimited scheduled posts + content calendar rescheduling\", \\"AI copywriter — 2,400 generations per month\", \"Server-side conversion tracking with the CAPI bridge\", \"3 team seats · developer API access at 60 requests/minute\", \"Priority email support\"]', 1, 'active', '2026-11-05 19:54:22'),
+(3, 'Pro', 'For agencies and scaling brands running multi-network funnels every single day.', '59.00', 'monthly', 45, 5900, '[\"15 connected social accounts and unlimited ad accounts\", \"Unlimited paid campaigns with the Campaign Doctor recommendations\", \"A/B creative testing, Audience Builder and advanced targeting\", \"Unlimited scheduled posts across every connected profile\", \\"AI copywriter — 5,900 generations per month\", \"Server-side conversion tracking with the CAPI bridge\", \"Marketplace & directory listing + creator bounty participation\", \"10 team seats · developer API access at 60 requests/minute\", \"Webhooks for campaign, post and payment events\", \"Priority support with a 24-hour response target\"]', 0, 'active', '2026-11-05 19:54:23'),
+(4, 'Scale', 'The full platform for high-volume teams, agencies and white-label operations.', '149.00', 'monthly', 120, 14900, '[\"Unlimited connected social accounts, ad accounts and team seats\", \"Unlimited paid campaigns with the Campaign Doctor and auto-optimisation\", \"Full A/B testing matrix, Audience Builder and advanced targeting\", \"Unlimited scheduled posts, bulk actions and content calendar\", \\"AI copywriter — 14,900 generations per month\", \"Server-side conversion tracking with the CAPI bridge\", \"Priority marketplace & directory listing + creator bounty management\", \"White-label reports and branded client portals\", \"Developer API access with the highest rate limit and webhooks\", \"Dedicated account manager and 4-hour response target\"]', 0, 'active', '2026-11-05 19:54:23'),
+(5, 'Launch Kit', 'A single payment that unlocks the whole platform for 30 days. No card on file, no renewal.', '9.00', 'pay_as_you_go', 5, 900, '[\"30 days of full platform access — every feature unlocked\", \"2 connected social accounts\", \"5 paid campaigns during the window\", \"Unlimited scheduled organic posts\", \"AI copywriter — 900 generations per month (1 AI credit each)\", \"Ad-to-social cross-posting — live campaigns promoted on your channels\", \"Server-side conversion tracking + CAPI bridge\", \"Never renews — you are only charged once\"]', 0, 'active', '2026-11-05 19:54:23'),
+(6, 'Power Pack', 'Our most popular one-off pack: everything unlocked for 30 days with a serious creative budget.', '29.00', 'pay_as_you_go', 20, 2900, '[\"30 days of full platform access — every feature unlocked\", \"5 connected social accounts and 25 paid campaigns\", \"A/B creative testing and Audience Builder included\", \"Unlimited scheduled posts + content calendar\", \\"AI copywriter — 2,900 generations per month\", \"Server-side conversion tracking + CAPI bridge\", \"Marketplace & directory listing for the full window\", \"Never renews — you are only charged once\"]', 1, 'active', '2026-11-05 19:54:23');
 
 -- -----------------------------------------------------
 -- Table structure for `referral_rewards`
@@ -1345,9 +1326,16 @@ CREATE TABLE IF NOT EXISTS `ticket_messages` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_general_ci;
 
 -- -----------------------------------------------------
--- Table structure for `tickets`
+-- VIEW structure for `tickets`
+-- (Updatable view over `support_tickets` — ticket_system.php and
+--  tickets.php query `FROM tickets` with `ticket_type` exposed as `type`.
+--  The definition body was accidentally deleted leaving a stray `;`,
+--  which broke the entire support desk on fresh installs.)
 -- -----------------------------------------------------
-;
+CREATE OR REPLACE VIEW `tickets` AS
+  SELECT id, user_id, ticket_number, ticket_type AS type,
+         priority, subject, status, created_at, updated_at
+  FROM support_tickets;
 
 -- -----------------------------------------------------
 -- Table structure for `transactions`

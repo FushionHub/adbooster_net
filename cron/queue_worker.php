@@ -72,6 +72,25 @@ if (isset($args['once'])) {
 }
 
 $logger('Starting Async Queue Daemon (dual gateway out-of-band processor)...');
+
+// ── Single-instance lock ────────────────────────────────────────────────
+// The Task Scheduler can fire a new daemon before the previous one finished
+// (a long gateway call holds a job claim, the scheduler starts a second
+// process, both poll the same rows). The lock file makes the second instance
+// exit immediately instead of double-polling.
+$lockPath = ROOT_PATH . '/cache/queue_worker.lock';
+$lockDir  = dirname($lockPath);
+if (!is_dir($lockDir)) {
+    @mkdir($lockDir, 0755, true);
+}
+$lockFp = @fopen($lockPath, 'c');
+if ($lockFp === false || !@flock($lockFp, LOCK_EX | LOCK_NB)) {
+    $logger('Another queue daemon already holds the lock — exiting.');
+    exit(0);
+}
+fwrite($lockFp, (string)getmypid());
+
+$logger('Lock acquired (' . $lockPath . '). Polling every 2 seconds.');
 while (true) {
     // Re-align MySQL's clock with PHP's clock (a DST change or a long-running
     // daemon must not drift the due-date comparisons).

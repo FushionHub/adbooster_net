@@ -17,9 +17,13 @@
  */
 
 // ── Unified Third-Party Gateways (Bundle.social & Zernio) ──
-defined('BUNDLE_SOCIAL_API_KEY')  or define('BUNDLE_SOCIAL_API_KEY', '719de7d1-1630-4af3-9096-2104628480f2');
+// SECURITY: NEVER commit live keys. Until December 2026 this file carried
+// LIVE credentials in source control — every one of them has been exposed
+// and MUST be rotated at the provider before production use. Supply real
+// values through keys.local.php / environment variables / site_settings.
+defined('BUNDLE_SOCIAL_API_KEY')  or define('BUNDLE_SOCIAL_API_KEY', '');
 defined('BUNDLE_SOCIAL_BASE_URL') or define('BUNDLE_SOCIAL_BASE_URL', 'https://api.bundle.social');
-defined('ZERNIO_API_KEY')         or define('ZERNIO_API_KEY', 'sk_7efbae19e9fb589fa98827420d2d6ba833ad3712a192c15df05735645fae6403');
+defined('ZERNIO_API_KEY')         or define('ZERNIO_API_KEY', '');
 defined('ZERNIO_BASE_URL')        or define('ZERNIO_BASE_URL', 'https://zernio.com/api/v1');
 
 // ── Local development key overrides ──
@@ -62,20 +66,17 @@ defined('GOOGLE_CLIENT_SECRET') or define('GOOGLE_CLIENT_SECRET', '');
 //   2. `config/keys.local.php` (development only — blocked by .htaccess + .gitignore)
 //   3. `site_settings` rows, editable from Admin → Settings
 defined('GROQ_API_KEY')       or define('GROQ_API_KEY', '');
-defined('GEMINI_API_KEY')     or define('GEMINI_API_KEY', '');
-defined('NVIDIA_API_KEY')     or define('NVIDIA_API_KEY', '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');
+defined('NVIDIA_API_KEY')     or define('NVIDIA_API_KEY', '');
 defined('NVIDIA_BASE_URL')    or define('NVIDIA_BASE_URL', 'https://integrate.api.nvidia.com/v1');
-defined('NVIDIA_IMAGE_URL')   or define('NVIDIA_IMAGE_URL', 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell');
-defined('NVIDIA_IMAGE_TIMEOUT') or define('NVIDIA_IMAGE_TIMEOUT', 75);
 
 // ── AI Video renderers (optional — the built-in Storyboard Studio needs none) ──
-defined('REPLICATE_API_TOKEN') or define('REPLICATE_API_TOKEN', 'r8_Flrivuomj0cbzIKotRZbk0giQltmoQD2iJenM');
-defined('FAL_KEY')             or define('FAL_KEY', 'fal_sk_81d1d904797044e09e2c770c49d5ebf9:19ed46ac13f8972d383de492e14fb31d');
+defined('REPLICATE_API_TOKEN') or define('REPLICATE_API_TOKEN', '');
+defined('FAL_KEY')             or define('FAL_KEY', '');
 defined('RUNWAY_API_KEY')      or define('RUNWAY_API_KEY', '');
 // Luma removed — replaced by the FREE keyless Pollinations render route (no constant needed).
 
 // ── Scraper ──
-defined('FIRECRAWL_API_KEY') or define('FIRECRAWL_API_KEY', 'fc-13aec1b670b34fc387a45f014ee4666b');
+defined('FIRECRAWL_API_KEY') or define('FIRECRAWL_API_KEY', '');
 
 // ── Payments: Paystack (intentionally unconfigured — stays hidden) ──
 // PaymentGateways treats a gateway with missing credentials as switched
@@ -89,18 +90,23 @@ defined('PAYSTACK_SECRET_KEY') or define('PAYSTACK_SECRET_KEY', '');
 defined('PAYSTACK_WEBHOOK_SECRET') or define('PAYSTACK_WEBHOOK_SECRET', '');
 
 // ── Payments: Flutterwave (v3 API — api.flutterwave.com/v3) ──
-defined('FLUTTERWAVE_PUBLIC_KEY') or define('FLUTTERWAVE_PUBLIC_KEY', 'FLWPUBK-64cb1f176756ebd919d0d43a64d59aa9-X');
-defined('FLUTTERWAVE_SECRET_KEY') or define('FLUTTERWAVE_SECRET_KEY', 'FLWSECK-029a8bda0905623839fc7e8565633085-1a1e4cbbba9vt-X');
-defined('FLUTTERWAVE_ENCRYPTION_KEY') or define('FLUTTERWAVE_ENCRYPTION_KEY', '029a8bda09054ec2a6095577');
+// SECURITY: the previously committed LIVE keys were exposed in source —
+// rotate them at app.flutterwave.com before enabling live payments.
+defined('FLUTTERWAVE_PUBLIC_KEY') or define('FLUTTERWAVE_PUBLIC_KEY', '');
+defined('FLUTTERWAVE_SECRET_KEY') or define('FLUTTERWAVE_SECRET_KEY', '');
+defined('FLUTTERWAVE_ENCRYPTION_KEY') or define('FLUTTERWAVE_ENCRYPTION_KEY', '');
 // Optional dedicated webhook signing secret. When empty the API secret
 // key is used to verify the `verif-hash` / `x-flw-signature` headers.
 defined('FLUTTERWAVE_WEBHOOK_SECRET') or define('FLUTTERWAVE_WEBHOOK_SECRET', '');
 
 // ── Email / SMTP (Email-first architecture) ──
+// SECURITY: the SMTP password previously committed here was exposed —
+// rotate the mailbox password and enable 2FA. Real credentials belong in
+// keys.local.php / environment variables / site_settings only.
 defined('SMTP_HOST')  or define('SMTP_HOST', 'mail.adsbooster.net');
 defined('SMTP_PORT')  or define('SMTP_PORT', '465');
 defined('SMTP_USER')  or define('SMTP_USER', 'support@adsbooster.net');
-defined('SMTP_PASS')  or define('SMTP_PASS', 'Ikeotuonye@0');
+defined('SMTP_PASS')  or define('SMTP_PASS', '');
 defined('FROM_EMAIL') or define('FROM_EMAIL', 'support@adsbooster.net');
 defined('FROM_NAME')  or define('FROM_NAME', 'Adsbooster.net');
 
@@ -160,7 +166,6 @@ if (!function_exists('integration_status')) {
             'google_ads'      => ['configured' => $zernioLive, 'label' => 'Google Ads (via Zernio)'],
             'pinterest_ads'   => ['configured' => $zernioLive, 'label' => 'Pinterest Ads (via Zernio)'],
             'groq'            => ['configured' => $live('GROQ_API_KEY', 'groq_api_key'),          'label' => 'Groq (AI text)'],
-            'gemini'          => ['configured' => $live('GEMINI_API_KEY', 'gemini_api_key'),      'label' => 'Gemini (AI image)'],
             'nvidia'          => ['configured' => $live('NVIDIA_API_KEY', 'nvidia_api_key'),      'label' => 'NVIDIA NIM (AI fallback)'],
             'paystack'        => ['configured' => $live('PAYSTACK_SECRET_KEY', 'paystack_secret_key'), 'label' => 'Paystack'],
             'flutterwave'     => ['configured' => $live('FLUTTERWAVE_SECRET_KEY', 'flutterwave_secret_key'), 'label' => 'Flutterwave'],

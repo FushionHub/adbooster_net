@@ -15,7 +15,7 @@ programming knowledge.
 | **Apache** (Laragon/XAMPP/cPanel provide it) | Serves the website |
 | The project files | Clone or download the repository |
 | PHP extensions `pdo_mysql`, `curl`, `zip`, `mbstring`, `gd` | Standard on Laragon/XAMPP/cPanel; if missing, enable them in `php.ini` |
-| Internet connection | For the AI studios and the connection gateways |
+| Internet connection | For the connection gateways (Bundle.social & Zernio) |
 
 ---
 
@@ -65,7 +65,7 @@ icons should turn green.
 | **Bundle.social key** | Your Bundle.social account | Connecting & posting to Facebook, Instagram, TikTok, X, LinkedIn, Pinterest |
 | **Zernio key** | Your Zernio account | Connecting ad accounts & running paid ads |
 | **Paystack / Flutterwave keys** | Their dashboards | Real payments |
-| **Gemini key** *(optional)* | Google AI Studio | Premium AI photos & videos |
+| **Groq key** *(optional)* | console.groq.com | Fast AI ad copywriting (text only) |
 | **Groq key** *(optional)* | console.groq.com | Premium AI copywriting |
 | **Firecrawl key** *(optional)* | firecrawl.dev | Store scraping / website import |
 

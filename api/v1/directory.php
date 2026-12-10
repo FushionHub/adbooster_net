@@ -58,20 +58,28 @@ if ($method === 'POST') {
     $slug = strtolower(trim(preg_replace('/[^A-Za-z0-9-]+/', '-', $title), '-')) . '-' . time();
 
     try {
-        $listingId = db()->insert('marketplace_listings', [
-            'user_id'      => $userId,
-            'title'        => $title,
-            'slug'         => $slug,
-            'category'     => $category,
-            'address'      => $address,
-            'phone'        => $phone,
-            'whatsapp'     => $whatsapp,
-            'description'  => $description,
-            'website_url'  => $websiteUrl,
-            'status'       => 'active',
-            'is_verified'  => 1,
-            'rating'       => 5.0,
-            'created_at'   => date('Y-m-d H:i:s'),
+        // FIX: listings MUST be written to `marketplace_items` — the table
+        // every read path (this endpoint's GET, the marketplace UI, the
+        // directory pages) queries. The old INSERT into `marketplace_listings`
+        // (a table with zero readers) made every API-created listing
+        // invisible to the entire application. No self-assigned 5.0 rating —
+        // `rating` stays NULL until real reviews exist.
+        $listingId = db()->insert('marketplace_items', [
+            'user_id'         => $userId,
+            'item_type'       => 'business',
+            'title'           => $title,
+            'slug'            => $slug,
+            'category'        => $category,
+            'price'           => 0.00,
+            'description'     => $description,
+            'address'         => $address,
+            'phone'           => $phone,
+            'whatsapp'        => $whatsapp,
+            'website_url'     => $websiteUrl,
+            'status'          => 'active',
+            'seller_verified' => 1,
+            'created_at'      => date('Y-m-d H:i:s'),
+            'updated_at'      => date('Y-m-d H:i:s'),
         ]);
 
         jsonResponse(201, [

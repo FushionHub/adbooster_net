@@ -6,7 +6,7 @@
  * Usage: php database/admin_sweep.php [base-url]
  */
 
-$base = $argv[1] ?? 'http://seopp.test';
+$base = $argv[1] ?? 'http://adsbooster.test';
 
 require_once __DIR__ . '/../config/site_setting_and_config.php';
 
