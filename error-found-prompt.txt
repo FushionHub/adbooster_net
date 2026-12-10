@@ -22,7 +22,7 @@ SECTION 1 — CRITICAL SECURITY ISSUES
              BUNDLE_SOCIAL_API_KEY, ZERNIO_API_KEY, NVIDIA_API_KEY,
              REPLICATE_API_TOKEN, FAL_KEY, FIRECRAWL_API_KEY,
              FLUTTERWAVE_PUBLIC_KEY, FLUTTERWAVE_SECRET_KEY,
-             FLUTTERWAVE_ENCRYPTION_KEY, SMTP_PASS = 'Ikeotuonye@0'
+             FLUTTERWAVE_ENCRYPTION_KEY, SMTP_PASS = '[REDACTED — rotate]'
            The file IS in .gitignore and IS blocked by .htaccess. However it is
            still physically present on disk with all these values. If the
            repository was ever pushed with this file (before it was git-ignored),
