@@ -480,3 +480,28 @@ All outbound emails sent through `EmailService::sendBrandedMail` or `EmailServic
 
 ---
 *Maintained by the Adsbooster Engineering Team. For technical inquiries, contact support@adsbooster.net.*
+
+---
+
+## Upgrading an existing live database (December 2026 product line)
+
+If your server already runs the previous release, apply the additive upgrade
+**without touching your data**:
+
+```bash
+mysql -u <db_user> -p <db_name> < database/upgrade_live_to_v6.sql
+```
+
+It creates the new product-updates/feedback tables, adds the webhook retry
+counter, retires the orphaned `marketplace_listings` table (after moving any
+rows into `marketplace_items`), and updates the Zernio gateway base URL.
+Idempotent — safe to re-run. Then deploy the new code and let the SchemaGuard
+verify on first boot.
+
+**After installing:** delete `installsql-now.php` from the server, and
+promote your admin account to the new superadmin role to manage the product
+catalog at `/admin/product-updates`:
+
+```sql
+UPDATE users SET role = 'superadmin' WHERE email = 'you@yourdomain.com' AND role = 'admin';
+```
