@@ -538,7 +538,13 @@ function current_user_role(): ?string
  */
 function is_admin(): bool
 {
-    return current_user_role() === 'admin';
+    return in_array(current_user_role(), ['admin', 'superadmin'], true);
+}
+
+/** Superadmin: the only role that manages the product catalog/updates. */
+function is_superadmin(): bool
+{
+    return current_user_role() === 'superadmin';
 }
 
 /**
@@ -687,7 +693,7 @@ function auth_admin_login(array $admin): void
         error_log('auth_admin_login refused: admin id=' . (int)($admin['id'] ?? 0) . ' status=' . (string)($admin['status'] ?? '?'));
         throw new RuntimeException('This account is not active. Please contact support.');
     }
-    if (($admin['role'] ?? '') !== 'admin') {
+    if (!in_array($admin['role'] ?? '', ['admin', 'superadmin'], true)) {
         error_log('auth_admin_login refused non-admin role for id=' . (int)($admin['id'] ?? 0));
         throw new RuntimeException('Unauthorized: administrator account required.');
     }

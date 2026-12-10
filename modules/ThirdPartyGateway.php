@@ -35,7 +35,7 @@ class ThirdPartyGateway
     /** Canonical provider base URLs (real, documented endpoints). */
     private const BUNDLE_BASE = 'https://api.bundle.social';
     private const BUNDLE_PREFIX = 'api/v1/';
-    private const ZERNIO_BASE = 'https://zernio.com/api/v1';
+    private const ZERNIO_BASE = 'https://zernio.com/api/v2';
 
     /** Bundle.social platform type enum (POST /api/v1/social-account/connect). */
     private const BUNDLE_TYPES = [

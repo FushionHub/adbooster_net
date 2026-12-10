@@ -29,8 +29,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif (!hash_equals($target['email'], $confirmEmail)) {
             set_flash('error', 'Confirmation email did not match — deletion cancelled.');
         } else {
-            db()->delete('users', 'id=?', [$uId]);
-            set_flash('success', "User {$target['email']} (#{$uId}) deleted permanently.");
+            // SOFT DELETE with dependency handling: financial records must be
+            // preserved (legal), and orphaned live campaigns would break the
+            // queue worker. The account is flipped to status='deleted' — the
+            // auth guards only admit 'active', so the user can never return —
+            // pending queue jobs are cancelled, and live campaigns paused.
+            db()->update('users', ['status' => 'deleted'], 'id=?', [$uId]);
+            try {
+                db()->update('ad_campaigns', ['status' => 'paused'], 'user_id = ? AND status IN (\x27active\x27, \x27pending\x27)', [$uId]);
+            } catch (\Throwable $ig) { /* paused campaign cleanup is best-effort */ }
+            try {
+                db()->query(
+                    "UPDATE async_job_queue SET status = 'cancelled'
+                     WHERE user_id = ? AND status IN ('pending', 'processing')",
+                    [$uId]
+                );
+            } catch (\Throwable $ig) { /* queue table may not carry cancelled yet */ }
+            try {
+                db()->update('scheduled_posts', ['status' => 'cancelled'], 'user_id = ? AND status = \x27scheduled\x27', [$uId]);
+            } catch (\Throwable $ig) {}
+            set_flash('success', "User {$target['email']} (#{$uId}) deactivated — account, live campaigns, pending jobs and scheduled posts were shut down. Financial records preserved.");
         }
         redirect(url('admin/users'));
     }

@@ -24,7 +24,7 @@
 defined('BUNDLE_SOCIAL_API_KEY')  or define('BUNDLE_SOCIAL_API_KEY', '');
 defined('BUNDLE_SOCIAL_BASE_URL') or define('BUNDLE_SOCIAL_BASE_URL', 'https://api.bundle.social');
 defined('ZERNIO_API_KEY')         or define('ZERNIO_API_KEY', '');
-defined('ZERNIO_BASE_URL')        or define('ZERNIO_BASE_URL', 'https://zernio.com/api/v1');
+defined('ZERNIO_BASE_URL')        or define('ZERNIO_BASE_URL', 'https://zernio.com/api/v2');
 
 // ── Local development key overrides ──
 // `config/keys.local.php` is never web-served (see .htaccess) and is

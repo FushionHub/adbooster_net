@@ -53,20 +53,26 @@ class ContentCalendar
 
             // Get campaign events (start dates and any scheduled changes)
             $stmt = $db->prepare(
-                "SELECT 
+                "SELECT
                     'campaign' as event_type,
                     c.id,
                     c.campaign_name as title,
                     CONCAT('Campaign: ', c.status) as description,
-                    c.created_at as start_time,
+                    COALESCE(
+                        CAST(JSON_UNQUOTE(JSON_EXTRACT(c.targeting_spec, '$.commitment_started_at')) AS DATETIME),
+                        c.created_at
+                    ) as start_time,
                     c.campaign_type,
                     c.status,
                     NULL as media_url
                  FROM ad_campaigns c
                  WHERE c.user_id = ?
-                   AND c.created_at BETWEEN ? AND ?
+                   AND COALESCE(
+                        CAST(JSON_UNQUOTE(JSON_EXTRACT(c.targeting_spec, '$.commitment_started_at')) AS DATETIME),
+                        c.created_at
+                   ) BETWEEN ? AND ?
                    AND c.status IN ('active', 'pending', 'paused')
-                 ORDER BY c.created_at ASC"
+                 ORDER BY start_time ASC"
             );
             $stmt->execute([$userId, $startDate, $endDate]);
             $campaigns = $stmt->fetchAll(PDO::FETCH_ASSOC);

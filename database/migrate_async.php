@@ -113,7 +113,7 @@ try {
     $pdo->exec("
         INSERT INTO `third_party_gateways` (`provider_key`, `api_key`, `base_url`, `is_active`) VALUES
         ('bundle_social', 'YOUR_BUNDLE_SOCIAL_API_KEY', 'https://api.bundle.social', 1),
-        ('zernio', 'YOUR_ZERNIO_API_KEY', 'https://zernio.com/api/v1', 1)
+        ('zernio', 'YOUR_ZERNIO_API_KEY', 'https://zernio.com/api/v2', 1)
         ON DUPLICATE KEY UPDATE `updated_at` = NOW();
     ");
     echo " [x] `third_party_gateways` seeded (placeholder keys until you set live ones).\n";

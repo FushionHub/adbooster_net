@@ -63,9 +63,32 @@ class WebhookSender
         if ($response === false || $httpCode < 200 || $httpCode >= 300) {
             error_log("Webhook delivery failed to {$webhook['target_url']}: HTTP {$httpCode} - {$error}");
 
-            db()->update('webhooks', [
-                'is_active' => 0,
-            ], 'id = ?', [$webhook['id']]);
+            // Retry-with-patience: a single transient timeout must not kill
+            // the subscription. Count consecutive failures and only auto-
+            // disable after 5 — the counter resets on the next success.
+            $attempts = (int)($webhook['failed_attempts'] ?? 0) + 1;
+            if ($attempts >= 5) {
+                db()->update('webhooks', [
+                    'is_active' => 0,
+                    'failed_attempts' => $attempts,
+                ], 'id = ?', [$webhook['id']]);
+                try {
+                    NotificationService::create(
+                        (int)$webhook['user_id'], 'webhook_disabled', 'Webhook auto-disabled',
+                        'Your webhook to ' . $webhook['target_url'] . ' failed 5 consecutive deliveries and was disabled. Re-enable it after fixing the endpoint.',
+                        '/api-settings.php'
+                    );
+                } catch (\Throwable $nErr) { /* notification is best-effort */ }
+            } else {
+                db()->update('webhooks', [
+                    'failed_attempts' => $attempts,
+                ], 'id = ?', [$webhook['id']]);
+            }
+        } else {
+            // Success resets the failure counter.
+            if ((int)($webhook['failed_attempts'] ?? 0) > 0) {
+                db()->update('webhooks', ['failed_attempts' => 0], 'id = ?', [$webhook['id']]);
+            }
         }
     }
 

@@ -62,6 +62,16 @@ try {
             $thresholdNgn = credit_units_to_ngn($threshold);
             $refillAmountNgn = credit_units_to_ngn($refillAmount);
             $gateway = $user['auto_refill_gateway'] ?: 'paystack';
+            // The stored gateway must be configured on this node — an
+            // unconfigured gateway would silently produce a dead payment.
+            if (!class_exists('PaymentGateways')) {
+                require_once __DIR__ . '/../modules/payment_gateways.php';
+            }
+            if (!PaymentGateways::isEnabled($gateway)) {
+                error_log("auto_refill: gateway '{$gateway}' is unconfigured — user #{$user['id']} skipped.");
+                $skipped = ($skipped ?? 0) + 1;
+                continue;
+            }
 
             if ($currentCredits >= $thresholdNgn) {
                 $skipped++;

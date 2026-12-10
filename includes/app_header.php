@@ -1561,6 +1561,9 @@ body.nav-open { overflow: hidden; touch-action: none; }
           <a href="<?= url('billing') ?>" class="nav-item <?= $_appPage==='billing'?'active':'' ?>">
             <i class="ph ph-wallet"></i> <span>Billing &amp; credits</span>
           </a>
+          <a href="<?= url('updates') ?>" class="nav-item <?= $_appPage==='updates'?'active':'' ?>">
+            <i class="ph ph-sparkle"></i> <span>What\u2019s new</span>
+          </a>
           <a href="<?= url('pricing-plan') ?>" class="nav-item <?= $_appPage==='pricing-plan'?'active':'' ?>">
             <i class="ph ph-crown"></i> <span>Change plan</span>
           </a>

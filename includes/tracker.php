@@ -15,15 +15,10 @@ if (php_sapi_name() === 'cli') {
 
 try {
     // Resolve IP through proxy chain
-    $ip = $_SERVER['HTTP_CLIENT_IP']
-        ?? $_SERVER['HTTP_X_FORWARDED_FOR']
-        ?? $_SERVER['REMOTE_ADDR']
-        ?? '0.0.0.0';
-
-    // Clean IP (take first if comma-separated)
-    if (strpos($ip, ',') !== false) {
-        $ip = trim(explode(',', $ip)[0]);
-    }
+    // Trusted resolution (security.php): only honours proxy headers when the
+    // direct peer is a private hop — HTTP_CLIENT_IP used to be trusted raw,
+    // letting anyone log an arbitrary address into visitor_logs.
+    $ip = function_exists('client_ip') ? client_ip() : ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
 
     $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
     $requestUri = $_SERVER['REQUEST_URI'] ?? '/';

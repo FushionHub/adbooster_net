@@ -40,7 +40,7 @@
                         <li>
                             <a href="<?= e(get_setting('social_linkedin', 'https://www.linkedin.com')) ?>"
                                 class="text-white tw-w-10 tw-h-10 bg-yellow-950 rounded-circle d-flex justify-content-center align-items-center tw-text-base tw-leading-none hover-bg-main-600 hover-text-heading active-scale-09" aria-label="LinkedIn"><i
-                                    class="ph-bold ph-instagram-logo"></i></a>
+                                    class="ph-bold ph-linkedin-logo"></i></a>
                         </li>
                         <li>
                             <a href="<?= e(get_setting('social_pinterest', 'https://www.pinterest.com')) ?>"

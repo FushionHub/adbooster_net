@@ -32,6 +32,7 @@ $navItems = [
     // AI & Automation
     ['icon' => 'ph-robot',            'label' => 'AI Media Buyer',  'file' => 'ai-media-buyer.php',  'section' => 'AI & Automation'],
     ['icon' => 'ph-paper-plane-tilt', 'label' => 'Social Publishing','file' => 'social-media.php',   'section' => 'AI & Automation'],
+    ['icon' => 'ph-megaphone',          'label' => 'Product Updates', 'file' => 'product-updates.php',  'section' => 'Communication', 'superadmin_only' => true],
     ['icon' => 'ph-radar',            'label' => 'Server Tracking', 'file' => 'server-tracking.php', 'section' => 'AI & Automation'],
 
     // Communication
@@ -79,6 +80,10 @@ $navItems = [
     </div>
     <nav class="sidebar-nav">
         <?php
+        // Catalog governance: Product Updates is visible to the superadmin role only.
+        $navItems = array_values(array_filter($navItems, static function (array $item): bool {
+            return empty($item['superadmin_only']) || (function_exists('is_superadmin') && is_superadmin());
+        }));
         $lastSection = '';
         foreach ($navItems as $item):
             if ($item['section'] !== $lastSection):

@@ -16,6 +16,10 @@ require_once __DIR__ . '/../../modules/server_tracking.php';
 
 // Serve client-side JS library if ?js=1
 if (isset($_GET['js'])) {
+    // The embed may be served from any origin — resolve the absolute API base
+    // from the bootstrap constant (empty-string interpolation used to break
+    // subdirectory deployments).
+    $baseUrl = defined('BASE_URL') ? rtrim((string)BASE_URL, '/') : '';
     header('Content-Type: application/javascript; charset=utf-8');
     header('Cache-Control: public, max-age=86400');
     echo <<<JS
@@ -48,7 +52,20 @@ JS;
 
 // Ingest Incoming Event POST
 header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
+// Pixel tokens are public-side credentials, so a wildcard is safe for the
+// tracking endpoint itself — but an operator can still pin origins via
+// site_settings('allowed_origins').
+$corsOrigin = '*';
+try {
+    $allowed = function_exists('get_setting') ? trim((string)get_setting('allowed_origins', '')) : '';
+    $reqOrigin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($allowed !== '' && $reqOrigin !== '') {
+        foreach (explode(',', $allowed) as $o) {
+            if (trim($o) === $reqOrigin) { $corsOrigin = $reqOrigin; header('Vary: Origin'); break; }
+        }
+    }
+} catch (\Throwable $e) { /* keep wildcard */ }
+header('Access-Control-Allow-Origin: ' . $corsOrigin);
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {

@@ -42,7 +42,12 @@ function probe(string $key, string $label, string $group, callable $fn): array
         ]);
         // Prune old history, but only occasionally — a full scan on every
         // page view is wasted work.
-        if (random_int(1, 20) === 1) {
+        // Time-gated: at most one prune per hour instead of a random 1-in-20 that
+    // could hammer the DB under load or never fire on a quiet site.
+    $__pruneStamp = ROOT_PATH . '/cache/last_log_prune';
+    $__shouldPrune = !is_file($__pruneStamp) || (time() - (int)filemtime($__pruneStamp)) > 3600;
+    if ($__shouldPrune) {
+        @touch($__pruneStamp);
             db()->query("DELETE FROM service_check_log WHERE checked_at < DATE_SUB(NOW(), INTERVAL 90 DAY)");
         }
     } catch (\Throwable $e) {
@@ -158,6 +163,14 @@ function multiPing(array $urls, int $timeout = 8): array
 }
 
 $checks = [];
+
+// Probe-abuse guard: the status page dials real external hosts, so an
+// anonymous visitor can only force a live probe 6 times per minute —
+// beyond that they see cached/last-known results, not new dials.
+$statusProbeAllowed = true;
+try {
+    $statusProbeAllowed = check_rate_limit('status_probe', 6, 60);
+} catch (\Throwable $rl) { $statusProbeAllowed = true; }
 
 // Remote hosts are probed together first so a slow CDN cannot serialise
 // the page. Local checks are instantaneous and run afterwards.

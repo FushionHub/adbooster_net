@@ -25,6 +25,26 @@ class NotificationService
         try {
             $db = db();
 
+            // FLOOD GUARD (probed BEFORE the insert, so it sees only PRIOR
+            // rows): when the same event type already notified this user in
+            // the last 10 minutes, the in-app bell still gets this row but
+            // the branded email is suppressed. Cron-driven systems (auto-buyer
+            // rules, A/B updates) could otherwise mail a user dozens of times
+            // per hour. Callers that must always email pass $sendEmail=true
+            // explicitly AND use distinct event types.
+            if ($sendEmail) {
+                try {
+                    $dup = $db->prepare(
+                        "SELECT COUNT(*) FROM notifications
+                         WHERE user_id = ? AND type = ? AND created_at > DATE_SUB(NOW(), INTERVAL 10 MINUTE)"
+                    );
+                    $dup->execute([$userId, $type]);
+                    if ((int)$dup->fetchColumn() > 0) {
+                        $sendEmail = false;
+                    }
+                } catch (\Throwable $e) { /* probe failed — err on the side of sending */ }
+            }
+
             $stmt = $db->prepare(
                 "INSERT INTO notifications (user_id, type, title, body, link, is_read, created_at) 
                  VALUES (?, ?, ?, ?, ?, 0, NOW())"

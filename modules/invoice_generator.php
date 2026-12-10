@@ -13,7 +13,7 @@ require_once __DIR__ . '/../config/db.php';
 class InvoiceGenerator
 {
     /** @var string Brand primary accent color */
-    private const BRAND_PRIMARY = '#00ff88';
+    private const BRAND_PRIMARY = '#c8ff00';
 
     /** @var string Brand dark background */
     private const BRAND_DARK = '#1a1a2e';

@@ -16,15 +16,33 @@ require_once __DIR__ . '/../../modules/payment_gateways.php';
  *
  * Financial / security logic: target coverage 100%.
  *
- * NOTE: keys resolve constant -> env -> site_settings. In this test
- * environment get_setting() is undefined, so the constant path from
- * config/apikeys.php is what drives behaviour (Flutterwave has keys,
- * Paystack does not — so Paystack webhooks must be refused outright).
+ * NOTE: keys resolve constant -> env -> site_settings. This suite is
+ * ENVIRONMENT-INDEPENDENT: setUpBeforeClass() sets test credentials through
+ * the env layer, so behaviour is identical on CI (empty placeholders in
+ * config) and on dev boxes with real keys loaded first. Flutterwave is
+ * test-configured; Paystack stays unconfigured so its webhooks are refused.
  */
 #[CoversClass(PaymentGateways::class)]
 final class PaymentWebhookSignatureTest extends TestCase
 {
     private const FLW_BODY = '{"event":"charge.completed","data":{"tx_ref":"ABTX-123","status":"successful"}}';
+
+    public static function setUpBeforeClass(): void
+    {
+        putenv('FLUTTERWAVE_PUBLIC_KEY=FLWPUBK-TEST-0000');
+        putenv('FLUTTERWAVE_SECRET_KEY=FLWSECK-TEST-0000');
+        putenv('FLUTTERWAVE_WEBHOOK_SECRET=');
+        putenv('PAYSTACK_PUBLIC_KEY=');
+        putenv('PAYSTACK_SECRET_KEY=');
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        foreach (['FLUTTERWAVE_PUBLIC_KEY', 'FLUTTERWAVE_SECRET_KEY', 'FLUTTERWAVE_WEBHOOK_SECRET', 'PAYSTACK_PUBLIC_KEY', 'PAYSTACK_SECRET_KEY'] as $k) {
+            putenv($k);
+        }
+    }
+
 
     // ---------------------------------------------------------------
     // webhookPath() / webhookUrl() / webhookUrls()

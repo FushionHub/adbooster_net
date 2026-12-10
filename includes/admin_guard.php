@@ -12,14 +12,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/site_setting_and_config.php';
 
 // â”€â”€ 1. Must be an authenticated admin â”€â”€
-if (!is_logged_in() || current_user_role() !== 'admin') {
+if (!is_logged_in() || !in_array(current_user_role(), ['admin', 'superadmin'], true)) {
     set_flash('error', 'Unauthorized access. Admin login required.');
     redirect(url('admin-login'));
 }
 
 // â”€â”€ 2. Account must still be active â”€â”€
 $adminRow = db()->fetchOne(
-    "SELECT id, status, two_factor_enabled, totp_enabled FROM users WHERE id = ? AND role = 'admin'",
+    "SELECT id, status, two_factor_enabled, totp_enabled FROM users WHERE id = ? AND role IN ('admin', 'superadmin')",
     [current_user_id()]
 );
 

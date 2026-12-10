@@ -29,6 +29,8 @@ $metaKeys = e($seo['keywords']);
 if (!isset($pageTitle) || trim((string)$pageTitle) === '') {
     $pageTitle = e($seo['title']);
 } else {
+    // Escaped exactly ONCE here; <title> below outputs the value raw. Page
+    // controllers may pass raw text — it must never reach HTML unescaped.
     $pageTitle = e($pageTitle);
 }
 $pageDescription = $metaDesc;

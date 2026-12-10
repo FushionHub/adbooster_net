@@ -1859,3 +1859,64 @@ INSERT IGNORE INTO `third_party_gateways` (`provider_key`, `api_key`, `base_url`
 -- =====================================================================
 SET FOREIGN_KEY_CHECKS = 1;
 COMMIT;
+
+-- -----------------------------------------------------
+-- Product updates / changelog / feedback (December 2026)
+--   product_updates            : shipped / in-progress / planned items
+--   update_votes               : one vote per user per update
+--   update_feedback            : user feature-requests + bug reports
+--   update_feedback_attachments: images (max 8x5MB) + videos (max 2x25MB)
+-- -----------------------------------------------------
+CREATE TABLE IF NOT EXISTS `product_updates` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `version` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `title` varchar(191) COLLATE utf8mb4_general_ci NOT NULL,
+  `body_html` mediumtext COLLATE utf8mb4_general_ci,
+  `status` enum('planned','in_progress','shipped','declined') COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'planned',
+  `progress_pct` tinyint unsigned NOT NULL DEFAULT 0,
+  `is_pinned` tinyint(1) NOT NULL DEFAULT 0,
+  `published_at` datetime DEFAULT NULL,
+  `created_at` datetime DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_pu_status` (`status`),
+  KEY `idx_pu_published` (`published_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `update_votes` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `update_id` int unsigned NOT NULL,
+  `user_id` int NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_update_vote` (`update_id`,`user_id`),
+  KEY `idx_uv_update` (`update_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `update_feedback` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL,
+  `kind` enum('request','bug') COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'request',
+  `title` varchar(191) COLLATE utf8mb4_general_ci NOT NULL,
+  `body` text COLLATE utf8mb4_general_ci,
+  `status` enum('open','planned','in_progress','shipped','declined') COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'open',
+  `admin_reply` text COLLATE utf8mb4_general_ci,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_uf_user` (`user_id`),
+  KEY `idx_uf_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `update_feedback_attachments` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `feedback_id` bigint unsigned NOT NULL,
+  `file_path` varchar(255) COLLATE utf8mb4_general_ci NOT NULL,
+  `file_kind` enum('image','video') COLLATE utf8mb4_general_ci NOT NULL,
+  `mime` varchar(80) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `size_bytes` int unsigned NOT NULL DEFAULT 0,
+  `original_name` varchar(191) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_ufa_feedback` (`feedback_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

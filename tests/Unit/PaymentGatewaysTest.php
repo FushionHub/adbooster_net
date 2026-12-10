@@ -11,14 +11,36 @@ require_once __DIR__ . '/../../modules/payment_gateways.php';
  *
  * Financial logic: target coverage 100%.
  *
- * NOTE: keys are resolved constant -> env -> site_settings. In the test
- * environment get_setting() is undefined, so DB fallback is skipped and
- * behaviour is driven by config/apikeys.php constants only. Paystack is
- * intentionally unconfigured; Flutterwave ships with credentials.
+ * NOTE: keys are resolved constant -> env -> site_settings. This suite is
+ * ENVIRONMENT-INDEPENDENT: setUpBeforeClass() sets test credentials through
+ * the env layer, so the suite passes identically on CI (where config ships
+ * empty placeholders), on a dev box with keys.local.php loaded first, and
+ * anywhere in between. Paystack stays unconfigured; Flutterwave is test-
+ * configured WITHOUT an encryption key so the missing-slot diagnostics hold.
  */
 #[CoversClass(PaymentGateways::class)]
 final class PaymentGatewaysTest extends TestCase
 {
+    public static function setUpBeforeClass(): void
+    {
+        // Deterministic test credentials through the env fallback of api_key().
+        putenv('FLUTTERWAVE_PUBLIC_KEY=FLWPUBK-TEST-0000');
+        putenv('FLUTTERWAVE_SECRET_KEY=FLWSECK-TEST-0000');
+        // NOTE: encryption deliberately NOT set — tests assert the
+        // missing-encryption diagnostics below.
+        putenv('FLUTTERWAVE_WEBHOOK_SECRET=');
+        // Paystack must look unconfigured even if the host env has values.
+        putenv('PAYSTACK_PUBLIC_KEY=');
+        putenv('PAYSTACK_SECRET_KEY=');
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        foreach (['FLUTTERWAVE_PUBLIC_KEY', 'FLUTTERWAVE_SECRET_KEY', 'FLUTTERWAVE_WEBHOOK_SECRET', 'PAYSTACK_PUBLIC_KEY', 'PAYSTACK_SECRET_KEY'] as $k) {
+            putenv($k); // unset
+        }
+    }
+
     // ---------------------------------------------------------------
     // isEnabled()
     // ---------------------------------------------------------------

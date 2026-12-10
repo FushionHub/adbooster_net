@@ -10,6 +10,13 @@ $base = $argv[1] ?? 'http://adsbooster.test';
 
 require_once __DIR__ . '/../config/site_setting_and_config.php';
 
+// PRODUCTION GUARD: this utility weakens the admin account (known password,
+// 2FA off) while it runs. It must never execute against the live product.
+if (preg_match('/adsbooster\.net/i', BASE_URL) || preg_match('/adsbooster\.net/i', $base)) {
+    fwrite(STDERR, "FORBIDDEN: admin_sweep disables 2FA and resets the admin password — it can never run against production.\n");
+    exit(1);
+}
+
 $admin = db()->fetchOne("SELECT id, email, password, two_factor_enabled, totp_enabled FROM users WHERE role = 'admin' ORDER BY id LIMIT 1");
 if (!$admin) {
     fwrite(STDERR, "No admin user found.\n");

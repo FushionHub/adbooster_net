@@ -58,6 +58,7 @@ class FirecrawlScraper
         ]);
 
         $ch = curl_init(self::API_BASE . '/extract');
+        if (function_exists('ca_curl_setopt')) { ca_curl_setopt($ch); }
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $payload,
@@ -122,6 +123,7 @@ class FirecrawlScraper
         ], $options));
 
         $ch = curl_init(self::API_BASE . '/scrape');
+        if (function_exists('ca_curl_setopt')) { ca_curl_setopt($ch); }
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $payload,
@@ -160,6 +162,7 @@ class FirecrawlScraper
         ]);
 
         $ch = curl_init(self::API_BASE . '/crawl');
+        if (function_exists('ca_curl_setopt')) { ca_curl_setopt($ch); }
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $payload,
@@ -202,6 +205,7 @@ class FirecrawlScraper
         }
 
         $ch = curl_init($url);
+        if (function_exists('ca_curl_setopt')) { ca_curl_setopt($ch); }
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,   // no open redirect chain
@@ -225,6 +229,7 @@ class FirecrawlScraper
             }
             $hops++;
             $ch = curl_init($redirect);
+        if (function_exists('ca_curl_setopt')) { ca_curl_setopt($ch); }
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_FOLLOWLOCATION => false,

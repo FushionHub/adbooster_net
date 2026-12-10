@@ -140,6 +140,84 @@ class SchemaGuard
             KEY `idx_webhook_status` (`status`),
             KEY `idx_webhook_received` (`received_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        'product_updates' => "CREATE TABLE IF NOT EXISTS `product_updates` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `version` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `title` varchar(191) COLLATE utf8mb4_general_ci NOT NULL,
+  `body_html` mediumtext COLLATE utf8mb4_general_ci,
+  `status` enum(\\'planned\\',\\'in_progress\\',\\'shipped\\',\\'declined\\') COLLATE utf8mb4_general_ci NOT NULL DEFAULT \\'planned\\',
+  `progress_pct` tinyint unsigned NOT NULL DEFAULT 0,
+  `is_pinned` tinyint(1) NOT NULL DEFAULT 0,
+  `published_at` datetime DEFAULT NULL,
+  `created_at` datetime DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_pu_status` (`status`),
+  KEY `idx_pu_published` (`published_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        'update_votes' => "CREATE TABLE IF NOT EXISTS `update_votes` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `update_id` int unsigned NOT NULL,
+  `user_id` int NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_update_vote` (`update_id`,`user_id`),
+  KEY `idx_uv_update` (`update_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        'update_feedback' => "CREATE TABLE IF NOT EXISTS `update_feedback` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL,
+  `kind` enum(\\'request\\',\\'bug\\') COLLATE utf8mb4_general_ci NOT NULL DEFAULT \\'request\\',
+  `title` varchar(191) COLLATE utf8mb4_general_ci NOT NULL,
+  `body` text COLLATE utf8mb4_general_ci,
+  `status` enum(\\'open\\',\\'planned\\',\\'in_progress\\',\\'shipped\\',\\'declined\\') COLLATE utf8mb4_general_ci NOT NULL DEFAULT \\'open\\',
+  `admin_reply` text COLLATE utf8mb4_general_ci,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_uf_user` (`user_id`),
+  KEY `idx_uf_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        'update_feedback_attachments' => "CREATE TABLE IF NOT EXISTS `update_feedback_attachments` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `feedback_id` bigint unsigned NOT NULL,
+  `file_path` varchar(255) COLLATE utf8mb4_general_ci NOT NULL,
+  `file_kind` enum(\\'image\\',\\'video\\') COLLATE utf8mb4_general_ci NOT NULL,
+  `mime` varchar(80) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `size_bytes` int unsigned NOT NULL DEFAULT 0,
+  `original_name` varchar(191) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_ufa_feedback` (`feedback_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Achievements engine (achievement_service.php queries these on
+        // register/billing flows — fresh installs previously missed them).
+        'achievements' => "CREATE TABLE IF NOT EXISTS `achievements` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `name` VARCHAR(120) NOT NULL,
+            `slug` VARCHAR(120) NOT NULL,
+            `description` VARCHAR(255) NULL,
+            `icon` VARCHAR(64) NULL,
+            `points` INT NOT NULL DEFAULT 0,
+            `created_at` DATETIME NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uniq_achievements_slug` (`slug`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        'user_achievements' => "CREATE TABLE IF NOT EXISTS `user_achievements` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT NOT NULL,
+            `achievement_id` INT UNSIGNED NOT NULL,
+            `earned_at` DATETIME NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uniq_user_achievements` (`user_id`, `achievement_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
     ];
 
     /**
@@ -428,9 +506,13 @@ class SchemaGuard
                     AND `price` > 0'
             );
             // `price` now holds the naira price, so every consumer agrees on
-            // which column to read.
+            // which column to read. DIVERGENCE GUARD: only flip rows where the
+            // two columns actually disagree — re-running the guard must never
+            // overwrite an admin's deliberate edits (the admin plan builder
+            // mirrors both columns, so divergence means a manual SQL edit).
             $pdo->exec(
-                'UPDATE `pricing_plans` SET `price` = `price_ngn` WHERE `price_ngn` IS NOT NULL'
+                'UPDATE `pricing_plans` SET `price` = `price_ngn`
+                  WHERE `price_ngn` IS NOT NULL AND `price` <> `price_ngn`'
             );
             $pdo->commit();
         } catch (\Throwable $e) {
