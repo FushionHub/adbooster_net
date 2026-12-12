@@ -89,6 +89,7 @@ Successful responses are JSON objects with `"success": true`. Errors are JSON ob
 | GET | `/api/v1/posts.php?id={id}` | Fetch one post | `id` |
 | DELETE | `/api/v1/posts.php?id={id}` | Delete a post | `id` |
 | *any* | `/api/v1/ugc.php` | RETIRED — answers `410 GONE` (was AI UGC image generation) | — |
+| GET | `/updates` | Public changelog — shipped/in-progress/planned + vote counts | optional 'limit' |
 | GET | `/api/v1/credits.php` | Credit balances (ad credits + AI credits) | — |
 | GET | `/api/v1/directory.php` | Browse directory/marketplace listings | optional `category`, `q`, `limit` |
 | POST | `/api/v1/directory.php` | Create a listing | `title`, `category`, `description`, `contact_email` |

@@ -174,6 +174,7 @@ adsbooster/
 | Document | Contents |
 |---|---|
 | [`docs/installation.md`](docs/installation.md) | Local + cPanel install, cron jobs, troubleshooting |
+| [`docs/architecture.md`](docs/architecture.md) | Wireframed system architecture: request paths, async boundary, data domains, money path |
 | [`docs/features.md`](docs/features.md) | Every feature, step by step |
 | [`docs/payments-webhooks.md`](docs/payments-webhooks.md) | Payment verification & webhook URLs |
 | [`docs/referrals.md`](docs/referrals.md) | The referral programme |

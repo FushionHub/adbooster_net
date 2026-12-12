@@ -88,6 +88,21 @@ When a paid campaign is confirmed live by the ad gateway, the background worker
 3. A sandbox answer is **held, never recorded**; the promotion markers are written
    only after the gateway confirms the post.
 
+## 5. What’s new — changelog, voting & feedback
+
+The **/updates** page is the product’s public changelog:
+
+- **In progress** \u2014 live progress bars per work item.
+- **Planned** \u2014 vote (one per user) for what ships next.
+- **Shipped** \u2014 dated entries describing every fix and feature.
+- **Request / report** \u2014 file a feature request or bug report with up to
+  8 screenshots (5 MB each) and 2 screen recordings (25 MB each).
+- Your submissions carry a status (open \u2192 planned \u2192 shipped) and the
+  team’s reply.
+
+Managed by the **superadmin** role from Admin \u2192 Product Updates; regular
+admins cannot publish or edit catalog entries.
+
 ## 5. Post Creator & publishing
 
 Publish to every connected network from one screen.

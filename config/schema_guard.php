@@ -22,6 +22,11 @@ class SchemaGuard
      * ADD COLUMN keywords).
      */
     private const COLUMNS = [
+        // Webhook delivery retry counter (SEC-3): auto-disable only after 5
+        // consecutive failures, not the first transient timeout.
+        'webhooks' => [
+            'failed_attempts' => 'INT UNSIGNED NOT NULL DEFAULT 0',
+        ],
         // Email-based 2FA / password reset codes.
         'users' => [
             'email_2fa_code'       => 'VARCHAR(255) NULL',

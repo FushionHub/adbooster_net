@@ -1,6 +1,6 @@
 {
   "name": "adsbooster-js-sdk",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Official JavaScript/TypeScript client for the Adsbooster.net REST API v1 — campaigns, multi-network publishing, CAPI conversions, credits and webhooks. Zero dependencies, UMD + Node.",
   "main": "adsbooster.js",
   "types": "adsbooster.d.ts",

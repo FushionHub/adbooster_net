@@ -135,3 +135,22 @@ UPDATE `third_party_gateways` SET `base_url` = 'https://zernio.com/api/v2'
  WHERE `provider_key` = 'zernio' AND `base_url` <> 'https://zernio.com/api/v2';
 
 -- Done. The SchemaGuard will pick up everything else on the next boot.
+
+-- ── 6. ticket_messages (support desk thread storage) ────────────────────────
+-- The live export carries `tickets` (data present) but not `ticket_messages`,
+-- which ticket_system.php uses for the conversation thread. Created empty —
+-- existing tickets are preserved; message history (if any lived in another
+-- table) is not dropped.
+CREATE TABLE IF NOT EXISTS `ticket_messages` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `ticket_id` int unsigned NOT NULL,
+  `sender_id` int NOT NULL,
+  `sender_role` varchar(20) NOT NULL DEFAULT 'customer',
+  `message` text,
+  `attachment` varchar(255) DEFAULT NULL,
+  `attachment_path` varchar(255) DEFAULT NULL,
+  `created_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_ticket_messages_ticket` (`ticket_id`),
+  KEY `idx_ticket_messages_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

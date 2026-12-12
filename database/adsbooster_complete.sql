@@ -1526,6 +1526,7 @@ CREATE TABLE IF NOT EXISTS `webhooks` (
   `event_type` varchar(80) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'campaign.status_changed',
   `secret` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL,
   `is_active` tinyint(1) NOT NULL DEFAULT '1',
+  `failed_attempts` int unsigned NOT NULL DEFAULT '0',
   `created_at` datetime DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_webhooks_user` (`user_id`)
