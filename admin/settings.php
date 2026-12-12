@@ -138,16 +138,6 @@ require_once __DIR__ . '/sidebar.php';
                     <small class="text-muted" style="font-size: 11px;">Powers AI text fallbacks. Get a key at aistudio.google.com/apikey.</small>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label-admin">Default Video Provider</label>
-                    <select name="settings[ai_video_provider]" class="form-select-admin w-100">
-                        <option value="" <?= sval($currentSettings, 'ai_video_provider') === '' ? 'selected' : '' ?>>Auto (Veo when keyed, else the free Pollinations/Storyboard route)</option>
-                        <option value="veo" <?= sval($currentSettings, 'ai_video_provider') === 'veo' ? 'selected' : '' ?>>Google Veo (requires Gemini key)</option>
-                        <option value="pollinations" <?= sval($currentSettings, 'ai_video_provider') === 'pollinations' ? 'selected' : '' ?>>Pollinations (FREE, keyless — Flux stills + browser compositor)</option>
-                        <option value="storyboard" <?= sval($currentSettings, 'ai_video_provider') === 'storyboard' ? 'selected' : '' ?>>Storyboard Studio only (free, browser-rendered)</option>
-                    </select>
-                    <small class="text-muted" style="font-size: 11px;">Cloud renders automatically fall back to the free Pollinations/Storyboard route if the provider rejects a request.</small>
-                </div>
-                <div class="mb-3">
                     <label class="form-label-admin">Groq Fast LLM API Key</label>
                     <input type="password" name="settings[groq_api_key]" class="form-control-admin w-100" value="<?= sval($currentSettings, 'groq_api_key') ?>" placeholder="gsk_...">
                 </div>

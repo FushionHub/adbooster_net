@@ -834,7 +834,6 @@ function updatePostPreview() {
   }
 }
 
-/* ── AI Post Image (Gemini Nano Banana 2) ── */
 /* ── Media attach + live preview (direct upload) ──
    Preview uses blob object URLs (instant, no 50 MB base64 freeze) and
    revokes the previous one so large files never leak memory. */

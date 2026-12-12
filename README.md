@@ -12,7 +12,7 @@ Bundle.social team — and let the background worker do the waiting.
 [![MySQL](https://img.shields.io/badge/MySQL-8.0%2B%20%7C%20MariaDB-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://mysql.com)
 [![Currency](https://img.shields.io/badge/Currency-NGN%20%F0%9F%87%B3%F0%9F%87%AC-16a34a?style=flat-square)](#pricing--wallet)
 [![Timezone](https://img.shields.io/badge/Timezone-Africa%2FLagos-0ea5e9?style=flat-square)](#timezone)
-[![License](https://img.shields.io/badge/License-Proprietary-blue?style=flat-square)](#)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 </div>
 
@@ -228,3 +228,9 @@ for admins · simulated gateway payloads never persisted · CLI-only cron ·
 ---
 
 *© 2026 Jamachi Mauricennadi · Adsbooster.net. Built in Lagos, Nigeria.*
+
+## License
+
+Released under the [MIT License](LICENSE) — the source code is open; the
+Adsbooster.net name, hosted service and operational credentials remain with
+the project owner (see the notice at the end of the LICENSE file).

@@ -1,17 +1,23 @@
 {
+    "license": "MIT",
     "require": {
+    "license": "MIT",
         "phpmailer/phpmailer": "^7.1"
     },
     "require-dev": {
+    "license": "MIT",
         "phpunit/phpunit": "^11.0"
     },
     "scripts": {
+    "license": "MIT",
         "test": "vendor/bin/phpunit",
         "test:unit": "vendor/bin/phpunit --testsuite Unit",
         "test:coverage": "vendor/bin/phpunit --coverage-text"
     },
     "config": {
+    "license": "MIT",
         "platform": {
+    "license": "MIT",
             "php": "8.3.0"
         }
     }

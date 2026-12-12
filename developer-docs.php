@@ -786,7 +786,7 @@ curl -X GET "<?= BASE_URL ?>/api/v1/directory.php?category=Retail&limit=5" \
                     <span class="badge bg-warning bg-opacity-25 text-warning font-size-10">Session + CSRF</span>
                 </div>
                 <p class="text-white-50 font-size-13 mb-3">
-                    AI content pipeline: Groq writes the caption, Gemini Nano Banana 2 paints the illustration, and <code>publish_now</code> dispatches both live to every connected organic account (Facebook, Instagram, TikTok, Twitter/X, LinkedIn, Pinterest, YouTube) in a single request — all via the Bundle.social gateway. Snapchat and Google Ads are paid-only channels routed through the Zernio Ads engine.
+                    AI content pipeline: Groq writes the caption and <code>publish_now</code> dispatches it live to every connected organic account (Facebook, Instagram, TikTok, Twitter/X, LinkedIn, Pinterest, YouTube) in a single request — all via the Bundle.social gateway. Snapchat and Google Ads are paid-only channels routed through the Zernio Ads engine.
                 </p>
 
                 <div class="row g-3 mb-3">
@@ -820,7 +820,7 @@ media_type=video
                         <thead><tr><th class="text-white-50">action</th><th class="text-white-50">Params</th><th class="text-white-50">What it does</th></tr></thead>
                         <tbody>
                             <tr><td><code>generate_ai</code></td><td><code>ai_prompt</code>, <code>ai_platform</code></td><td>Groq writes a platform-tuned caption (1 credit).</td></tr>
-                            <tr><td><code>generate_illustration</code></td><td><code>illustration_prompt</code></td><td>Gemini Nano Banana 2 renders the post image (5 credits) and stores it same-origin.</td></tr>
+                            
                             <tr><td><code>publish_now</code></td><td><code>caption</code>, <code>platforms[]</code> (organic channels only), optional <code>existing_media_url</code> + <code>media_type</code> or a <code>media_upload</code> file</td><td><strong>Asynchronous</strong> multi-network dispatch through the Bundle.social Gateway: the request creates scheduled rows + <code>bundle_publish_post</code> queue jobs (<code>AsyncQueue::push()</code>) and returns instantly; <code>cron/queue_worker.php</code> performs the actual dispatch (<code>ThirdPartyGateway::createOrganicPost</code>) with retries. Paid channels (all ad networks) are rejected here — they belong to the Zernio Ads API.</td></tr>
                             <tr><td><code>schedule</code></td><td><code>scheduled_at</code> + same media fields</td><td>Queues into <code>scheduled_posts</code> for the automation worker.</td></tr>
                         </tbody>
