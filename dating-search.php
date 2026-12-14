@@ -31,51 +31,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $interests    = trim($_POST['interests'] ?? '');
 
             $photoPath = $myProfile['photo'] ?? null;
-            if (!empty($_FILES['photo']['tmp_name']) && $_FILES['photo']['error'] === UPLOAD_ERR_OK) {
+            if (isset($_FILES['photo']) && ($_FILES['photo']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
                 $ext = strtolower(pathinfo($_FILES['photo']['name'], PATHINFO_EXTENSION));
-                $allowed = ['jpg','jpeg','png','webp'];
-                if (in_array($ext, $allowed, true)) {
-                    $uploadDir = ROOT_PATH . '/uploads/dating/' . date('Y/m');
-                    if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-                    $fname = bin2hex(random_bytes(10)) . '.' . $ext;
-                    move_uploaded_file($_FILES['photo']['tmp_name'], $uploadDir . '/' . $fname);
-                    $photoPath = 'uploads/dating/' . date('Y/m') . '/' . $fname;
+                $uploadError = validate_upload(
+                    $_FILES['photo'],
+                    ['jpg', 'jpeg', 'png', 'webp'],
+                    ['image/jpeg', 'image/png', 'image/webp'],
+                    5 * 1024 * 1024
+                );
+                if ($uploadError !== null) {
+                    $errors[] = $uploadError;
+                } else {
+                    $storedPhoto = store_upload($_FILES['photo'], 'uploads/dating/' . date('Y/m'), $ext);
+                    if ($storedPhoto === null) {
+                        $errors[] = 'Could not store your profile photo. Please try again.';
+                    } else {
+                        $photoPath = $storedPhoto;
+                    }
                 }
             }
 
-            if ($myProfile) {
-                db()->update('dating_profiles', [
-                    'age'                => $age,
-                    'gender'             => $gender,
-                    'looking_for'        => $lookingFor,
-                    'city'               => $city,
-                    'bio'                => $bio,
-                    'occupation'         => $occupation,
-                    'relationship_goals' => $relationshipGoals,
-                    'interests'          => $interests,
-                    'photo'              => $photoPath,
-                    'photo_url'          => $photoPath,
-                    'updated_at'         => date('Y-m-d H:i:s'),
-                ], 'user_id = ?', [$userId]);
-            } else {
-                db()->insert('dating_profiles', [
-                    'user_id'            => $userId,
-                    'age'                => $age,
-                    'gender'             => $gender,
-                    'looking_for'        => $lookingFor,
-                    'city'               => $city,
-                    'bio'                => $bio,
-                    'occupation'         => $occupation,
-                    'relationship_goals' => $relationshipGoals,
-                    'interests'          => $interests,
-                    'photo'              => $photoPath,
-                    'photo_url'          => $photoPath,
-                    'created_at'         => date('Y-m-d H:i:s'),
-                ]);
-            }
+            if (empty($errors)) {
+                if ($myProfile) {
+                    db()->update('dating_profiles', [
+                        'age'                => $age,
+                        'gender'             => $gender,
+                        'looking_for'        => $lookingFor,
+                        'city'               => $city,
+                        'bio'                => $bio,
+                        'occupation'         => $occupation,
+                        'relationship_goals' => $relationshipGoals,
+                        'interests'          => $interests,
+                        'photo'              => $photoPath,
+                        'photo_url'          => $photoPath,
+                        'updated_at'         => date('Y-m-d H:i:s'),
+                    ], 'user_id = ?', [$userId]);
+                } else {
+                    db()->insert('dating_profiles', [
+                        'user_id'            => $userId,
+                        'age'                => $age,
+                        'gender'             => $gender,
+                        'looking_for'        => $lookingFor,
+                        'city'               => $city,
+                        'bio'                => $bio,
+                        'occupation'          => $occupation,
+                        'relationship_goals' => $relationshipGoals,
+                        'interests'           => $interests,
+                        'photo'               => $photoPath,
+                        'photo_url'           => $photoPath,
+                        'created_at'          => date('Y-m-d H:i:s'),
+                    ]);
+                }
 
-            $myProfile = db()->fetchOne("SELECT * FROM dating_profiles WHERE user_id = ?", [$userId]);
-            $success = 'Your connection profile has been published! You are now discoverable on the network.';
+                $myProfile = db()->fetchOne("SELECT * FROM dating_profiles WHERE user_id = ?", [$userId]);
+                $success = 'Your connection profile has been published! You are now discoverable on the network.';
+            }
         }
 
         // 2. Pair / Match Action

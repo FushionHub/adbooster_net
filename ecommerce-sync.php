@@ -137,7 +137,7 @@ require_once __DIR__ . '/includes/app_header.php';
       <?php foreach ($products as $prod): ?>
       <div class="fl-card" style="min-height:280px">
         <div style="position:relative">
-          <img src="<?= BASE_URL ?>/<?= e($prod['image_url'] ?? 'assets/images/thumbs/about-five-img1.png') ?>" alt="" style="height:172px">
+          <img src="<?= e(media_url($prod['image_url'] ?: 'assets/images/thumbs/about-five-img1.png')) ?>" alt="" style="height:172px">
           <span class="pill" style="position:absolute;top:9px;left:9px;font-size:10.5px;background:rgba(5,8,15,.78)">
             <i class="ph ph-storefront"></i> <?= e($prod['store_name']) ?>
           </span>
@@ -159,7 +159,7 @@ require_once __DIR__ . '/includes/app_header.php';
             <input type="hidden" name="action" value="generate_autopack">
             <input type="hidden" name="product_id" value="<?= $prod['id'] ?>">
             <button type="submit" class="pri" style="width:100%;text-align:center;padding:8px">
-              <i class="ph ph-sparkle"></i> 1-Click campaign auto-pack
+              <i class="ph ph-sparkle"></i> Build campaign draft pack
             </button>
           </form>
           
@@ -177,30 +177,33 @@ require_once __DIR__ . '/includes/app_header.php';
         <div class="t"><i class="ph ph-lightning" style="color:var(--accent,#c8ff00)"></i> Auto-pack: <?= e($latestPack['product']['product_title']) ?></div>
         <div class="pill-row">
           
-          <a href="<?= url('post-creator') ?>" class="fl-act pri"><i class="ph ph-calendar-plus"></i> Schedule all 14 posts</a>
+          <a href="<?= url('post-creator') ?>" class="fl-act pri"><i class="ph ph-calendar-plus"></i> Open Post Creator</a>
         </div>
       </div>
 
       <div class="fl-shell" style="grid-template-columns:1fr">
         <!-- Step 1 -->
         <div class="fl-panel" style="max-height:none">
-          <div class="fl-lbl"><span class="step">1</span> Product visual assets</div>
+          <div class="fl-lbl"><span class="step">1</span> Imported product assets</div>
           <div class="fl-lib">
             <?php foreach ($latestPack['ugc_images'] as $img): ?>
             <div class="fl-card">
-              <img src="<?= BASE_URL ?>/<?= e($img['url']) ?>" alt="<?= e($img['title']) ?>">
+              <img src="<?= e(media_url($img['url'])) ?>" alt="<?= e($img['title']) ?>">
               <div class="bd" style="padding:11px 12px">
                 <h5 style="margin:0 0 6px;font-size:12.5px"><?= e($img['title']) ?></h5>
                 <span class="pill on" style="font-size:10.5px"><?= e($img['badge']) ?></span>
               </div>
             </div>
             <?php endforeach; ?>
+            <?php if (empty($latestPack['ugc_images'])): ?>
+            <p class="text-secondary small mb-0">No product image was imported. Upload your own creative in the Post Creator or Ad Launcher.</p>
+            <?php endif; ?>
           </div>
         </div>
 
         <!-- Step 2 -->
         <div class="fl-panel" style="max-height:none">
-          <div class="fl-lbl"><span class="step">2</span> Psychological ad angles</div>
+          <div class="fl-lbl"><span class="step">2</span> Editable copy templates</div>
           <div class="fl-lib">
             <?php foreach ($latestPack['copy_variations'] as $cp): ?>
             <div class="fl-card" style="min-height:200px">
@@ -221,7 +224,7 @@ require_once __DIR__ . '/includes/app_header.php';
 
         <!-- Step 3 -->
         <div class="fl-panel" style="max-height:none">
-          <div class="fl-lbl"><span class="step">3</span> 14-day social posting calendar</div>
+          <div class="fl-lbl"><span class="step">3</span> Suggested 14-day posting plan</div>
           <div class="tl">
             <?php foreach ($latestPack['posting_calendar_14d'] as $cal): ?>
             <div class="tl-item">

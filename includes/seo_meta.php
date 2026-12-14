@@ -72,7 +72,7 @@ class SeoMeta
         $defaultTitle = (string)get_setting('seo_default_title', $siteName . ' — ' . $siteSlogan);
         $defaultDesc  = (string)get_setting(
             'seo_default_description',
-            'Adsbooster.net is the all-in-one advertising automation platform: launch paid campaigns on Meta, TikTok and Google Ads, publish organic social posts, generate AI UGC creatives and track conversions server-side.'
+            'Adsbooster.net is the all-in-one advertising automation platform: launch paid campaigns on Meta, TikTok and Google Ads, publish organic social posts, create AI-assisted copy and track conversions server-side.'
         );
         $defaultKeywords = (string)get_setting(
             'seo_keywords',

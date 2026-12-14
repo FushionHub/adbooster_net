@@ -20,9 +20,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         redirect(url('create-bounty'));
     }
 
-    $bountyId = EscrowBountyEngine::createBounty($userId, $_POST);
-    set_flash('success', "Bounty created and escrow deposit locked! Creators can now submit drafts.");
-    redirect(url('bounty-details', ['id' => $bountyId]));
+    try {
+        $bountyId = EscrowBountyEngine::createBounty($userId, $_POST);
+        set_flash('success', 'Bounty created and escrow deposit locked! Creators can now submit drafts.');
+        redirect(url('bounty-details', ['id' => $bountyId]));
+    } catch (\InvalidArgumentException|\DomainException $e) {
+        set_flash('error', $e->getMessage());
+        redirect(url('create-bounty'));
+    } catch (\Throwable $e) {
+        error_log('Bounty creation failed: ' . $e->getMessage());
+        set_flash('error', 'Could not create the bounty. Please try again.');
+        redirect(url('create-bounty'));
+    }
 }
 
 require_once __DIR__ . '/includes/app_header.php';
@@ -33,11 +42,11 @@ require_once __DIR__ . '/includes/app_header.php';
     <!-- Header -->
     <div class="d-flex align-items-center gap-2 mb-1">
       <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1 rounded-pill">
-        <i class="ph ph-shield-check me-1"></i> 100% Escrow Protection
+      <i class="ph ph-shield-check me-1"></i> Escrow funded from ad credits
       </span>
     </div>
     <h2 class="h3 fw-bold mb-1">Post a Creator Video Bounty</h2>
-    <p class="text-secondary mb-4">Set your requirements, deposit the bounty into platform escrow, and receive AI-scanned UGC video drafts from verified creators.</p>
+    <p class="text-secondary mb-4">Set your requirements, fund the bounty from your ad-credit balance, and receive creator-submitted video draft links for review.</p>
 
     <div class="card border-0 bg-surface-card rounded-4 p-4 shadow-sm">
       <form method="POST">

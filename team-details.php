@@ -68,7 +68,7 @@ $emailUrl     = 'mailto:' . rawurlencode($contactEmail)
                     <div class="col-lg-6 align-self-center">
                         <div class="ps-xl-5 ps-lg-4">
                             <h2 class="">Jamachi Mauricennadi</h2>
-                            <p class="text-neutral-600 tw-text-lg tw-mt-6 tw-pb-6 border-bottom border-neutral-200">FullStack Software Developer &amp; Lead Engineer of Adsbooster.net — the multi-network advertising, AI UGC creative and social publishing platform.</p>
+                            <p class="text-neutral-600 tw-text-lg tw-mt-6 tw-pb-6 border-bottom border-neutral-200">FullStack Software Developer &amp; Lead Engineer of Adsbooster.net — the multi-network advertising, text-based AI and social publishing platform.</p>
                             <div class="tw-mt-8 d-flex flex-column tw-gap-6">
                                 <div class="d-flex align-items-center tw-gap-4">
                                     <span class="fw-bold text-neutral-600 tw-text-lg tw-w-120-px ">Position:</span>
@@ -111,7 +111,7 @@ $emailUrl     = 'mailto:' . rawurlencode($contactEmail)
                         <div class="col-lg-6">
                             <div class="">
                                 <h2 class="h5">About</h2>
-                                <p class="text-neutral-600 tw-mt-9 tw-text-lg">Jamachi designs, builds and operates Adsbooster end to end: the cross-network ad campaign engine, the AI UGC Image and Video Studios, the marketplace and directory, and the payment infrastructure that verifies Flutterwave and Paystack transactions automatically. His full portfolio of work lives at <a href="<?= $portfolioUrl ?>" target="_blank" rel="noopener noreferrer" class="text-main-600 hover-underline">jmn.morexweb.com</a>.</p>
+                                <p class="text-neutral-600 tw-mt-9 tw-text-lg">Jamachi designs, builds and operates Adsbooster end to end: the cross-network ad campaign engine, text-based AI tools, social publishing, the marketplace and directory, and payment infrastructure for Flutterwave and Paystack. His full portfolio of work lives at <a href="<?= $portfolioUrl ?>" target="_blank" rel="noopener noreferrer" class="text-main-600 hover-underline">jmn.morexweb.com</a>.</p>
                             </div>
                         </div>
                         <div class="col-lg-6">

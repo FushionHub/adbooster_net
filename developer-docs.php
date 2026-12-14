@@ -136,7 +136,7 @@ require_once __DIR__ . '/includes/app_header.php';
                     <i class="ph-bold ph-shield-check text-accent me-1"></i> Single Master API Key Protection
                 </h3>
                 <p class="text-white-50 font-size-14 mb-3" style="color:#cbd5e1 !important;">
-                    Adsbooster uses a single unified Master API Key for all features across ad campaigns, social publishing, AI image generation, and directory APIs. You can pass your key using either of these three secure formats:
+                    Adsbooster uses a single unified Master API Key for ad campaigns, social publishing, text-based AI features, and directory APIs. You can pass your key using either of these three secure formats:
                 </p>
 
                 <div class="code-block mb-3">
@@ -937,7 +937,7 @@ media_type=video
                     </a>
                 </div>
                 <p class="text-white-50 font-size-13 mb-3">
-                    Zero-dependency JavaScript / TypeScript client for the full REST API — campaigns, multi-network publishing, server-side CAPI tracking, credits and signed webhooks. Works in Node ≥18 and modern browsers, with automatic retries on rate limits and full typings. Ships optional Flutterwave / Gemini / Groq integrations that load lazily (see below).
+                    Zero-dependency JavaScript / TypeScript client for the full REST API — campaigns, multi-network publishing, server-side CAPI tracking, credits and signed webhooks. Works in Node ≥18 and modern browsers, with automatic retries on rate limits and full typings. Optional SDK integrations are standalone helpers and do not add platform AI or image/video generation features.
                     <a href="https://www.npmjs.com/package/adsbooster-js-sdk" target="_blank" class="text-accent">npmjs.com/package/adsbooster-js-sdk <i class="ph ph-arrow-square-out"></i></a> ·
                     <a href="https://github.com/FushionHub/adsbooster-js-sdk" target="_blank" class="text-accent">SDK repository <i class="ph ph-arrow-square-out"></i></a>
                 </p>
@@ -945,7 +945,7 @@ media_type=video
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
                         <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Install from npm (package manager · ESM · UMD · typings included)</div>
-                        <div class="code-block"># npm — installs the SDK + optional Flutterwave/Gemini/Groq packages
+                        <div class="code-block"># npm — installs the SDK + optional integrations
 npm install adsbooster-js-sdk
 
 # core client only (skip the optional integration packages)
@@ -978,7 +978,7 @@ await client.posts.create({ platform: 'tiktok', caption: 'New drop 🚀 #ad', me
                             <tr><td><code>client.capi</code></td><td><code>scriptUrl()</code> · <code>track({pixel_token,event_name,custom_data})</code></td></tr>
                             <tr><td><code>client.webhooks</code></td><td><code>list()</code> · <code>test(url)</code> — signed ping to YOUR registered https:// endpoint · <code>Adsbooster.webhooks.verify(rawBody, signature, secret)</code> (Node)</td></tr>
                             <tr><td><code>client.publicAnalytics</code></td><td><code>feed(view?)</code> · <code>totals()</code> — public aggregate analytics, no auth</td></tr>
-                            <tr><td><code>client.integrations</code></td><td><code>detect()</code> · <code>geminiGenerateText({prompt,apiKey,model?})</code> · <code>groqChat({messages,apiKey,model?})</code> · <code>flutterwaveClient({publicKey?,secretKey})</code> — optional Node.js helpers for the Flutterwave / Gemini / Groq packages installed with the SDK</td></tr>
+                            <tr><td><code>client.integrations</code></td><td><code>detect()</code> · <code>groqChat({messages,apiKey,model?})</code> · <code>flutterwaveClient({publicKey?,secretKey})</code> — optional Node.js helpers, separate from Adsbooster platform features</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -989,13 +989,7 @@ await client.posts.create({ platform: 'tiktok', caption: 'New drop 🚀 #ad', me
                 </p>
                 <p class="text-white-50 font-size-12 mt-2 mb-0">
                     <i class="ph ph-plugs-connected text-accent me-1"></i>
-                    <strong>Optional integrations (Node.js):</strong> <code>flutterwave</code>, <code>@google/genai</code> and <code>groq-sdk</code> install with the package but are never imported by the core client — the browser build stays dependency-free and nothing loads until you call it:
-                    <span class="code-block d-block mt-1">const { text } = await client.integrations.geminiGenerateText({
-  prompt: 'Write 3 ad headlines for running shoes',
-  apiKey: process.env.GEMINI_API_KEY,
-});
-
-client.integrations.detect(); // { gemini: true, flutterwave: true, groq: true }</span>
+                    <strong>Optional integrations (Node.js):</strong> <code>flutterwave</code> and <code>groq-sdk</code> are standalone SDK helpers, separate from Adsbooster API authentication and platform features. Adsbooster's own AI features are text-only; image and video generation are retired.
                     Checkout payments are still verified <strong>on the platform</strong> — <code>flutterwaveClient()</code> is for building your own Flutterwave tooling next to the SDK.
                 </p>
             </div>

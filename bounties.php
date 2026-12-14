@@ -13,48 +13,6 @@ $pageTitle = 'Creator Escrow Bounties & UGC Marketplace — Adsbooster.net';
 $user   = current_user();
 $userId = current_user_id();
 
-// Seed initial bounties if empty
-$bountiesCount = db()->count('creator_bounties');
-if ($bountiesCount === 0) {
-    $initialBounties = [
-        [
-            'title' => '15s UGC Talking Head Review for Hydrating Skincare Brand',
-            'desc' => 'Looking for a female creator (20-35) to test our glow serum and record an authentic selfie-style talking head review.',
-            'platform' => 'tiktok',
-            'content_type' => 'ugc_talking_head',
-            'deliverables' => '1x 9:16 vertical video, 1080p, clear audio, with hook & CTA.',
-            'amount' => 120.00
-        ],
-        [
-            'title' => 'SaaS Productivity App Unboxing & Workflow Demo',
-            'desc' => 'Tech creator needed to record a screen-share and face-cam walkthrough of our AI automation tool.',
-            'platform' => 'instagram_reels',
-            'content_type' => 'tutorial',
-            'deliverables' => '1x Reel (30s) highlighting 3 core features.',
-            'amount' => 200.00
-        ],
-        [
-            'title' => 'Athletic Compression Gym Wear Try-On Haul',
-            'desc' => 'Fitness influencer needed to showcase workout durability and squat-proof fit.',
-            'platform' => 'youtube_shorts',
-            'content_type' => 'lifestyle_testimonial',
-            'deliverables' => '1x Short with trending audio beat.',
-            'amount' => 150.00
-        ]
-    ];
-
-    foreach ($initialBounties as $ib) {
-        EscrowBountyEngine::createBounty($userId, [
-            'title' => $ib['title'],
-            'description' => $ib['desc'],
-            'platform' => $ib['platform'],
-            'content_type' => $ib['content_type'],
-            'deliverables_req' => $deliverables = $ib['deliverables'],
-            'bounty_amount' => $ib['amount']
-        ]);
-    }
-}
-
 $bounties = db()->fetchAll(
     "SELECT b.*, u.full_name AS brand_name, u.avatar AS brand_avatar,
             (SELECT COUNT(*) FROM creator_bounty_submissions s WHERE s.bounty_id = b.id) AS submission_count

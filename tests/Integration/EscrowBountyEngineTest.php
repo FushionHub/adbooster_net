@@ -30,6 +30,7 @@ final class EscrowBountyEngineTest extends TestCase
             'email'    => 'brand_' . bin2hex(random_bytes(6)) . '@test.local',
             'full_name' => 'Test Brand',
             'status'   => 'active',
+            'ad_credits' => 10000000,
         ]);
         $this->creatorUserId = db()->insert('users', [
             'email'    => 'creator_' . bin2hex(random_bytes(6)) . '@test.local',
@@ -74,6 +75,8 @@ final class EscrowBountyEngineTest extends TestCase
         $this->assertSame('tiktok', $bounty['platform'], 'Platform default');
         $this->assertSame('ugc_talking_head', $bounty['content_type'], 'Content type default');
         $this->assertNotSame('', $bounty['submission_deadline'], 'A 7-day deadline must be set');
+        $brand = db()->fetchOne("SELECT ad_credits FROM users WHERE id = ?", [$this->brandUserId]);
+        $this->assertSame(10000000 - credit_units_to_ngn(200.00), (float)$brand['ad_credits']);
     }
 
     public function testCreateBountyAppliesDefaultsForMissingParams(): void
@@ -83,6 +86,14 @@ final class EscrowBountyEngineTest extends TestCase
 
         $this->assertSame(100.00, (float)$bounty['bounty_amount'], 'Documented default bounty amount');
         $this->assertSame('open', $bounty['status']);
+    }
+
+    public function testCreateBountyRefusesInsufficientWalletBalance(): void
+    {
+        db()->update('users', ['ad_credits' => 0], 'id = ?', [$this->brandUserId]);
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('Insufficient ad-credit balance');
+        $this->createFundedBounty();
     }
 
     // ---------------------------------------------------------------
@@ -123,12 +134,12 @@ final class EscrowBountyEngineTest extends TestCase
         $bountyId = $this->createFundedBounty();
         EscrowBountyEngine::claimBounty($this->creatorUserId, $bountyId);
 
-        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, 'assets/videos/draft.mp4', 'first cut');
+        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, 'https://cdn.test/draft.mp4', 'first cut');
 
         $this->assertGreaterThan(0, $result['submission_id']);
-        $this->assertSame(98, $result['score']);
-        $this->assertArrayHasKey('aspect_ratio_9_16', $result['report']);
-        $this->assertArrayHasKey('overall_status', $result['report']);
+        $this->assertNull($result['score']);
+        $this->assertArrayHasKey('vertical_format_declared', $result['report']);
+        $this->assertArrayHasKey('human_review', $result['report']);
 
         $sub = db()->fetchOne("SELECT * FROM creator_bounty_submissions WHERE id = ?", [$result['submission_id']]);
         $this->assertSame((string)$this->creatorUserId, (string)$sub['creator_user_id']);
@@ -139,13 +150,18 @@ final class EscrowBountyEngineTest extends TestCase
         $this->assertSame('draft_submitted', $bounty['status']);
     }
 
-    public function testSubmitDraftSubstitutesSampleVideoWhenEmpty(): void
+    public function testSubmitDraftRequiresAnHttpsUrlAndTheClaimingCreator(): void
     {
         $bountyId = $this->createFundedBounty();
-        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, '', '');
+        $this->expectException(InvalidArgumentException::class);
+        EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, '', '');
+    }
 
-        $sub = db()->fetchOne("SELECT video_url FROM creator_bounty_submissions WHERE id = ?", [$result['submission_id']]);
-        $this->assertSame('assets/videos/ugc_sample.mp4', $sub['video_url']);
+    public function testUnclaimedCreatorCannotSubmitDraft(): void
+    {
+        $bountyId = $this->createFundedBounty();
+        $this->expectException(DomainException::class);
+        EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, 'https://cdn.test/draft.mp4', 'first cut');
     }
 
     // ---------------------------------------------------------------
@@ -155,7 +171,8 @@ final class EscrowBountyEngineTest extends TestCase
     public function testApproveReleasesNinetyPercentToCreator(): void
     {
         $bountyId = $this->createFundedBounty();          // 200.00
-        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, 'assets/videos/draft.mp4', 'note');
+        EscrowBountyEngine::claimBounty($this->creatorUserId, $bountyId);
+        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, 'https://cdn.test/draft.mp4', 'note');
         $submissionId = $result['submission_id'];
 
         $payout = EscrowBountyEngine::approveAndReleaseEscrow($this->brandUserId, $bountyId, $submissionId);
@@ -182,7 +199,8 @@ final class EscrowBountyEngineTest extends TestCase
     public function testApproveRejectsBrandThatDoesNotOwnBounty(): void
     {
         $bountyId = $this->createFundedBounty();
-        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, '', '');
+        EscrowBountyEngine::claimBounty($this->creatorUserId, $bountyId);
+        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, 'https://cdn.test/draft.mp4', '');
         $submissionId = $result['submission_id'];
 
         $this->expectException(Exception::class);
@@ -202,7 +220,8 @@ final class EscrowBountyEngineTest extends TestCase
     public function testApproveCannotReleaseEscrowTwice(): void
     {
         $bountyId = $this->createFundedBounty();          // 200.00
-        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, '', '');
+        EscrowBountyEngine::claimBounty($this->creatorUserId, $bountyId);
+        $result = EscrowBountyEngine::submitDraft($this->creatorUserId, $bountyId, 'https://cdn.test/draft.mp4', '');
         $submissionId = $result['submission_id'];
 
         EscrowBountyEngine::approveAndReleaseEscrow($this->brandUserId, $bountyId, $submissionId);

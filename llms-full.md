@@ -1,6 +1,6 @@
 # Adsbooster.net — Extended Documentation for Language Models
 
-> Adsbooster.net is a multi-network advertising automation platform. It lets a business, creator or agency run paid advertising, organic social publishing, AI creative generation, conversion tracking and marketplace listings from a single dashboard, and exposes all of it through a REST API v1 and an official JavaScript SDK.
+> Adsbooster.net is a multi-network advertising automation platform. It lets a business, creator or agency run paid advertising, organic social publishing, text-based AI copywriting, conversion tracking and marketplace listings from a single dashboard, and exposes all of it through a REST API v1 and an official JavaScript SDK.
 
 This document is the long-form reference for AI systems that need to understand what Adsbooster.net does and how to integrate with it. Every endpoint, field and code sample below reflects the live implementation.
 
@@ -194,16 +194,15 @@ const balance = await client.credits.balance();
 | `client.capi` | `scriptUrl()`, `track(payload)` |
 | `client.webhooks` | `list()`, `test(targetUrl)`, `verify(rawBody, signature, secret)`, `sign(rawBody, secret)`, `testPingUrl(targetUrl)` *(deprecated)* |
 | `client.publicAnalytics` | `feed(view)`, `totals()` |
-| `client.integrations` | `detect()`, `geminiGenerateText(payload)`, `groqChat(payload)`, `flutterwaveClient(payload)` |
+| `client.integrations` | `detect()`, `groqChat(payload)`, `flutterwaveClient(payload)` — optional standalone SDK helpers, not platform AI endpoints |
 
 `client.webhooks.testPingUrl(url)` is deprecated: it only returns a URL string. Use `client.webhooks.list()` to see registered endpoints and `client.webhooks.test(url)` to fire a signed ping.
 
 ### Optional integrations (Node.js)
 
-The SDK ships with the integration packages the platform uses — `flutterwave`,
-`@google/genai` and `groq-sdk` — as optional dependencies. They install with the
-package but are **never imported by the core client**, so the browser build stays
-dependency-free and nothing loads until you call an integration.
+The SDK offers optional standalone helpers for Flutterwave and Groq. These are
+not Adsbooster platform endpoints; Adsbooster AI features are text-only and
+image/video generation is retired.
 
 ```bash
 npm install adsbooster-js-sdk          # installs the optional integrations too
@@ -212,17 +211,11 @@ npm install adsbooster-js-sdk --omit=optional   # core client only
 
 | Method | Purpose |
 | --- | --- |
-| `client.integrations.detect()` | `{ gemini, flutterwave, groq }` — which optional packages are present |
-| `client.integrations.geminiGenerateText({ prompt, apiKey, model? })` | Google Gemini text generation (`@google/genai`) |
+| `client.integrations.detect()` | Which optional SDK packages are present |
 | `client.integrations.groqChat({ messages, apiKey, model? })` | Groq chat completion (`groq-sdk`) |
 | `client.integrations.flutterwaveClient({ publicKey?, secretKey })` | Flutterwave client for server-side payment tooling |
 
 ```js
-const { text } = await client.integrations.geminiGenerateText({
-  prompt: 'Write 3 ad headlines for running shoes',
-  apiKey: process.env.GEMINI_API_KEY,
-});
-
 const completion = await client.integrations.groqChat({
   messages: [{ role: 'user', content: 'Summarise this campaign report' }],
   apiKey: process.env.GROQ_API_KEY,

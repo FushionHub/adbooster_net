@@ -52,7 +52,7 @@ require_once __DIR__ . '/includes/header.php';
 
             <h2>7. Subscriptions, Credits &amp; Refunds</h2>
             <p>
-                Subscription plans (Starter, Growth, Agency Pro, Enterprise) are billed on a recurring monthly or annual basis. Credits purchased for AI video rendering, image generation, automated buying, or directory promotions are non-refundable once consumed. Subscriptions may be canceled at any time prior to the next billing cycle through the <a href="<?= url('billing') ?>" class="text-main-600 text-decoration-underline">Billing Center</a>.
+                Subscription plans are billed on a recurring monthly or annual basis. Credits used for text-based AI tools, advertising services, or directory promotions are non-refundable once consumed. Subscriptions may be canceled at any time prior to the next billing cycle through the <a href="<?= url('billing') ?>" class="text-main-600 text-decoration-underline">Billing Center</a>.
             </p>
 
             <h2>8. Marketplace, Escrow &amp; P2P Contracts</h2>

@@ -21,7 +21,7 @@ require_once __DIR__ . '/includes/header.php';
             <h3 class="h5 text-white fw-bold tw-mb-3">1. Two things you can buy</h3>
             <ul class="tw-mb-4 tw-ps-4">
                 <li><strong>A subscription</strong> — monthly or annual access to a plan tier (Starter, Growth, Agency Pro, Enterprise). This unlocks features and includes a credit allowance each billing period.</li>
-                <li><strong>Credits</strong> — the units consumed by AI image generation, video rendering, automated media buying and directory promotions. Each action shows its credit cost before you confirm it.</li>
+                <li><strong>Credits</strong> — the units consumed by text-based AI tools, advertising services and directory promotions. Each action shows its credit cost before you confirm it.</li>
             </ul>
 
             <h3 class="h5 text-white fw-bold tw-mt-6 tw-mb-3">2. When credits are used</h3>

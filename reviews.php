@@ -259,7 +259,7 @@ require_once __DIR__ . '/includes/header.php';
             <div class="mb-4">
               <label class="form-label text-white fw-semibold" for="reviewBody">Detailed Review <span class="text-danger">*</span></label>
               <textarea name="review_text" id="reviewBody" rows="4" required class="form-control"
-                        placeholder="What specific features (AI UGC Studio, Multi-Network Ads, Verified Directory) have helped your business most?"><?= htmlspecialchars($existingReview['review_text'] ?? '') ?></textarea>
+                        placeholder="What specific features (AI-assisted copywriting, multi-network ads, or the verified directory) have helped your business most?"><?= htmlspecialchars($existingReview['review_text'] ?? '') ?></textarea>
             </div>
 
             <div class="d-flex align-items-center gap-3 flex-wrap">

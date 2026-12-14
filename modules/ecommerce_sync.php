@@ -224,8 +224,8 @@ class EcommerceSyncEngine
     }
 
     /**
-     * Generate 1-Click Campaign Auto-Pack for a Product
-     * (3 AI UGC Images + 3 Copy Variations + 14-Day Posting Schedule)
+     * Build a draft campaign pack from imported product data.
+     * Images are existing store assets; copy and calendar entries are templates.
      */
     public static function generateAutoPack(int $userId, int $productId): array
     {
@@ -237,32 +237,36 @@ class EcommerceSyncEngine
         $pName = $product['product_title'];
         $pPrice = price_fmt((float)$product['price']);
 
-        // 1. 3 AI UGC Images
-        $ugcImages = [
-            ['title' => 'Handheld Product Showcase', 'url' => $product['image_url'] ?: 'assets/images/thumbs/about-five-img1.png', 'badge' => 'TOP RATED ⭐'],
-            ['title' => 'Lifestyle Daily Use', 'url' => 'assets/images/thumbs/blog-details-img1.png', 'badge' => '50% OFF FLASH SALE'],
-            ['title' => 'Creator Unboxing Aesthetic', 'url' => 'assets/images/thumbs/team-details-img3.png', 'badge' => 'VERIFIED BUYER']
-        ];
+        $ugcImages = [];
+        $productImage = trim((string)($product['image_url'] ?? ''));
+        if ($productImage !== '') {
+            $ugcImages[] = [
+                'title' => 'Imported product image',
+                'url' => $productImage,
+                'badge' => 'From connected store',
+            ];
+        }
 
-        // 2. 3 Psychological Copy Angles
+        // 2. Three editable copy templates. Avoid asserting unverified claims,
+        // discounts, inventory, reviews, guarantees, or product outcomes.
         $copyVariations = [
             [
-                'angle' => 'Pain-Point & Instant Relief',
-                'headline' => "Finally, {$pName} that actually delivers real results.",
-                'primary_text' => "Stop wasting money on subpar alternatives. Get guaranteed results with {$pName} for just {$pPrice}.",
-                'cta' => 'Shop Now with 30-Day Money Back Guarantee'
+                'angle' => 'Product introduction',
+                'headline' => "Meet {$pName}.",
+                'primary_text' => "Explore {$pName} for {$pPrice}. Visit our store for product details.",
+                'cta' => 'Learn More'
             ],
             [
-                'angle' => 'Benefit-Driven & Transformation',
-                'headline' => "Transform your daily routine with {$pName}.",
-                'primary_text' => "Over 500+ 5-star reviews can't be wrong. Experience the difference starting today for only {$pPrice}.",
-                'cta' => 'Claim Your 20% New Customer Discount'
+                'angle' => 'Product details',
+                'headline' => "A closer look at {$pName}.",
+                'primary_text' => "See the details and current price for {$pName} in our store.",
+                'cta' => 'View Product'
             ],
             [
-                'angle' => 'FOMO & Limited-Time Flash Sale',
-                'headline' => "⚡ FLASH SALE: {$pName} is 40% OFF this weekend only!",
-                'primary_text' => "High demand alert! Inventory is running low on {$pName}. Secure yours now before we sell out.",
-                'cta' => 'Order Now - Free Express Shipping Included'
+                'angle' => 'Store invitation',
+                'headline' => "Discover {$pName}.",
+                'primary_text' => "Find out whether {$pName} is right for you. Product information is available in our store.",
+                'cta' => 'Visit Store'
             ]
         ];
 
@@ -278,7 +282,7 @@ class EcommerceSyncEngine
                 'platform' => $plat,
                 'post_type' => $day % 3 === 0 ? 'video_reel' : 'carousel_image',
                 'caption' => "Day {$day} with {$pName}! Transform your routine today. Available now for {$pPrice} via link in bio! #{$product['product_handle']} #shopping #bestseller",
-                'status' => 'scheduled'
+                'status' => 'suggested'
             ];
         }
 

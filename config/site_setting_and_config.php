@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Site Configuration & Settings Loader
  * Adsbooster.net
  * 
- * Derives BASE_URL from the incoming request.
+ * Derives BASE_URL from an allow-listed request host.
  * Provides get_setting() and get_content() helpers with in-request static cache.
  */
 
@@ -28,8 +28,25 @@ if (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string)$_SERVER['H
 }
 $rawRequestIsHttps = ($protocol === 'https');
 // Production domain is always HTTPS
-$host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-$isProductionHost = (bool)preg_match('/^adsbooster\.net(:\d+)?$/i', $host);
+$rawHost = trim((string)($_SERVER['HTTP_HOST'] ?? ''));
+$hostName = '';
+$hostPort = null;
+if (preg_match('/^(?:\[([0-9a-f:]+)\]|([a-z0-9.-]+))(?::([0-9]{1,5}))?$/i', $rawHost, $hostParts)) {
+    $hostName = strtolower($hostParts[1] !== '' ? $hostParts[1] : $hostParts[2]);
+    $hostPort = isset($hostParts[3]) && $hostParts[3] !== '' ? (int)$hostParts[3] : null;
+}
+
+$configuredHosts = getenv('ADSBOOSTER_ALLOWED_HOSTS');
+$allowedHosts = $configuredHosts !== false && trim($configuredHosts) !== ''
+    ? array_map(static fn(string $allowedHost): string => strtolower(trim($allowedHost)), explode(',', $configuredHosts))
+    : ['adsbooster.net', 'www.adsbooster.net', 'localhost', '127.0.0.1', '::1'];
+$validHost = $hostName !== ''
+    && in_array($hostName, $allowedHosts, true)
+    && ($hostPort === null || ($hostPort >= 1 && $hostPort <= 65535));
+$isProductionHost = $validHost && in_array($hostName, ['adsbooster.net', 'www.adsbooster.net'], true);
+$host = $validHost
+    ? $hostName . (!$isProductionHost && $hostPort !== null ? ':' . $hostPort : '')
+    : 'adsbooster.net';
 if ($isProductionHost) {
     $protocol = 'https';
 }

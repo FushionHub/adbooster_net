@@ -32,16 +32,26 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'claim_bounty') {
-        EscrowBountyEngine::claimBounty($userId, $bountyId);
-        set_flash('success', 'You have claimed this bounty! Please submit your video draft before the deadline.');
+        if (EscrowBountyEngine::claimBounty($userId, $bountyId)) {
+            set_flash('success', 'You have claimed this bounty! Please submit your video draft before the deadline.');
+        } else {
+            set_flash('error', 'This bounty is no longer available to claim.');
+        }
         redirect(url('bounty-details', ['id' => $bountyId]));
     }
 
     if ($action === 'submit_draft') {
         $videoUrl = trim($_POST['video_url'] ?? '');
         $notes = trim($_POST['submission_notes'] ?? '');
-        $subRes = EscrowBountyEngine::submitDraft($userId, $bountyId, $videoUrl, $notes);
-        set_flash('success', "Draft submitted! AI Quality & Compliance Score: {$subRes['score']}% (Passed).");
+        try {
+            EscrowBountyEngine::submitDraft($userId, $bountyId, $videoUrl, $notes);
+            set_flash('success', 'Draft submitted. It is awaiting review by the brand.');
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            set_flash('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            error_log('Bounty draft submission failed: ' . $e->getMessage());
+            set_flash('error', 'Could not submit the draft. Please try again.');
+        }
         redirect(url('bounty-details', ['id' => $bountyId]));
     }
 
@@ -49,16 +59,32 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $subId = (int)($_POST['submission_id'] ?? 0);
         try {
             $rel = EscrowBountyEngine::approveAndReleaseEscrow($userId, $bountyId, $subId);
-            set_flash('success', "Escrow funds of \${$rel['bounty_amount']} released! Platform fee deducted: \${$rel['platform_fee']}. Creator received \${$rel['payout_to_creator']}.");
-        } catch (Exception $e) {
+            set_flash(
+                'success',
+                'Escrow of ' . price_fmt((float)$rel['bounty_amount'])
+                . ' released. Platform fee: ' . price_fmt((float)$rel['platform_fee'])
+                . '; creator received ' . price_ngn_fmt(credit_units_to_ngn((float)$rel['payout_to_creator']))
+                . ' in ad credits.'
+            );
+        } catch (\DomainException $e) {
             set_flash('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            error_log('Bounty escrow release failed: ' . $e->getMessage());
+            set_flash('error', 'Could not approve the submission. Please try again.');
         }
         redirect(url('bounty-details', ['id' => $bountyId]));
     }
 }
 
 // Fetch submissions
-$submissions = db()->fetchAll("SELECT s.*, u.full_name as creator_name FROM creator_bounty_submissions s JOIN users u ON s.creator_user_id = u.id WHERE s.bounty_id = ? ORDER BY s.id DESC", [$bountyId]);
+$submissions = db()->fetchAll(
+    "SELECT s.*, u.full_name as creator_name
+     FROM creator_bounty_submissions s
+     JOIN users u ON s.creator_user_id = u.id
+     WHERE s.bounty_id = ? AND (s.creator_user_id = ? OR ? = 1)
+     ORDER BY s.id DESC",
+    [$bountyId, $userId, $isBrandOwner ? 1 : 0]
+);
 
 require_once __DIR__ . '/includes/app_header.php';
 ?>
@@ -111,6 +137,7 @@ require_once __DIR__ . '/includes/app_header.php';
           <?php else: ?>
             <?php foreach ($submissions as $sub): 
               $report = json_decode($sub['ai_compliance_report'] ?? '{}', true);
+              $checks = is_array($report['checks'] ?? null) ? $report['checks'] : [];
             ?>
             <div class="p-3 rounded-3 bg-dark border border-secondary border-opacity-25 mb-3">
               <div class="d-flex justify-content-between align-items-start mb-2">
@@ -119,8 +146,8 @@ require_once __DIR__ . '/includes/app_header.php';
                   <small class="text-secondary"><?= dt($sub['submitted_at'], 'M d, Y H:i') ?></small>
                 </div>
                 <div class="d-flex align-items-center gap-2">
-                  <span class="badge bg-success-subtle text-success fw-bold">
-                    <i class="ph ph-sparkle me-1"></i> AI Compliance: <?= (int)$sub['ai_compliance_score'] ?>%
+                  <span class="badge bg-info-subtle text-info fw-bold">
+                    <i class="ph ph-eye me-1"></i> Manual review required
                   </span>
                   <span class="badge <?= $sub['review_status'] === 'approved' ? 'bg-success' : 'bg-warning text-dark' ?>">
                     <?= strtoupper(e($sub['review_status'])) ?>
@@ -128,12 +155,12 @@ require_once __DIR__ . '/includes/app_header.php';
                 </div>
               </div>
 
-              <!-- AI Compliance Audit Details -->
+              <!-- Submission details; media is not automatically inspected. -->
               <div class="row g-2 mb-3 small">
-                <?php foreach ($report as $rKey => $rVal): ?>
+                <?php foreach ($checks as $rKey => $rVal): ?>
                 <div class="col-sm-6">
                   <span class="text-secondary"><?= ucwords(str_replace('_', ' ', $rKey)) ?>:</span>
-                  <strong class="text-info"><?= e($rVal) ?></strong>
+                  <strong class="text-info"><?= e(is_bool($rVal) ? ($rVal ? 'Yes' : 'No') : (is_scalar($rVal) ? (string)$rVal : 'Not available')) ?></strong>
                 </div>
                 <?php endforeach; ?>
               </div>
@@ -192,14 +219,14 @@ require_once __DIR__ . '/includes/app_header.php';
             <input type="hidden" name="action" value="submit_draft">
             <div class="mb-3">
               <label class="form-label small text-secondary">Video URL (or Cloud Link)</label>
-              <input type="url" name="video_url" class="form-control" placeholder="https://..." value="https://adsbooster.net/uploads/draft_demo.mp4" required>
+              <input type="url" name="video_url" class="form-control" placeholder="https://..." required>
             </div>
             <div class="mb-3">
               <label class="form-label small text-secondary">Submission Notes</label>
               <textarea name="submission_notes" rows="2" class="form-control" placeholder="Explain your hook and delivery..."></textarea>
             </div>
             <button type="submit" class="btn btn-primary w-100 fw-bold py-2">
-              <i class="ph ph-paper-plane-tilt me-1"></i> Run AI Compliance Scan & Submit
+              <i class="ph ph-paper-plane-tilt me-1"></i> Submit Draft for Brand Review
             </button>
           </form>
           <?php endif; ?>

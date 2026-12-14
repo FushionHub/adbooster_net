@@ -8,7 +8,7 @@ $currentUser = current_user();
 
 $chatUserId = (int)($_GET['user'] ?? 0);
 if ($chatUserId > 0 && $chatUserId === $userId) {
-    $chatUserId = 1;
+    $chatUserId = 0;
 }
 
 $blockedByMe = array_column(
@@ -780,7 +780,7 @@ require_once __DIR__ . '/includes/app_header.php';
             <?php if ($chatUser || $chatUserId === AI_BOT_ID): 
                 $isAIBot = ($chatUserId === AI_BOT_ID);
                 $displayName = $isAIBot ? 'Adsbooster AI Consultant' : htmlspecialchars($chatUser['full_name']);
-                $displayEmail = $isAIBot ? 'Multi-model Engine (Llama 3.3 &amp; Gemini)' : htmlspecialchars($chatUser['email']);
+                $displayEmail = $isAIBot ? 'Text-based AI Consultant' : htmlspecialchars($chatUser['email']);
             ?>
                 <!-- Header -->
                 <div class="chat-header-bar">

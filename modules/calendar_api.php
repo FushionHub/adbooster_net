@@ -8,9 +8,9 @@
  * the page never reloads:
  *
  *   schedule        — create a scheduled post (SocialPostEngine::createPost)
- *   publish_now     — publish an existing scheduled post immediately
- *                     (SocialPostEngine::publishScheduledRow), or create +
- *                     publish a brand-new post when post_id is absent
+ *   publish_now     — queue an existing scheduled post for immediate
+ *                     publishing, or create + queue a new post when post_id
+ *                     is absent
  *   cancel_post     — withdraw a scheduled post
  *   set_reminders   — choose how many reminders the user wants (0–5)
  *   add_note        — pin a sticky note to a calendar day
@@ -44,6 +44,7 @@ if (!csrf_verify()) {
 }
 
 require_once __DIR__ . '/social_post_engine.php';
+require_once __DIR__ . '/AsyncQueue.php';
 
 $userId = current_user_id();
 $action = (string)($_POST['action'] ?? '');
@@ -65,6 +66,40 @@ $fail = static function (string $message, int $code = 400): never {
     exit;
 };
 
+$storeMedia = static function () use ($fail): ?string {
+    if (!isset($_FILES['media']) || ($_FILES['media']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+
+    $ext = strtolower(pathinfo((string)($_FILES['media']['name'] ?? ''), PATHINFO_EXTENSION));
+    $allowed = [
+        'jpg' => ['image/jpeg'],
+        'jpeg' => ['image/jpeg'],
+        'png' => ['image/png'],
+        'gif' => ['image/gif'],
+        'webp' => ['image/webp'],
+        'mp4' => ['video/mp4'],
+        'mov' => ['video/quicktime'],
+    ];
+    if (!isset($allowed[$ext])) {
+        $fail('Unsupported media type.');
+    }
+    $uploadError = validate_upload(
+        $_FILES['media'],
+        array_keys($allowed),
+        array_merge(...array_values($allowed)),
+        50 * 1024 * 1024
+    );
+    if ($uploadError !== null) {
+        $fail($uploadError);
+    }
+    $stored = store_upload($_FILES['media'], 'uploads/posts/' . date('Y/m'), $ext);
+    if ($stored === null) {
+        $fail('Could not store the upload — try again.', 500);
+    }
+    return $stored;
+};
+
 try {
     switch ($action) {
         case 'schedule': {
@@ -81,20 +116,7 @@ try {
                 $fail('Pick a date and time.');
             }
 
-            $mediaUrl = null;
-            if (!empty($_FILES['media']['tmp_name']) && $_FILES['media']['error'] === UPLOAD_ERR_OK) {
-                $ext = strtolower(pathinfo($_FILES['media']['name'], PATHINFO_EXTENSION));
-                if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'mov'], true)) {
-                    $fail('Unsupported media type.');
-                }
-                $dir = ROOT_PATH . '/uploads/posts/' . date('Y/m');
-                if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
-                    $fail('Could not store the upload — try again.');
-                }
-                $name = bin2hex(random_bytes(12)) . '.' . $ext;
-                move_uploaded_file($_FILES['media']['tmp_name'], $dir . '/' . $name);
-                $mediaUrl = 'uploads/posts/' . date('Y/m') . '/' . $name;
-            }
+            $mediaUrl = $storeMedia();
 
             $postId = SocialPostEngine::createPost($userId, $platform, $caption, $mediaUrl, $mediaType, $scheduledAt);
             db()->update('scheduled_posts', ['reminder_count' => $reminderCount], 'id = ? AND user_id = ?', [$postId, $userId]);
@@ -111,20 +133,56 @@ try {
             $postId = (int)$in('post_id');
 
             if ($postId > 0) {
-                // Publish an existing scheduled row immediately.
+                // Queue an existing scheduled row for immediate publishing.
                 $own = db()->fetchOne(
-                    "SELECT id FROM scheduled_posts WHERE id = ? AND user_id = ?",
+                    "SELECT id, status FROM scheduled_posts WHERE id = ? AND user_id = ?",
                     [$postId, $userId]
                 );
                 if (!$own) {
                     $fail('That post does not belong to you.', 404);
                 }
-                $res = SocialPostEngine::publishScheduledRow($postId, true);
-                if (!empty($res['success'])) {
-                    echo json_encode(['success' => true, 'message' => 'Publishing now — the dispatch worker is sending it to ' . ucfirst($in('platform') ?: 'your channel') . '.']);
-                } else {
-                    echo json_encode(['success' => false, 'error' => (string)($res['error'] ?? 'Publish failed.')]);
+                if (!in_array((string)$own['status'], ['scheduled', 'failed'], true)) {
+                    $fail('Only scheduled or failed posts can be queued for immediate publishing.', 409);
                 }
+
+                db()->beginTransaction();
+                try {
+                    $now = date('Y-m-d H:i:s');
+                    $updated = db()->update(
+                        'scheduled_posts',
+                        ['status' => 'scheduled', 'scheduled_time' => $now, 'updated_at' => $now],
+                        'id = ? AND user_id = ? AND status IN (?, ?)',
+                        [$postId, $userId, 'scheduled', 'failed']
+                    );
+                    if ($updated !== 1) {
+                        throw new \RuntimeException('The post changed before it could be queued.');
+                    }
+                    $jobId = AsyncQueue::push(
+                        $userId,
+                        'bundle_publish_post',
+                        ['post_id' => $postId],
+                        $now,
+                        'post:' . $postId
+                    );
+                    if ($jobId <= 0) {
+                        throw new \RuntimeException('The publish job could not be queued.');
+                    }
+                    AsyncQueue::rescheduleSubject('bundle_publish_post', 'post:' . $postId, $now);
+                    db()->commit();
+                } catch (\Throwable $e) {
+                    if (db()->inTransaction()) {
+                        db()->rollBack();
+                    }
+                    throw $e;
+                }
+
+                http_response_code(202);
+                echo json_encode([
+                    'success' => true,
+                    'post_id' => $postId,
+                    'job_id' => $jobId,
+                    'message' => 'Queued for immediate publishing. The background worker will dispatch it.',
+                ]);
                 exit;
             }
 
@@ -136,18 +194,7 @@ try {
                 $fail('Write a caption first.');
             }
 
-            $mediaUrl = null;
-            if (!empty($_FILES['media']['tmp_name']) && $_FILES['media']['error'] === UPLOAD_ERR_OK) {
-                $ext = strtolower(pathinfo($_FILES['media']['name'], PATHINFO_EXTENSION));
-                if (in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'mov'], true)) {
-                    $dir = ROOT_PATH . '/uploads/posts/' . date('Y/m');
-                    if (is_dir($dir) || @mkdir($dir, 0755, true) || is_dir($dir)) {
-                        $name = bin2hex(random_bytes(12)) . '.' . $ext;
-                        move_uploaded_file($_FILES['media']['tmp_name'], $dir . '/' . $name);
-                        $mediaUrl = 'uploads/posts/' . date('Y/m') . '/' . $name;
-                    }
-                }
-            }
+            $mediaUrl = $storeMedia();
 
             $res = SocialPostEngine::publishLive($userId, $platform, $caption, $mediaUrl, $mediaType);
             if (!empty($res['success'])) {
