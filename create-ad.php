@@ -16,15 +16,18 @@ $errors = [];
 $success = [];
 
 // Connected ad accounts via Zernio Gateway
-$connections = db()->fetchAll("SELECT * FROM connected_accounts WHERE user_id = ? AND gateway_provider = 'zernio' AND status = 'connected'", [$userId]);
+$connections = db()->fetchAll("SELECT * FROM connected_accounts WHERE user_id = ? AND gateway_provider = 'zernio' AND account_type = 'ad_account' AND status = 'connected'", [$userId]);
 $connectedPlatforms = array_map(fn($r) => strtolower((string)$r['platform_name']), $connections);
 
 // Ad platforms managed exclusively via Zernio Ad Engine
 $dispatchPlatforms = [
-    'meta'     => ['label' => 'Meta (FB & IG)',   'icon' => 'ph-facebook-logo', 'color' => '#1877F2'],
-    'tiktok'   => ['label' => 'TikTok Ads',       'icon' => 'ph-tiktok-logo',   'color' => '#00f2fe'],
-    'google'   => ['label' => 'Google Ads / PMax','icon' => 'ph-google-logo',   'color' => '#4285F4'],
-    'linkedin' => ['label' => 'LinkedIn Ads',   'icon' => 'ph-linkedin-logo', 'color' => '#0a66c2'],
+    'meta' => ['label' => 'Meta (FB & IG)', 'icon' => 'ph-facebook-logo', 'color' => '#1877F2'],
+    'tiktok' => ['label' => 'TikTok Ads', 'icon' => 'ph-tiktok-logo', 'color' => '#00f2fe'],
+    'google' => ['label' => 'Google Ads / PMax', 'icon' => 'ph-google-logo', 'color' => '#4285F4'],
+    'linkedin' => ['label' => 'LinkedIn Ads', 'icon' => 'ph-linkedin-logo', 'color' => '#0a66c2'],
+    'snapchat' => ['label' => 'Snapchat Ads', 'icon' => 'ph-ghost', 'color' => '#FFFC00'],
+    'microsoft_ads' => ['label' => 'Microsoft Ads', 'icon' => 'ph-windows-logo', 'color' => '#00A4EF'],
+    'whatsapp' => ['label' => 'WhatsApp Click-to-WhatsApp', 'icon' => 'ph-whatsapp-logo', 'color' => '#25D366'],
 ];
 
 // ── AJAX: AI ad copywriter (Groq LPU, 1 credit) ──
@@ -116,6 +119,7 @@ $old = [
     'headline'        => trim($_GET['headline'] ?? 'Scale Your Business Faster with Adsbooster'),
     'primary_text'    => trim($_GET['primary_text'] ?? ($_GET['text'] ?? 'Launch high-performing ad campaigns across Meta, TikTok, and Google Ads from one unified dashboard.')),
     'destination_url' => trim($_GET['destination_url'] ?? ($_GET['url'] ?? 'https://adsbooster.net')),
+    'wa_message_template_id' => '',
     'media_url'       => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? '')),
     'media_type'      => 'image',
     'media_thumb'     => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? ''))
@@ -143,6 +147,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $old['headline']        = trim($_POST['headline'] ?? '');
         $old['primary_text']    = trim($_POST['primary_text'] ?? '');
         $old['destination_url'] = trim($_POST['destination_url'] ?? '');
+        $templateInput = $_POST['wa_message_template_id'] ?? '';
+        if (!is_scalar($templateInput)) {
+            $errors[] = 'The WhatsApp message template ID must be text.';
+            $templateInput = '';
+        }
+        $old['wa_message_template_id'] = trim((string)$templateInput);
         $old['media_url']       = trim($_POST['existing_media_url'] ?? '');
         $old['media_type']      = trim($_POST['selected_media_type'] ?? 'image');
 
@@ -154,7 +164,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $validDispatch = array_keys($dispatchPlatforms);
         $reqPlatforms  = array_values(array_intersect($reqPlatforms, $validDispatch));
 
-        if (count($reqPlatforms) === 0) $errors[] = 'Select at least one publishing network (Meta, TikTok, Google Ads, LinkedIn, Pinterest).';
+        if (count($reqPlatforms) === 0) $errors[] = 'Select one connected advertising network.';
+        if (count($reqPlatforms) > 1) $errors[] = 'Choose one network per campaign. Create separate campaigns for additional networks.';
         if ($old['campaign_name'] === '') $errors[] = 'Campaign name is required.';
         if ($old['objective'] === '') $errors[] = 'Please select an objective.';
         if (!is_numeric($old['budget_amount']) || (float)$old['budget_amount'] <= 0) $errors[] = 'Please enter a valid budget amount.';
@@ -171,6 +182,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($old['headline'] === '') $errors[] = 'Headline is required.';
         if ($old['primary_text'] === '') $errors[] = 'Primary text is required.';
         if (!filter_var($old['destination_url'], FILTER_VALIDATE_URL)) $errors[] = 'Please enter a valid destination URL.';
+        if (strlen($old['wa_message_template_id']) > 255) {
+            $errors[] = 'The WhatsApp message template ID must be 255 characters or fewer.';
+        }
+
+        $selectedPlatform = $reqPlatforms[0] ?? '';
+        $accountPlatformNames = match ($selectedPlatform) {
+            'meta', 'whatsapp' => ['meta', 'facebook', 'instagram'],
+            'tiktok' => ['tiktok'],
+            'google' => ['google', 'google_ads'],
+            'linkedin' => ['linkedin'],
+            'snapchat' => ['snapchat'],
+            'microsoft_ads' => ['microsoft_ads', 'microsoftads'],
+            default => [],
+        };
+        $campaignAccount = null;
+        foreach ($connections as $connection) {
+            if (in_array(strtolower((string)$connection['platform_name']), $accountPlatformNames, true)) {
+                $campaignAccount = $connection;
+                break;
+            }
+        }
+        if ($selectedPlatform !== '' && $campaignAccount === null) {
+            $errors[] = $selectedPlatform === 'whatsapp'
+                ? 'Connect a verified Meta ad account before launching Click-to-WhatsApp ads.'
+                : 'Connect a verified ' . ($dispatchPlatforms[$selectedPlatform]['label'] ?? $selectedPlatform) . ' ad account before launching.';
+        }
 
         // Budget is entered and stored in ₦ — the platform currency is NGN
         // end-to-end (the ad gateway receives its own currency only at
@@ -222,6 +259,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
+                if (in_array('whatsapp', $reqPlatforms, true) && empty($creativePath)) {
+                    $errors[] = 'Click-to-WhatsApp ads require an uploaded image or video creative.';
+                }
+
                 if (empty($errors)) {
                     try {
                         db()->query("BEGIN");
@@ -259,6 +300,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             null,
                             $estimatedCost
                         ));
+                        if (($reqPlatforms[0] ?? '') === 'whatsapp' && $old['wa_message_template_id'] !== '') {
+                            $targetingSpec['wa_message_template_id'] = $old['wa_message_template_id'];
+                        }
                         // The exact wallet debit for THIS campaign (₦) — the
                         // launch worker refunds it (once) if the ad network
                         // permanently rejects the launch.
@@ -303,7 +347,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         // whole thing rolls back, so no money is ever taken for
                         // a campaign that could not be queued (and no job exists
                         // that would launch it later).
-                        $adAccountId = !empty($connections[0]['external_account_id']) ? $connections[0]['external_account_id'] : ('zern_act_' . $userId);
+                        $adAccountId = (string)($campaignAccount['external_account_id'] ?? '');
                         if (!class_exists('AsyncQueue')) {
                             require_once __DIR__ . '/modules/AsyncQueue.php';
                         }
@@ -430,22 +474,27 @@ require_once __DIR__ . '/includes/app_header.php';
                         <label class="form-label fw-bold text-white mb-2" style="font-size:14px;">1. Advertising Networks <span style="font-weight:500;color:var(--blue);font-size:12px;">(managed &amp; orchestrated via Zernio Ad Engine)</span></label>
                         <div style="display:flex;flex-wrap:wrap;gap:10px;">
                             <?php foreach ($dispatchPlatforms as $pId => $pInfo):
-                                $isConnected = in_array($pId, $connectedPlatforms, true);
+                                $accountPlatformNames = $pId === 'whatsapp'
+                                    ? ['meta', 'facebook', 'instagram']
+                                    : ($pId === 'google' ? ['google', 'google_ads'] : ($pId === 'microsoft_ads' ? ['microsoft_ads', 'microsoftads'] : [$pId]));
+                                $isConnected = count(array_intersect($accountPlatformNames, $connectedPlatforms)) > 0;
+                                $connectPlatform = $pId === 'whatsapp' ? 'meta' : $pId;
+                                $connectLabel = $pId === 'whatsapp' ? 'Connect Meta account' : '(Connect)';
                             ?>
                             <label class="ad-net-chip" data-net="<?= e($pId) ?>" style="display:flex;align-items:center;gap:8px;padding:11px 14px;border-radius:12px;cursor:pointer;border:1px solid rgba(255,255,255,0.10);background:var(--bg, #0e0e10);transition:all 0.2s;user-select:none;">
-                                <input type="checkbox" name="platforms[]" value="<?= e($pId) ?>" <?= in_array($pId, ['meta','tiktok']) ? 'checked' : '' ?> style="display:none;" onchange="toggleNetChip(this)">
+                                <input type="checkbox" name="platforms[]" value="<?= e($pId) ?>" <?= $pId === 'meta' ? 'checked' : '' ?> style="display:none;" onchange="toggleNetChip(this)">
                                 <i class="ph <?= $pInfo['icon'] ?>" style="font-size:19px;color:<?= $pInfo['color'] ?>;"></i>
                                 <span style="color:#fff;font-weight:600;font-size:12.5px;"><?= e($pInfo['label']) ?></span>
                                 <?php if ($isConnected): ?>
                                     <span class="badge bg-success bg-opacity-25 text-success font-size-10 px-2 py-1 rounded-pill">Zernio Linked</span>
                                 <?php else: ?>
-                                    <a href="<?= e(url('dashboard')) ?>?action=connect_zernio&platform=<?= e($pId) ?>" onclick="event.stopPropagation();" class="font-size-10 text-decoration-none" style="color:var(--blue);" title="Connect ad account via Zernio">(Connect)</a>
+                                    <a href="<?= e(url('dashboard')) ?>?action=connect_zernio&platform=<?= e($connectPlatform) ?>" onclick="event.stopPropagation();" class="font-size-10 text-decoration-none" style="color:var(--blue);" title="Connect ad account via Zernio"><?= e($connectLabel) ?></a>
                                 <?php endif; ?>
                             </label>
                             <?php endforeach; ?>
                         </div>
                         <div style="font-size:11.5px;color:var(--fg3);margin-top:8px;">
-                            <i class="ph-bold ph-shield-check text-info me-1"></i> Paid campaigns are created, scaled, and monitored exclusively through the unified Zernio Gateway.
+                            <i class="ph-bold ph-shield-check text-info me-1"></i> Choose one network per campaign. WhatsApp ads use Zernio's Meta Click-to-WhatsApp endpoint and require a connected Meta account.
                         </div>
                     </div>
 
@@ -559,6 +608,11 @@ require_once __DIR__ . '/includes/app_header.php';
                     <div style="margin-bottom:24px;">
                         <label for="destination_url" class="form-label" style="font-weight:700;color:#fff;font-size:13px;">Destination Landing Page URL</label>
                         <input type="url" id="destination_url" name="destination_url" class="form-control" value="<?= e($old['destination_url']) ?>" required placeholder="https://yourwebsite.com/offer" oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                    </div>
+
+                    <div style="margin-bottom:24px;">
+                        <label for="wa_message_template_id" class="form-label" style="font-weight:700;color:#fff;font-size:13px;">WhatsApp Message Template ID <span class="text-white-50">(optional)</span></label>
+                        <input type="text" id="wa_message_template_id" name="wa_message_template_id" maxlength="255" class="form-control" value="<?= e($old['wa_message_template_id']) ?>" placeholder="Only needed when your WhatsApp ad uses a message template" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
                     </div>
 
                     <!-- Creative Media Selector (direct upload) -->

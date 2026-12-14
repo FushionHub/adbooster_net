@@ -106,9 +106,27 @@ function handleCreateCampaign(int $userId): void
         }
     }
 
-    $validTypes = ['meta', 'instagram', 'tiktok', 'google_ads', 'snapchat', 'combo_pack'];
+    $validTypes = ['meta', 'instagram', 'tiktok', 'google_ads', 'linkedin', 'pinterest', 'snapchat', 'microsoft_ads', 'whatsapp', 'combo_pack'];
     if (!in_array($body['campaign_type'], $validTypes, true)) {
         jsonResponse(400, ['success' => false, 'error' => 'Invalid campaign type. Valid: ' . implode(', ', $validTypes)]);
+    }
+    if ($body['campaign_type'] === 'combo_pack') {
+        jsonResponse(400, ['success' => false, 'error' => 'Multi-network campaigns are not supported by this endpoint yet. Create one campaign per connected ad account.']);
+    }
+    if ($body['campaign_type'] === 'whatsapp' && trim((string)($body['creative_media_url'] ?? '')) === '') {
+        jsonResponse(400, ['success' => false, 'error' => 'Click-to-WhatsApp campaigns require an image or video creative.']);
+    }
+    $templateValue = $body['wa_message_template_id'] ?? (
+        is_array($body['targeting_spec'] ?? null)
+            ? ($body['targeting_spec']['wa_message_template_id'] ?? '')
+            : ''
+    );
+    if (!is_scalar($templateValue)) {
+        jsonResponse(400, ['success' => false, 'error' => 'wa_message_template_id must be text.']);
+    }
+    $waMessageTemplateId = trim((string)$templateValue);
+    if ($waMessageTemplateId !== '' && strlen($waMessageTemplateId) > 255) {
+        jsonResponse(400, ['success' => false, 'error' => 'wa_message_template_id must be 255 characters or fewer.']);
     }
 
     $budgetType = (string)($body['budget_type'] ?? 'daily');
@@ -156,6 +174,30 @@ function handleCreateCampaign(int $userId): void
         jsonResponse(402, ['success' => false, 'error' => 'Insufficient ad credits. This campaign commits '
             . price_ngn_fmt($committedNgn) . ' but the wallet holds ' . price_ngn_fmt($balance)
             . '. Top up the wallet before creating it.', 'required_ngn' => $committedNgn, 'balance_ngn' => $balance]);
+    }
+
+    $accountPlatforms = match ($body['campaign_type']) {
+        'meta', 'instagram', 'whatsapp' => ['meta', 'facebook', 'instagram'],
+        'tiktok' => ['tiktok'],
+        'google_ads' => ['google', 'google_ads'],
+        'linkedin' => ['linkedin'],
+        'pinterest' => ['pinterest'],
+        'snapchat' => ['snapchat'],
+        'microsoft_ads' => ['microsoft_ads', 'microsoftads'],
+        default => [],
+    };
+    $accountPlaceholders = implode(', ', array_fill(0, count($accountPlatforms), '?'));
+    $adAccount = db()->fetchOne(
+        "SELECT external_account_id FROM connected_accounts
+          WHERE user_id = ? AND gateway_provider = 'zernio'
+            AND account_type = 'ad_account' AND status = 'connected'
+            AND platform_name IN ({$accountPlaceholders})
+          ORDER BY id DESC LIMIT 1",
+        array_merge([$userId], $accountPlatforms)
+    );
+    $adAccountId = trim((string)($adAccount['external_account_id'] ?? ''));
+    if ($adAccountId === '') {
+        jsonResponse(409, ['success' => false, 'error' => 'Connect a verified ad account for this campaign type before launching. No campaign or wallet debit was created.']);
     }
 
     $campaignId = 0;
@@ -213,18 +255,13 @@ function handleCreateCampaign(int $userId): void
             'instagram'  => ['meta'],
             'tiktok'     => ['tiktok'],
             'google_ads' => ['google'],
+            'linkedin'   => ['linkedin'],
+            'pinterest'  => ['pinterest'],
             'snapchat'   => ['snapchat'],
-            'combo_pack' => ['meta', 'tiktok', 'google', 'snapchat'],
+            'microsoft_ads' => ['microsoft_ads'],
+            'whatsapp'   => ['whatsapp'],
         ];
         $zPlatforms = $platformRoutes[$body['campaign_type']] ?? ['meta'];
-
-        $adAccount = db()->fetchOne(
-            "SELECT external_account_id FROM connected_accounts
-             WHERE user_id = ? AND gateway_provider = 'zernio' AND account_type = 'ad_account' AND status = 'connected'
-             ORDER BY id DESC LIMIT 1",
-            [$userId]
-        );
-        $adAccountId = !empty($adAccount['external_account_id']) ? (string)$adAccount['external_account_id'] : 'zern_act_' . $userId;
 
         // Persist routing telemetry now; Zernio's campaign id is recorded by
         // the worker exclusively from the confirmed gateway answer. The launch
@@ -235,6 +272,9 @@ function handleCreateCampaign(int $userId): void
         $spec['zernio_ad_account_id'] = $adAccountId;
         $spec['platforms']            = $zPlatforms;
         $spec['created_via']          = 'api_v1';
+        if ($body['campaign_type'] === 'whatsapp' && $waMessageTemplateId !== '') {
+            $spec['wa_message_template_id'] = $waMessageTemplateId;
+        }
         // One definition of the commitment + pacing record (shared with the
         // launcher, the edit page and the worker).
         $spec = array_merge($spec, RateSheet::commitmentSpec(

@@ -162,40 +162,59 @@ class ServerTrackingEngine
 
         $simulated = false;
 
-        // ── Destination 1: Meta (routing label = meta_pixel_id) ──
+        $eventTime = !empty($eventRow['created_at'])
+            ? strtotime((string)$eventRow['created_at'])
+            : false;
+        $eventTime = $eventTime !== false ? $eventTime : time();
+
+        // ── Destination 1: Meta ──
         if (!empty($pixel['meta_pixel_id'])) {
-            $res = ThirdPartyGateway::sendConversionEvent([
-                'network'          => 'meta',
-                'pixel_id'         => (string)$pixel['meta_pixel_id'],
-                'event'            => $eventName,
-                'event_id'         => $eventId,
-                'event_source_url' => $sourceUrl,
-                'user_data'        => array_filter($userData, static fn ($v) => $v !== null && $v !== ''),
-                'custom_data'      => $customData,
-                'test_event_code'  => (string)($pixel['meta_test_event_code'] ?? ''),
-            ]);
-            $status = self::deriveStatus($res, $simulated);
-            $result['meta'] = $status;
-            $result['simulated'] = $result['simulated'] || $status === 'simulated';
-            $log('[Worker] Meta destination routed via Zernio: ' . $status);
+            $accountId = self::resolveZernioAccountId((int)$pixel['user_id'], 'meta');
+            if ($accountId === '') {
+                $result['meta'] = 'error: no verified Zernio Meta account connected';
+            } else {
+                $res = ThirdPartyGateway::sendConversionEvent([
+                    'account_id'       => $accountId,
+                    'network'          => 'meta',
+                    'pixel_id'         => (string)$pixel['meta_pixel_id'],
+                    'event'            => $eventName,
+                    'event_time'       => $eventTime,
+                    'event_id'         => $eventId,
+                    'event_source_url' => $sourceUrl,
+                    'user_data'        => array_filter($userData, static fn ($v) => $v !== null && $v !== ''),
+                    'custom_data'      => $customData,
+                    'test_event_code'  => (string)($pixel['meta_test_event_code'] ?? ''),
+                ]);
+                $status = self::deriveStatus($res, $simulated);
+                $result['meta'] = $status;
+                $result['simulated'] = $result['simulated'] || $status === 'simulated';
+            }
+            $log('[Worker] Meta destination routed via Zernio: ' . $result['meta']);
         }
 
-        // ── Destination 2: TikTok (routing label = tiktok_pixel_id) ──
+        // ── Destination 2: TikTok ──
         if (!empty($pixel['tiktok_pixel_id'])) {
-            $res = ThirdPartyGateway::sendConversionEvent([
-                'network'          => 'tiktok',
-                'pixel_id'         => (string)$pixel['tiktok_pixel_id'],
-                'event'            => $eventName,
-                'event_id'         => $eventId,
-                'event_source_url' => $sourceUrl,
-                'user_data'        => array_filter($userData, static fn ($v) => $v !== null && $v !== ''),
-                'custom_data'      => $customData,
-                'test_event_code'  => (string)($pixel['tiktok_test_event_code'] ?? ''),
-            ]);
-            $status = self::deriveStatus($res, $simulated);
-            $result['tiktok'] = $status;
-            $result['simulated'] = $result['simulated'] || $status === 'simulated';
-            $log('[Worker] TikTok destination routed via Zernio: ' . $status);
+            $accountId = self::resolveZernioAccountId((int)$pixel['user_id'], 'tiktok');
+            if ($accountId === '') {
+                $result['tiktok'] = 'error: no verified Zernio TikTok account connected';
+            } else {
+                $res = ThirdPartyGateway::sendConversionEvent([
+                    'account_id'       => $accountId,
+                    'network'          => 'tiktok',
+                    'pixel_id'         => (string)$pixel['tiktok_pixel_id'],
+                    'event'            => $eventName,
+                    'event_time'       => $eventTime,
+                    'event_id'         => $eventId,
+                    'event_source_url' => $sourceUrl,
+                    'user_data'        => array_filter($userData, static fn ($v) => $v !== null && $v !== ''),
+                    'custom_data'      => $customData,
+                    'test_event_code'  => (string)($pixel['tiktok_test_event_code'] ?? ''),
+                ]);
+                $status = self::deriveStatus($res, $simulated);
+                $result['tiktok'] = $status;
+                $result['simulated'] = $result['simulated'] || $status === 'simulated';
+            }
+            $log('[Worker] TikTok destination routed via Zernio: ' . $result['tiktok']);
         }
 
         $result['ok'] = true;
@@ -209,6 +228,34 @@ class ServerTrackingEngine
         }
 
         return $result;
+    }
+
+    /**
+     * Resolve only an account recorded by this user's verified Zernio connect
+     * callback. Conversion routing never borrows another user's account.
+     */
+    private static function resolveZernioAccountId(int $userId, string $network): string
+    {
+        $platforms = match ($network) {
+            'meta' => ['meta', 'facebook', 'instagram'],
+            'tiktok' => ['tiktok'],
+            default => [],
+        };
+        if ($userId <= 0 || $platforms === []) {
+            return '';
+        }
+
+        $placeholders = implode(', ', array_fill(0, count($platforms), '?'));
+        $row = db()->fetchOne(
+            "SELECT external_account_id
+               FROM connected_accounts
+              WHERE user_id = ? AND gateway_provider = 'zernio'
+                AND account_type = 'ad_account' AND status = 'connected'
+                AND platform_name IN ({$placeholders})
+              ORDER BY id DESC LIMIT 1",
+            array_merge([$userId], $platforms)
+        );
+        return trim((string)($row['external_account_id'] ?? ''));
     }
 
     /**
