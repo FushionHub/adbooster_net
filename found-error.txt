@@ -1,0 +1,170 @@
+ADSBOOSTER CODEBASE AUDIT
+========================
+
+Scope
+-----
+This report records the high-confidence findings reviewed during the targeted
+audit and the fixes made in this work session. It is not a claim that every
+file in the repository received a line-by-line audit. The project is a
+framework-free PHP 8.3/MySQL monolith: root PHP files commonly combine request
+handling and rendered views; shared behavior lives in config/, includes/,
+modules/, api/v1/, and cron/.
+
+
+FIXES APPLIED
+-------------
+
+1. Social publishing no longer fabricates connected accounts
+   File: modules/social_post_engine.php
+   The former resolver returned synthetic bndl_<platform>_<user_id> IDs when
+   the user had no connected account. The resolver now requires an active
+   Bundle.social account owned by the user, matches Facebook and Instagram
+   separately, logs lookup failures, and fails publishing when no real account
+   can be verified.
+
+2. Calendar requests respect the asynchronous gateway boundary
+   File: modules/calendar_api.php
+   "Publish now" for an existing scheduled post previously ran publishing in
+   the web request. It now checks ownership and status, transactionally moves
+   the row to now, queues bundle_publish_post, and returns HTTP 202. Calendar
+   uploads now use validate_upload() and store_upload() with extension, MIME,
+   and size checks rather than a direct file move.
+
+3. Bounty escrow, claims, submissions, and payout are guarded
+   Files: modules/escrow_bounty_engine.php, create-bounty.php,
+   bounty-details.php, tests/Integration/EscrowBountyEngineTest.php
+   - Creating a bounty now rounds and validates the amount, debits the brand's
+     ad-credit wallet conditionally, and inserts the funded bounty in one
+     transaction. Insufficient balance cannot create an unfunded bounty.
+   - Claims are atomic, so only one creator can claim an open bounty.
+   - Draft submissions require an HTTPS URL, the claiming creator, and an
+     in-progress bounty; submission and bounty status updates are atomic.
+   - Approval is restricted to the owning brand, a submission for that bounty,
+     its claimed creator, and a pending review. Wallet credit, submission
+     approval, and bounty closure are performed in one transaction to prevent
+     duplicate payouts. Creator proceeds are credited as NGN ad credits, not
+     represented as a cash withdrawal.
+   - Error/success copy no longer claims an AI compliance score or claims
+     escrow was funded when creation failed.
+
+4. Bounty browse page no longer writes sample data on GET
+   File: bounties.php
+   Removed automatic insertion of sample bounty rows when a visitor opens an
+   empty table. Sample data belongs in an explicit seed/migration operation.
+
+5. Dating profile uploads use shared security helpers
+   File: dating-search.php
+   Replaced extension-only checks and direct move_uploaded_file() with
+   validate_upload() and store_upload(), including an image MIME allow-list
+   and a 5 MiB limit. Profile data is not saved when upload validation fails.
+
+6. Bounty submissions are not exposed to unrelated viewers
+   File: bounty-details.php
+   Submission/draft details are limited to the brand owner and the submitting
+   creator. Claim and submission error paths no longer report false success.
+
+7. E-commerce auto-pack no longer fabricates generated media or ad claims
+   Files: modules/ecommerce_sync.php, ecommerce-sync.php
+   The pack uses only an imported product image when present; it no longer
+   presents stock art as generated UGC or labels media with unverified social
+   proof, discounts, or inventory claims. Copy is neutral and editable.
+   Calendar entries are described as suggestions rather than posts already
+   scheduled. Product image URLs use media_url() so external store images are
+   not incorrectly prefixed with BASE_URL.
+
+8. Retired image/video generation and Gemini product claims were removed or
+   clarified in current first-party copy
+   Files: admin/settings.php, api-settings.php, api/v1/index.php,
+   config/apikeys.php, database/seed_pricing_plans.php, developer-docs.php,
+   faq.php, includes/seo_meta.php, llms-full.md, modules/email_service.php,
+   modules/status_monitor.php, terms.php, refund-policy.php, about.php,
+   project-details.php, reviews.php, team-details.php, SPONSOR.md, dmca.php
+   Current product messaging now describes text-based AI and advertiser-
+   supplied media. The SDK's optional integrations are distinct from
+   first-party media generation and should be documented as such.
+
+9. Home page no longer invents customer testimonials
+   File: index.php
+   Removed hard-coded testimonials and only render the "Verified Advertiser
+   Reviews" section when approved database reviews exist.
+
+10. Self-chat no longer silently opens a conversation with user 1
+    File: p2p-chat.php
+    Removed the remapping of a self-chat target to another user's ID.
+
+11. Host-derived BASE_URL is allow-listed
+    File: config/site_setting_and_config.php
+    HTTP_HOST is parsed and checked against ADSBOOSTER_ALLOWED_HOSTS (or the
+    built-in production and local-development host list). Unknown/malformed
+    hosts fall back to adsbooster.net; production hosts are forced to HTTPS.
+    Deployments using custom domains must configure the comma-separated
+    ADSBOOSTER_ALLOWED_HOSTS environment variable.
+
+
+REMAINING REVIEW / MAINTENANCE RECOMMENDATIONS
+----------------------------------------------
+
+- Migration source of truth is unclear. Document one canonical install and
+  upgrade chain covering database/adsbooster_complete.sql, dbfile.sql,
+  upgrade_live_to_v6.sql, backfill_missing_columns.sql, and
+  migrate_features.php. Back up before gateway migrations, especially
+  database/migrate_gateways.php, which rebuilds connected_accounts.
+- The repository checkout has no vendor/ directory. PHPUnit and PHPMailer
+  paths therefore cannot be verified until dependencies are installed.
+- Dating pairing/mutual-match writes should be backed by a unique database
+  constraint and a transaction to prevent duplicate/reversed pairs.
+- Bounty escrow currently uses the internal ad-credit ledger. Keep user-facing
+  and legal copy explicit that this is not segregated cash custody or a bank
+  withdrawal unless a real cash escrow and payout flow is implemented.
+- Review retry handling in modules/social_post_engine.php and
+  modules/AsyncQueue.php: failed posts may be reset/retried, while permanent
+  policy or missing-account failures should remain visibly actionable and
+  should not be retried pointlessly.
+- Keep AsyncQueue user_id/subject ownership invariants enforced for worker
+  lookups in modules/AsyncQueue.php. The worker is privileged, but payloads
+  should never be treated as proof of campaign or post ownership.
+- Public and app shells still contain substantial inline CSS/JavaScript
+  (includes/app_header.php, includes/app_footer.php), which complicates a
+  strict Content Security Policy. External CDN resources in
+  includes/app_header.php should be pinned or locally hosted with integrity
+  checks where practical.
+- Continue an accessibility pass for keyboard/focus behavior, dialogs,
+  icon-only controls, and dynamic live regions across assets/js/ and the
+  server-rendered page controllers.
+- The existing PHPUnit escrow suite needs to be run against a disposable
+  MySQL test database after restoring Composer dependencies. Verify both
+  supported PHP versions and run the project's gateway smoke scripts in an
+  environment with pdo_mysql enabled.
+
+
+STANDOUT ARCHITECTURE / FEATURES
+-------------------------------
+
+- Organic publishing uses Bundle.social while paid campaigns use Zernio through
+  modules/ThirdPartyGateway.php.
+- cron/queue_worker.php is CLI-only and owns asynchronous gateway execution.
+- OAuth callback state is signed, provider-bound, single-use, and time-limited.
+- Bundle.social teams are per-user; connected_accounts distinguishes organic
+  and paid account journeys.
+- Simulated gateway responses are guarded from being persisted as real
+  outcomes; campaign status reconciliation protects terminal local states.
+- Confirmed paid campaigns can enqueue organic cross-promotion without making
+  promotion failure undo the paid launch.
+- Shared escaping, CSRF, account ownership checks, admin guards, and upload
+  validation helpers provide reusable security boundaries.
+- The shared UI layer is loaded across public, authenticated, and admin
+  layouts and respects reduced-motion preferences.
+- Product areas span advertising, social publishing, text AI, commerce,
+  creator bounties, marketplace/community, chat, dating, developer APIs,
+  privacy, and administration.
+
+
+VERIFICATION
+------------
+
+- PHP syntax checks passed for all changed PHP files using the available PHP
+  8.5 CLI. PHP 8.3 and 8.4 binaries were not available in this environment.
+- git diff --check passed.
+- The escrow PHPUnit test could not run: vendor/autoload.php and PHPUnit are
+  absent, and this PHP runtime lacks the PDO MySQL driver. Run it after
+  restoring dependencies and a disposable MySQL test database are available.

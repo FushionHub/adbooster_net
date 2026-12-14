@@ -33,7 +33,7 @@ require_once __DIR__ . '/includes/header.php';
 
             <h3 class="h5 text-white fw-bold tw-mt-6 tw-mb-3">3. Before you file — important</h3>
             <div class="alert bg-warning bg-opacity-10 border border-warning border-opacity-25 text-warning rounded-3 tw-p-4 tw-mb-4">
-                <strong>AI-generated content is not automatically infringing.</strong> Material produced by our generative tools is synthesised from your own prompts. If your complaint concerns an AI-generated image or video, please explain precisely which protected element (for example a specific logo, photograph or distinctive character) is reproduced, so we can assess it quickly. Speculative or automated notices will be returned without action.
+                <strong>AI-generated content is not automatically infringing.</strong> If your complaint concerns AI-generated material uploaded or shared through the platform, please identify the specific protected work or element you believe is reproduced so we can assess it. Speculative or automated notices will be returned without action.
             </div>
             <p>
                 Knowingly making a material misrepresentation in a takedown notice — including claiming ownership of work you do not own — may expose you to liability for damages, including costs and legal fees. Please be certain before you file.

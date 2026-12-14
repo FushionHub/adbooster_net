@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $keyPrefix = substr($rawKey, 0, 10);
                 $scopes = $_POST['scopes'] ?? [];
                 if (!empty($_POST['is_master_key']) || empty($scopes)) {
-                    $scopes = ['read', 'write', 'ads', 'ai', 'social', 'directory', 'wallet', 'ugc', 'reviews'];
+                    $scopes = ['read', 'write', 'ads', 'ai', 'social', 'directory', 'wallet', 'reviews'];
                 }
                 db()->insert('api_keys', [
                     'user_id'    => $userId,
@@ -118,7 +118,7 @@ $remainingThisMin = max(0, 60 - $usedThisMin);
     <div class="page-header" style="margin-bottom:28px">
         <div>
             <h1 class="page-title">Developer Console &amp; Master API Keys</h1>
-            <p class="page-subtitle">Unified programmatic access to launch paid ads via Zernio, auto-publish across connected social networks via Bundle.social, generate AI UGC creatives, and subscribe to signed webhooks.</p>
+            <p class="page-subtitle">Unified programmatic access to launch paid ads via Zernio, publish to connected social networks via Bundle.social, use text-based AI tools, and subscribe to signed webhooks.</p>
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
             <a href="<?= url('developer-docs') ?>" class="btn-outline-dark" style="display:inline-flex;align-items:center;gap:8px;">
@@ -470,7 +470,7 @@ print_r($response);</pre>
                             </label>
                         </div>
                         <div style="font-size:12px;color:var(--fg2);margin-left:26px;margin-top:4px;">
-                            One single key for everything: Ads, Live Social Posting, AI UGC Studio, Directory, Reviews, Wallet, and Webhooks. Protected by sliding 60 req/min rate limit.
+                            One key for ads, social publishing, text-based AI, directory, reviews, wallet, and webhooks. Protected by a sliding 60 req/min rate limit.
                         </div>
                     </div>
 
@@ -490,7 +490,7 @@ print_r($response);</pre>
                         </div>
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" name="scopes[]" value="ai" id="scopeAi" checked>
-                            <label class="form-check-label" for="scopeAi" style="font-size:13px;color:#fff;"><b>ai / ugc</b> — Generate photorealistic UGC creatives</label>
+                            <label class="form-check-label" for="scopeAi" style="font-size:13px;color:#fff;"><b>ai</b> — Text-based copywriting and campaign assistance</label>
                         </div>
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" name="scopes[]" value="social" id="scopeSocial" checked>

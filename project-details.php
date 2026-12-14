@@ -117,15 +117,15 @@ $pageTitle = 'Project Details - Adsbooster.net'; require __DIR__ . '/includes/he
                             <div class="col-xl-8 col-lg-7 ps-xl-5">
                                 <div class="">
                                     <div class="">
-                                        <h2 class="h4 tw-mb-3 splitTextStyleOne">Scaling E-Commerce ROAS to 4.82x with AI UGC Creative Automation</h2>
+                                        <h2 class="h4 tw-mb-3 splitTextStyleOne">E-Commerce Campaign Management Across Ad Networks</h2>
                                         <p class="text-neutral-600">
-                                            Nova Luxe Global, a rapidly growing direct-to-consumer apparel and lifestyle brand, struggled with escalating customer acquisition costs on Meta and fragmented ad reporting across TikTok and Google Ads. By transitioning their entire growth stack to Adsbooster.net, they unified their multi-network media buying into a single dynamic budget pool with 24/7 autonomous campaign optimization.
+                                            An illustrative workflow for an e-commerce advertiser: organize supported paid campaigns, connect organic social accounts, and review conversion activity from one platform. This example does not report customer results or guarantee campaign performance.
                                         </p>
                                     </div>
                                     <div class="tw-mt-705">
                                         <h2 class="h5 tw-mb-3 splitTextStyleOne">Campaign Objectives &amp; Strategy</h2>
                                         <p class="text-neutral-600">
-                                            The primary goal was eliminating creative fatigue by continuously deploying high-converting TikTok and Reels UGC video scripts generated through the Adsbooster AI Creative Studio. By combining Broad Advantage+ audiences with real-time conversion tracking, our algorithmic Doctor reallocated underperforming ad spend into winning ad sets in real time.
+                                            The campaign workflow combines advertiser-provided creative with paid campaign management and conversion tracking. Advertisers can draft copy with text-based AI tools and upload their own images or videos for use in campaigns.
                                         </p>
                                         <div class="tw-mt-13">
                                             <div class="row gy-2">
@@ -135,7 +135,7 @@ $pageTitle = 'Project Details - Adsbooster.net'; require __DIR__ . '/includes/he
                                                             class="tw-w-4 tw-h-4 bg-main-600 text-white tw-text-xs d-flex justify-content-center align-items-center rounded-circle">
                                                             <i class="ph-bold ph-check"></i>
                                                         </span>
-                                                        <p class="text-neutral-500">4.82x Blended Return on Ad Spend (ROAS)</p>
+                                                        <p class="text-neutral-500">Manage supported paid advertising campaigns</p>
                                                     </div>
                                                 </div>
                                                 <div class="col-sm-6">
@@ -144,7 +144,7 @@ $pageTitle = 'Project Details - Adsbooster.net'; require __DIR__ . '/includes/he
                                                             class="tw-w-4 tw-h-4 bg-main-600 text-white tw-text-xs d-flex justify-content-center align-items-center rounded-circle">
                                                             <i class="ph-bold ph-check"></i>
                                                         </span>
-                                                        <p class="text-neutral-500">38% Reduction in Customer Acquisition Cost</p>
+                                                        <p class="text-neutral-500">Attach advertiser-provided creative media</p>
                                                     </div>
                                                 </div>
                                                 <div class="col-sm-6">
@@ -153,7 +153,7 @@ $pageTitle = 'Project Details - Adsbooster.net'; require __DIR__ . '/includes/he
                                                             class="tw-w-4 tw-h-4 bg-main-600 text-white tw-text-xs d-flex justify-content-center align-items-center rounded-circle">
                                                             <i class="ph-bold ph-check"></i>
                                                         </span>
-                                                        <p class="text-neutral-500">55+ Multi-Scene UGC Video Scripts Tested</p>
+                                                        <p class="text-neutral-500">Draft campaign copy with text-based AI tools</p>
                                                     </div>
                                                 </div>
                                                 <div class="col-sm-6">
@@ -162,7 +162,7 @@ $pageTitle = 'Project Details - Adsbooster.net'; require __DIR__ . '/includes/he
                                                             class="tw-w-4 tw-h-4 bg-main-600 text-white tw-text-xs d-flex justify-content-center align-items-center rounded-circle">
                                                             <i class="ph-bold ph-check"></i>
                                                         </span>
-                                                        <p class="text-neutral-500">Zero Manual Ad Re-Uploads Needed</p>
+                                                        <p class="text-neutral-500">Track conversions through configured integrations</p>
                                                     </div>
                                                 </div>
                                             </div>
@@ -175,15 +175,8 @@ $pageTitle = 'Project Details - Adsbooster.net'; require __DIR__ . '/includes/he
                                     <div class="tw-mt-8">
                                         <h2 class="h4 tw-mb-3 splitTextStyleOne">Autonomous Execution &amp; Long-Term Impact</h2>
                                         <p class="text-neutral-600">
-                                            Through continuous A/B split testing of hook headlines, dynamic ad angles, and automated lookalike audience cohorts, Nova Luxe attained sustained profitability with a 24/7 automated campaign doctor protecting their margins.
+                                            Advertisers retain control of campaign decisions and creative uploads. Performance depends on each advertiser's account configuration, audience, budget, and campaign content.
                                         </p>
-                                            efficitur mus morbi eros dictum quam augue ac laor eet ligula libero mi
-                                            commodo nibh hac fermentum orci ad pharetra consequat justo pellentesque
-                                            vulputate malesuada dictumst fames interdum cursus an te tellus porta
-                                            ullamcorper accumsan non eu adipiscing integer venenatis sagittis arcu curae
-                                            finibus ridi culus aliquam velit lobortis senectus vitae sollicitudin sit
-                                            consectetuer ultricies rutrum parturient pede nisi nascetur habitant netus
-                                            quisque elementum inceptos nam felis penatibus feugiat</p>
 
                                     </div>
                                     <div

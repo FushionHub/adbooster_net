@@ -30,7 +30,7 @@ class StatusMonitor
             'runtime'    => 'The PHP runtime reported a version or fatal error — the web server may have restarted with a broken configuration.',
             'storage'    => 'The uploads directory is missing, not writable by the web user, or the disk is below the 200 MB safety margin.',
             'cache'      => 'The cache / rate-limit directory could not be created or written, which also breaks API rate limiting.',
-            'image_cdn'  => 'The Google image endpoint was unreachable or rejected the configured Gemini key (401/403) — AI creative generation is degraded until the key is valid again.',
+            'image_cdn'  => 'An image service probe failed. Check the configured image delivery service and its availability.',
             'ai_script'  => 'The Groq script-writing endpoint was unreachable or rejected the configured key — copy generation falls back to the other providers.',
             'rest_api'   => 'The REST API bootstrap could not read its tables, so API clients would receive errors.',
             'webhooks'   => 'The webhook registry or dispatcher could not be reached, so outbound event delivery is paused.',

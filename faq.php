@@ -244,7 +244,7 @@ require_once __DIR__ . '/includes/header.php';
                 <!-- Category Filters -->
                 <div class="d-flex flex-wrap align-items-center justify-content-center gap-2 mt-3" id="faqCategoryFilters">
                     <button type="button" class="faq-cat-btn active" data-category="all">All Topics (14)</button>
-                    <button type="button" class="faq-cat-btn" data-category="ai">AI &amp; UGC Studio</button>
+                    <button type="button" class="faq-cat-btn" data-category="ai">AI Copywriting</button>
                     <button type="button" class="faq-cat-btn" data-category="ads">Ad Networks &amp; ROAS</button>
                     <button type="button" class="faq-cat-btn" data-category="security">Security &amp; 2FA</button>
                     <button type="button" class="faq-cat-btn" data-category="billing">Billing &amp; Wallet</button>
@@ -290,7 +290,7 @@ require_once __DIR__ . '/includes/header.php';
                     </div>
                     <div id="faqCol1" class="accordion-collapse collapse show" data-bs-parent="#faqAccordionContainer">
                         <div class="faq-body-content">
-                            Adsbooster is a high-performance advertising automation suite engineered for businesses, e-commerce brands, and growth agencies. It empowers you to create AI-generated video and image ad creatives, split-test campaigns across Meta (Facebook &amp; Instagram), TikTok, Google Ads, Snapchat, and LinkedIn simultaneously, and manage budgets in real time from a single unified wallet.
+                            Adsbooster helps businesses and agencies plan paid campaigns, publish organic social posts, and track conversions. You can draft copy with text-based AI tools, attach your own creative media, and manage supported campaigns and social accounts from one platform.
                         </div>
                     </div>
                 </div>
@@ -511,7 +511,7 @@ require_once __DIR__ . '/includes/header.php';
                     </div>
                     <div id="faqCol14" class="accordion-collapse collapse" data-bs-parent="#faqAccordionContainer">
                         <div class="faq-body-content">
-                            Getting started takes under two minutes. Simply click <strong>Dashboard</strong> or <strong>Register</strong> to create your account, configure your profile and 2FA security, test our AI UGC Studio, and link your ad accounts. You can also explore open jobs or list your business on the verified directory right away.
+                            Getting started takes under two minutes. Simply click <strong>Dashboard</strong> or <strong>Register</strong> to create your account, configure your profile and 2FA security, try the text-based AI tools, and link your ad accounts. You can also explore open jobs or list your business on the verified directory right away.
                         </div>
                     </div>
                 </div>

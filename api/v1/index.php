@@ -35,7 +35,7 @@ jsonResponse(200, [
     'resources' => [
         'GET/POST   /campaigns.php   (PUT /campaigns.php?id=N, pause/resume payloads)',
         'GET/POST   /posts.php       (DELETE /posts.php?id=N)',
-        'GET/POST   /ugc.php         (limit ≤ 50, AI UGC image generation)',
+        'GET/POST   /ugc.php         (retired; responds 410 Gone)',
         'GET        /credits.php     (balance)',
         'GET/POST   /directory.php   (≤ 50, marketplace listings)',
         'GET/POST   /reviews.php     (≤ 50, approved)',

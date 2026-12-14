@@ -134,10 +134,6 @@ require_once __DIR__ . '/sidebar.php';
                 <h6 class="text-white fw-bold mb-3"><i class="ph-bold ph-cpu text-info"></i> AI & LLM Engine API Keys</h6>
                 
                 <div class="mb-3">
-                    <label class="form-label-admin">Google Gemini API Key</label>
-                    <small class="text-muted" style="font-size: 11px;">Powers AI text fallbacks. Get a key at aistudio.google.com/apikey.</small>
-                </div>
-                <div class="mb-3">
                     <label class="form-label-admin">Groq Fast LLM API Key</label>
                     <input type="password" name="settings[groq_api_key]" class="form-control-admin w-100" value="<?= sval($currentSettings, 'groq_api_key') ?>" placeholder="gsk_...">
                 </div>

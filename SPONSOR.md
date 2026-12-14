@@ -1,6 +1,6 @@
 # Sponsor AdBooster (`adbooster_net`)
 
-**Adsbooster.net** is the all-in-one advertising automation platform: launch paid campaigns on Meta, TikTok, and Google Ads, publish organic social posts, generate AI UGC creatives, and track conversions server-side.
+**Adsbooster.net** is an advertising and social publishing platform: launch supported paid campaigns, publish organic social posts, draft copy with text-based AI tools, and track conversions server-side.
 
 Your sponsorship directly supports ongoing open-source development, infrastructure, and new AI automation features.
 

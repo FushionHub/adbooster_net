@@ -5,7 +5,7 @@
  *
  * Single source of truth for ALL live integration credentials:
  * dual gateways (Bundle.social / Zernio), Google (sign-in identity),
- * AI models (Groq / Gemini / NVIDIA NIM), payments, email/SMTP, scraper.
+ * AI models (Groq / NVIDIA NIM), payments, email/SMTP, scraper.
  *
  * Priority order for every key (see api_key() below):
  *   1. PHP constant defined here (deploy-time override)

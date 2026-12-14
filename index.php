@@ -866,29 +866,8 @@ $homeReviews = db()->fetchAll(
      ORDER BY r.is_featured DESC, r.created_at DESC 
      LIMIT 6"
 );
-if (empty($homeReviews)) {
-    $homeReviews = [
-        [
-            'rating' => 5,
-            'review_text' => 'Adsbooster completely transformed how we run ads. We went from managing 5 separate ad dashboards to one unified platform. The AI-generated creatives outperform anything our team produced manually.',
-            'full_name' => 'Sarah Mitchell',
-            'user_role' => 'E-commerce Marketing Director',
-        ],
-        [
-            'rating' => 5,
-            'review_text' => 'The AI UGC Studio alone saved us thousands of dollars in video production costs. We generate 5 hook variations in 30 seconds and push directly to our connected TikTok ad campaigns.',
-            'full_name' => 'David Vance',
-            'user_role' => 'Performance Media Buyer',
-        ],
-        [
-            'rating' => 5,
-            'review_text' => 'Listing our agency on the Adsbooster verified directory brought us 28 inbound client inquiries in our first month. Direct WhatsApp and P2P messaging removes all friction.',
-            'full_name' => 'Elena Rostova',
-            'user_role' => 'Agency Founder & Ad Architect',
-        ],
-    ];
-}
 ?>
+<?php if (!empty($homeReviews)): ?>
 <section class="testimonials-new-two py-140">
     <div class="container">
         <div class="text-center mb-5">
@@ -944,6 +923,7 @@ if (empty($homeReviews)) {
         </div>
     </div>
 </section>
+<?php endif; ?>
 <!-- ========================= Testimonials New Two section end ===============================-->
 
 <!-- ========================== Send message new two section start ============================== -->

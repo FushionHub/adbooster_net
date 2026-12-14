@@ -38,11 +38,12 @@ class SocialPostEngine
     /**
      * Resolve account ID for a given user and platform from connected_accounts
      */
-    private static function resolveBundleAccountId(int $userId, string $platform): string
+    private static function resolveBundleAccountId(int $userId, string $platform): ?string
     {
         $platform = strtolower(trim($platform));
         $match = match ($platform) {
-            'facebook', 'instagram' => ['facebook', 'instagram', 'meta'],
+            'facebook' => ['facebook', 'meta'],
+            'instagram' => ['instagram', 'meta'],
             default => [$platform],
         };
 
@@ -50,7 +51,9 @@ class SocialPostEngine
             $placeholders = implode(',', array_fill(0, count($match), '?'));
             $row = db()->fetchOne(
                 "SELECT external_account_id FROM connected_accounts 
-                 WHERE user_id = ? AND gateway_provider = 'bundle_social' AND platform_name IN ({$placeholders})
+                 WHERE user_id = ? AND gateway_provider = 'bundle_social' AND status = 'connected'
+                   AND external_account_id IS NOT NULL AND external_account_id <> ''
+                   AND platform_name IN ({$placeholders})
                  ORDER BY id DESC LIMIT 1",
                 array_merge([$userId], $match)
             );
@@ -59,11 +62,11 @@ class SocialPostEngine
                 return (string)$row['external_account_id'];
             }
         } catch (\Throwable $e) {
-            // Database offline or unmigrated; proceed with deterministic fallback
+            error_log('SocialPostEngine account lookup failed: ' . $e->getMessage());
+            throw new \RuntimeException('Could not verify the connected social account.', 0, $e);
         }
 
-        // Return a deterministic fallback account ID if not yet mapped
-        return 'bndl_' . $platform . '_' . $userId;
+        return null;
     }
 
     /**
@@ -339,6 +342,19 @@ class SocialPostEngine
         $fullMediaUrl = (!empty($mediaUrl) && !str_starts_with($mediaUrl, 'http')) ? (BASE_URL . '/' . ltrim($mediaUrl, '/')) : $mediaUrl;
 
         $accountId = self::resolveBundleAccountId($userId, $platform);
+        if ($accountId === null) {
+            $failReason = 'No connected Bundle.social account was found for ' . $platform . '. Connect the account before publishing.';
+            db()->update('scheduled_posts', [
+                'status'        => 'failed',
+                'publish_error' => $failReason,
+                'updated_at'    => date('Y-m-d H:i:s'),
+            ], 'id = ?', [$postId]);
+            return [
+                'success'        => false,
+                'bundle_post_id' => (string)($post['bundle_post_id'] ?? ''),
+                'error'          => $failReason,
+            ];
+        }
 
         $gatewayResult = ThirdPartyGateway::createOrganicPost([
             'user_id'             => $userId,

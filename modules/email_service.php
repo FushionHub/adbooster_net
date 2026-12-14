@@ -454,7 +454,7 @@ HTML;
                     <ul style="color:#cbd5e1;font-size:14px;line-height:1.9;padding-left:20px;">
                         <li>Launch paid campaigns on Meta, TikTok, Google Ads and more</li>
                         <li>Publish organic posts to every connected social account</li>
-                        <li>Generate AI UGC ad creatives in the Image Studio</li>
+                        <li>Create and optimize ad copy with text-based AI tools</li>
                         <li>Track conversions server-side with the CAPI bridge</li>
                         <li>List your business in the verified directory & marketplace</li>
                     </ul>

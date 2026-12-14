@@ -96,12 +96,12 @@ require_once __DIR__ . '/includes/header.php';
             <span class="tw-w-px h-100 bg-neutral-200"></span>
           </div>
           <div class="text-center" data-aos="fade-up" data-aos-duration="800" data-aos-delay="250">
-            <h2 class="h6 fw-medium text-heading tw-mb-1">AI UGC Creatives / Month</h2>
+            <h2 class="h6 fw-medium text-heading tw-mb-1">Text-Based AI Tools</h2>
             <h2 class="fw-medium text-main-600 counter text-120-px cursor-big">
-              2,980
+              Copy &amp; Strategy
             </h2>
             <p class="text-neutral-600 tw-text-lg max-w-280-px mx-auto">
-              Generated with the Image Studio and the AI storyboard video studio on the Scale plan.
+              Get AI-assisted copywriting and campaign recommendations. Creative media is attached by direct upload.
             </p>
           </div>
         </div>

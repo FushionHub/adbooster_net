@@ -17,8 +17,7 @@
  *     currency is NGN; there is no USD-canonical pricing).
  *   * `ad_credits` are NAIRA-denominated wallet credit (₦1 credit = ₦1 of
  *     ad budget).
- *   * AI credits are a usage unit (one AI UGC image costs 5 AI credits,
- *     one AI script costs 1 AI credit) — not a currency.
+ *   * AI credits are a usage unit for text-based AI features — not a currency.
  *
  * Ads rate sheet (modules/rate_sheet.php): ₦4,200 / ₦3,800 per 1k leads
  * (managed / self-serve), ₦15,000 minimum wallet top-up.
@@ -47,8 +46,7 @@ $plans = [
             '2 connected social accounts (Meta, Instagram, TikTok, X, LinkedIn, Pinterest, Snapchat)',
             '5 paid campaigns per month across every ad network',
             'Unlimited scheduled organic posts with the content calendar',
-            'Image Studio — 180 AI UGC creatives per month (5 AI credits each)',
-            'AI script writer — 900 scripts per month (1 AI credit each)',
+            'AI-assisted copywriting and campaign recommendations',
             'Conversion tracking with the Server Tracking pixel + CAPI bridge',
             '1 team seat · developer API access at 60 requests/minute',
         ],
@@ -66,8 +64,7 @@ $plans = [
             'A/B creative testing with up to 4 variants per campaign',
             'Audience Builder — demographic, geo and interest cohorts',
             'Unlimited scheduled posts + content calendar rescheduling',
-            'Image Studio — 480 AI UGC creatives per month',
-            'AI storyboard video studio and script writer',
+            'AI-assisted copywriting, campaign audits and optimization',
             'Server-side conversion tracking with the CAPI bridge',
             '3 team seats · developer API access at 60 requests/minute',
             'Priority email support',
@@ -85,8 +82,7 @@ $plans = [
             'Unlimited paid campaigns with the Campaign Doctor recommendations',
             'A/B creative testing, Audience Builder and advanced targeting',
             'Unlimited scheduled posts across every connected profile',
-            'Image Studio — 1,180 AI UGC creatives per month',
-            'AI storyboard video studio, script writer and batch generation',
+            'Advanced AI-assisted copywriting, campaign audits and optimization',
             'Server-side conversion tracking with the CAPI bridge',
             'Marketplace & directory listing + creator bounty participation',
             '10 team seats · developer API access at 60 requests/minute',
@@ -106,8 +102,7 @@ $plans = [
             'Unlimited paid campaigns with the Campaign Doctor and auto-optimisation',
             'Full A/B testing matrix, Audience Builder and advanced targeting',
             'Unlimited scheduled posts, bulk actions and content calendar',
-            'Image Studio — 2,980 AI UGC creatives per month',
-            'AI storyboard video studio, script writer and batch generation',
+            'Advanced AI-assisted copywriting, campaign audits and optimization',
             'Server-side conversion tracking with the CAPI bridge',
             'Priority marketplace & directory listing + creator bounty management',
             'White-label reports and branded client portals',
@@ -130,7 +125,7 @@ $plans = [
             '2 connected social accounts',
             '5 paid campaigns during the window',
             'Unlimited scheduled organic posts',
-            'Image Studio — 180 AI UGC creatives',
+            'AI-assisted copywriting and campaign recommendations',
             'AI script writer — 900 scripts',
             'Server-side conversion tracking + CAPI bridge',
             'Never renews — you are only charged once',
@@ -149,8 +144,7 @@ $plans = [
             '5 connected social accounts and 25 paid campaigns',
             'A/B creative testing and Audience Builder included',
             'Unlimited scheduled posts + content calendar',
-            'Image Studio — 580 AI UGC creatives',
-            'AI storyboard video studio and script writer',
+            'Advanced AI-assisted copywriting, campaign audits and optimization',
             'Server-side conversion tracking + CAPI bridge',
             'Marketplace & directory listing for the full window',
             'Never renews — you are only charged once',
