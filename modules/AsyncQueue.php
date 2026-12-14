@@ -37,6 +37,7 @@ class AsyncQueue
         'zernio_toggle_status',  // paid campaign pause/resume via Zernio
         'zernio_set_budget',     // paid campaign budget change via Zernio
         'zernio_send_conversion', // server-side conversion-event delivery via Zernio
+        'zernio_google_business_post', // Google Business publishing via Zernio V2
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -487,9 +488,8 @@ class AsyncQueue
     {
         $payload = json_decode((string)$job['payload'], true) ?: [];
         $payload['job_id'] = (int)$job['id'];
-        // The owning user rides on every job row: gateway calls resolve the
-        // user's OWN per-user Bundle.social team from it.
-        $payload['user_id'] = (int)($payload['user_id'] ?? ($job['user_id'] ?? 0));
+        // The queue row is authoritative; never let a payload override its owner.
+        $payload['user_id'] = (int)($job['user_id'] ?? 0);
 
         switch ((string)$job['job_type']) {
             case 'bundle_publish_post':
@@ -518,6 +518,9 @@ class AsyncQueue
                 return;
             case 'zernio_send_conversion':
                 self::handleZernioSendConversion($payload, $log);
+                return;
+            case 'zernio_google_business_post':
+                self::handleZernioGoogleBusinessPost($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -820,6 +823,10 @@ class AsyncQueue
         if (!$campaign) {
             throw new \RuntimeException("Campaign #{$campaignId} no longer exists.");
         }
+        if ((int)($payload['user_id'] ?? 0) <= 0
+            || (int)$payload['user_id'] !== (int)$campaign['user_id']) {
+            throw new \RuntimeException("Campaign #{$campaignId} does not belong to this queue job's user.");
+        }
 
         // Idempotency: already launched and mapped (real, non-simulated id)
         // → resolve as a no-op so worker retries never double-launch.
@@ -842,11 +849,18 @@ class AsyncQueue
             $log("[Worker] Campaign #{$campaignId} was refunded after rejection — relaunch skipped (re-create the campaign to launch again).");
             return;
         }
-        // Empty fallback on purpose: launchPaidCampaign() self-heals by
-        // resolving a REAL Zernio connection id from GET /v1/accounts.
-        // (Inventing 'zern_act_<userId>' here guaranteed a 404.)
         $adAccountId = (string)($payload['ad_account_id'] ?: ($spec['zernio_ad_account_id'] ?? ''));
         $platforms = (array)($payload['platforms'] ?: ($spec['platforms'] ?? ['meta']));
+        $connectedAccount = db()->fetchOne(
+            "SELECT id FROM connected_accounts
+              WHERE user_id = ? AND gateway_provider = 'zernio'
+                AND account_type = 'ad_account' AND status = 'connected'
+                AND external_account_id = ? LIMIT 1",
+            [(int)$campaign['user_id'], $adAccountId]
+        );
+        $accountError = ($adAccountId === '' || !$connectedAccount)
+            ? "Campaign #{$campaignId} has no verified owner-scoped Zernio ad account; dispatch was refused."
+            : '';
 
         // The platform currency is NGN; the ad gateway bills in its own
         // currency — convert at THIS boundary only (admin-tunable rate).
@@ -864,7 +878,11 @@ class AsyncQueue
                 . ' in the ad network currency — below the network minimum of $1. Launch refused (nothing was spent).');
         }
 
-        $res = ThirdPartyGateway::launchPaidCampaign([
+        $res = $accountError !== ''
+            ? ['success' => false, 'status_code' => 400, 'data' => ['error' => $accountError]]
+            : ThirdPartyGateway::launchPaidCampaign([
+            'user_id'           => (int)$campaign['user_id'],
+            'internal_campaign_id' => $campaignId,
             'ad_account_id'      => $adAccountId,
             'platforms'          => $platforms,
             'title'              => (string)($campaign['campaign_name'] ?? 'Adsbooster Campaign'),
@@ -1335,6 +1353,43 @@ class AsyncQueue
 
         $res = ServerTrackingEngine::dispatchQueuedEvent($row, $log);
         $log('[Worker] Event ' . ($row['event_id'] ?? ('#' . $rowId)) . ' routed via Zernio. Meta: ' . $res['meta'] . ' | TikTok: ' . $res['tiktok']);
+    }
+
+    private static function handleZernioGoogleBusinessPost(array $payload, callable $log): void
+    {
+        $userId = (int)($payload['user_id'] ?? 0);
+        $accountId = trim((string)($payload['account_id'] ?? ''));
+        $content = trim((string)($payload['content'] ?? ''));
+        $idempotencyKey = trim((string)($payload['idempotency_key'] ?? ''));
+        if ($userId <= 0 || $accountId === '' || $content === '' || $idempotencyKey === '') {
+            throw new \RuntimeException('zernio_google_business_post payload is incomplete.');
+        }
+
+        $account = db()->fetchOne(
+            "SELECT id FROM connected_accounts
+              WHERE user_id = ? AND gateway_provider = 'zernio'
+                AND account_type = 'organic_profile'
+                AND platform_name = 'google_business'
+                AND external_account_id = ? AND status = 'connected'
+              LIMIT 1",
+            [$userId, $accountId]
+        );
+        if (!$account) {
+            throw new \RuntimeException('The Google Business Profile is no longer connected to this user.');
+        }
+
+        $result = ThirdPartyGateway::createGoogleBusinessPost($accountId, $content, $idempotencyKey);
+        if (!empty($result['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: Zernio sandbox accepted no real Google Business post; publication was held.');
+        }
+        if (empty($result['success']) || (int)($result['status_code'] ?? 0) < 200 || (int)($result['status_code'] ?? 0) >= 300) {
+            $error = (string)($result['data']['error'] ?? $result['error'] ?? 'Zernio refused the Google Business post.');
+            throw new \RuntimeException($error);
+        }
+
+        $responseData = is_array($result['data'] ?? null) ? $result['data'] : [];
+        $postId = (string)($responseData['id'] ?? ($responseData['post']['id'] ?? ''));
+        $log('[Worker] Google Business update accepted by Zernio' . ($postId !== '' ? ' (post ' . $postId . ')' : '') . '.');
     }
 
     // ------------------------------------------------------------------

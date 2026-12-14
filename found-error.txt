@@ -100,6 +100,28 @@ FIXES APPLIED
     Deployments using custom domains must configure the comma-separated
     ADSBOOSTER_ALLOWED_HOSTS environment variable.
 
+12. Zernio API versions and account ownership are explicit
+    Files: modules/ThirdPartyGateway.php, modules/server_tracking.php,
+    modules/AsyncQueue.php, social-connect.php, onboarding.php
+    Zernio V1 gateway routes now use https://zernio.com/api/v1, while V2
+    conversion tracking and Google Business publishing use the official
+    zernio-dev/zernio-php SDK and its https://api.zernio.com/v2 client.
+    Conversion dispatch requires a verified Zernio account and destination ID
+    and remains worker-only. Zernio accounts are matched against the
+    user's own profile before callbacks or campaign launches can use them.
+    Queue handlers derive ownership from the queue row, not its payload.
+
+13. Additional Zernio advertising and Google Business flows
+    Files: create-ad.php, api/v1/campaigns.php, google-business.php,
+    modules/ThirdPartyGateway.php, modules/AsyncQueue.php
+    Added Snapchat Ads and Microsoft Ads aliases, and Click-to-WhatsApp
+    dispatch through the requested /v1/ads/ctwa route. WhatsApp launches
+    require a media creative and accept an optional wa_message_template_id.
+    Campaign launch requests use a stable idempotency key across worker
+    retries. Google Business Profile connects through Zernio and publishes
+    text updates through a queued V2 Posts API job; sandbox results are held
+    rather than reported as published.
+
 
 REMAINING REVIEW / MAINTENANCE RECOMMENDATIONS
 ----------------------------------------------
@@ -109,8 +131,9 @@ REMAINING REVIEW / MAINTENANCE RECOMMENDATIONS
   upgrade_live_to_v6.sql, backfill_missing_columns.sql, and
   migrate_features.php. Back up before gateway migrations, especially
   database/migrate_gateways.php, which rebuilds connected_accounts.
-- The repository checkout has no vendor/ directory. PHPUnit and PHPMailer
-  paths therefore cannot be verified until dependencies are installed.
+- vendor/ is Composer-managed and not committed. Composer validation and
+  PHPUnit passed after installing dependencies; production PHPMailer delivery
+  has not been verified in this runtime.
 - Dating pairing/mutual-match writes should be backed by a unique database
   constraint and a transaction to prevent duplicate/reversed pairs.
 - Bounty escrow currently uses the internal ad-credit ledger. Keep user-facing
@@ -120,9 +143,12 @@ REMAINING REVIEW / MAINTENANCE RECOMMENDATIONS
   modules/AsyncQueue.php: failed posts may be reset/retried, while permanent
   policy or missing-account failures should remain visibly actionable and
   should not be retried pointlessly.
-- Keep AsyncQueue user_id/subject ownership invariants enforced for worker
-  lookups in modules/AsyncQueue.php. The worker is privileged, but payloads
-  should never be treated as proof of campaign or post ownership.
+- Continue testing AsyncQueue user_id/subject ownership invariants for every
+  worker lookup in modules/AsyncQueue.php. The queue row is now authoritative
+  for user_id, and campaign/account lookups must remain user-scoped.
+- Add database-backed regression tests for Zernio per-profile account
+  matching, conversion dispatch, Click-to-WhatsApp requests, and Google
+  Business queue ownership when a PDO MySQL test database is available.
 - Public and app shells still contain substantial inline CSS/JavaScript
   (includes/app_header.php, includes/app_footer.php), which complicates a
   strict Content Security Policy. External CDN resources in
@@ -131,10 +157,9 @@ REMAINING REVIEW / MAINTENANCE RECOMMENDATIONS
 - Continue an accessibility pass for keyboard/focus behavior, dialogs,
   icon-only controls, and dynamic live regions across assets/js/ and the
   server-rendered page controllers.
-- The existing PHPUnit escrow suite needs to be run against a disposable
-  MySQL test database after restoring Composer dependencies. Verify both
-  supported PHP versions and run the project's gateway smoke scripts in an
-  environment with pdo_mysql enabled.
+- Run database-backed PHPUnit tests and gateway smoke scripts against a
+  disposable MySQL test database with pdo_mysql enabled. Verify both
+  supported PHP versions when PHP 8.3 and 8.4 runtimes are available.
 
 
 STANDOUT ARCHITECTURE / FEATURES
@@ -150,6 +175,8 @@ STANDOUT ARCHITECTURE / FEATURES
   outcomes; campaign status reconciliation protects terminal local states.
 - Confirmed paid campaigns can enqueue organic cross-promotion without making
   promotion failure undo the paid launch.
+- Zernio V1 ad/connect flows and V2 conversion / Google Business publishing
+  use distinct documented API roots, with the official PHP SDK for V2 calls.
 - Shared escaping, CSRF, account ownership checks, admin guards, and upload
   validation helpers provide reusable security boundaries.
 - The shared UI layer is loaded across public, authenticated, and admin
@@ -162,9 +189,9 @@ STANDOUT ARCHITECTURE / FEATURES
 VERIFICATION
 ------------
 
-- PHP syntax checks passed for all changed PHP files using the available PHP
+- PHP syntax checks passed for the changed PHP files using the available PHP
   8.5 CLI. PHP 8.3 and 8.4 binaries were not available in this environment.
-- git diff --check passed.
-- The escrow PHPUnit test could not run: vendor/autoload.php and PHPUnit are
-  absent, and this PHP runtime lacks the PDO MySQL driver. Run it after
-  restoring dependencies and a disposable MySQL test database are available.
+- git diff --check and `composer validate --no-check-publish` passed.
+- PHPUnit passed: 215 tests, 427 assertions; 71 database-dependent tests were
+  skipped because this runtime lacks the PDO MySQL driver. Gateway smoke
+  scripts and production-like database behavior remain unverified.

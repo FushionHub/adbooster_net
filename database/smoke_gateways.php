@@ -308,11 +308,7 @@ try {
         'network' => 'meta', 'pixel_id' => '18290480', 'event' => 'Purchase',
         'event_id' => 'evt_smoke', 'user_data' => ['em' => 'x'], 'custom_data' => ['value' => 99],
     ]);
-    if ($sandbox) {
-        check('sendConversionEvent sandbox-flagged', !empty($cev['data']['simulated']) && ($cev['data']['network'] ?? '') === 'meta');
-    } else {
-        check('sendConversionEvent live attempt recorded', !empty($cev['success']) || isset($cev['status_code']), 'status=' . (string)($cev['status_code'] ?? '200'));
-    }
+    check('sendConversionEvent refuses unscoped account IDs', empty($cev['success']) && (int)($cev['status_code'] ?? 0) === 400);
 } catch (\Throwable $e) { check('Comprehensive gateway methods', false, $e->getMessage()); }
 
 echo "== 7. Async conversion-event delivery via Zernio ==\n";
@@ -330,6 +326,25 @@ try {
     ]);
     check('Pixel created (routing labels only)', $pixelId > 0);
 
+    $smokeMetaAccountId = 'smoke-meta-' . bin2hex(random_bytes(6));
+    $smokeTiktokAccountId = 'smoke-tiktok-' . bin2hex(random_bytes(6));
+    if ($sandbox) {
+        foreach ([
+            ['meta', $smokeMetaAccountId],
+            ['tiktok', $smokeTiktokAccountId],
+        ] as [$platform, $externalId]) {
+            db()->insert('connected_accounts', [
+                'user_id' => 1,
+                'gateway_provider' => 'zernio',
+                'account_type' => 'ad_account',
+                'platform_name' => $platform,
+                'external_account_id' => $externalId,
+                'display_name' => 'Sandbox-only conversion smoke account',
+                'status' => 'connected',
+            ]);
+        }
+    }
+
     // 7b. trackEvent enqueues out-of-band delivery; no external call made.
     $tracked = ServerTrackingEngine::trackEvent('px_from_row', 'PageView'); // wrong token first
     check('Foreign pixel token rejected', empty($tracked['success']));
@@ -339,34 +354,31 @@ try {
     check('trackEvent queues honestly (no fake sent)', ($evtRow['meta_capi_status'] ?? '') === 'queued' && ($evtRow['tiktok_events_status'] ?? '') === 'queued' && !empty($tracked['queued']));
     check('Conversion job enqueued (subject-key deduped)', ($tracked['job_id'] ?? 0) > 0);
 
-    // 7c. Worker delivers through the Zernio engine; mode-aware honesty:
-    //     sandbox → SIMULATED hold recorded as 'simulated';
-    //     live → real gateway attempt with a recorded (dispatched/error) status.
-    AsyncQueue::processBatch(10, static function (string $l): void { echo '      ' . mb_substr($l, 0, 160) . "\n"; });
-    $evtRow = db()->fetchOne("SELECT * FROM server_tracking_events WHERE id = ?", [$tracked['log_id']]);
     if ($sandbox) {
+        // The sandbox-only accounts above cannot be used against a live key.
+        AsyncQueue::processBatch(10, static function (string $l): void { echo '      ' . mb_substr($l, 0, 160) . "\n"; });
+        $evtRow = db()->fetchOne("SELECT * FROM server_tracking_events WHERE id = ?", [$tracked['log_id']]);
         check('Sandbox delivery marked simulated (not sent)', ($evtRow['meta_capi_status'] ?? '') === 'simulated' && ($evtRow['tiktok_events_status'] ?? '') === 'simulated');
-    } else {
-        check('Live delivery attempted (no eternal queued lie)', ($evtRow['meta_capi_status'] ?? '') !== 'queued' && ($evtRow['tiktok_events_status'] ?? '') !== 'queued', 'meta=' . mb_substr((string)($evtRow['meta_capi_status'] ?? ''), 0, 40));
-    }
-    $convJob = db()->fetchOne("SELECT status, error_log FROM async_job_queue WHERE job_type = 'zernio_send_conversion' AND subject_key = ?", ['event:' . $tracked['event_id']]);
-    if ($sandbox) {
+        $convJob = db()->fetchOne("SELECT status, error_log FROM async_job_queue WHERE job_type = 'zernio_send_conversion' AND subject_key = ?", ['event:' . $tracked['event_id']]);
         check('Conversion job honest SIMULATED hold', ($convJob['status'] ?? '') === 'failed' && str_starts_with((string)($convJob['error_log'] ?? ''), 'SIMULATED:'));
-    } else {
-        check('Conversion job resolved honestly under live keys', in_array(($convJob['status'] ?? ''), ['completed', 'failed', 'pending'], true), 'status=' . (string)($convJob['status'] ?? '?') . ' err=' . mb_substr((string)($convJob['error_log'] ?? ''), 0, 60));
-    }
 
-    // 7d. Idempotency: a fully delivered event resolves the job as a no-op.
-    db()->update('server_tracking_events', ['meta_capi_status' => 'gateway_dispatched (200)', 'tiktok_events_status' => 'gateway_dispatched (200)'], 'id = ?', [$tracked['log_id']]);
-    db()->update('async_job_queue', ['status' => 'pending', 'scheduled_at' => date('Y-m-d H:i:s'), 'attempts' => 0], "job_type = 'zernio_send_conversion' AND subject_key = ?", ['event:' . $tracked['event_id']]);
-    AsyncQueue::processBatch(10, static function (string $l): void {});
-    $convJob = db()->fetchOne("SELECT status FROM async_job_queue WHERE job_type = 'zernio_send_conversion' AND subject_key = ?", ['event:' . $tracked['event_id']]);
-    check('Already-delivered event is a worker no-op', ($convJob['status'] ?? '') === 'completed');
+        // 7d. Idempotency: a fully delivered event resolves as a worker no-op.
+        db()->update('server_tracking_events', ['meta_capi_status' => 'gateway_dispatched (200)', 'tiktok_events_status' => 'gateway_dispatched (200)'], 'id = ?', [$tracked['log_id']]);
+        db()->update('async_job_queue', ['status' => 'pending', 'scheduled_at' => date('Y-m-d H:i:s'), 'attempts' => 0], "job_type = 'zernio_send_conversion' AND subject_key = ?", ['event:' . $tracked['event_id']]);
+        AsyncQueue::processBatch(10, static function (string $l): void {});
+        $convJob = db()->fetchOne("SELECT status FROM async_job_queue WHERE job_type = 'zernio_send_conversion' AND subject_key = ?", ['event:' . $tracked['event_id']]);
+        check('Already-delivered event is a worker no-op', ($convJob['status'] ?? '') === 'completed');
+    } else {
+        check('Live conversion smoke does not send synthetic data', ($evtRow['meta_capi_status'] ?? '') === 'queued' && ($evtRow['tiktok_events_status'] ?? '') === 'queued');
+    }
 
     // Cleanup smoke artifacts.
     db()->query("DELETE FROM async_job_queue WHERE subject_key = ? OR subject_key LIKE 'comment-%'", ['event:' . $tracked['event_id']]);
     db()->query("DELETE FROM server_tracking_events WHERE pixel_id = ?", [$pixelId]);
     db()->query("DELETE FROM server_tracking_pixels WHERE id = ?", [$pixelId]);
+    if ($sandbox) {
+        db()->query("DELETE FROM connected_accounts WHERE user_id = 1 AND gateway_provider = 'zernio' AND external_account_id IN (?, ?)", [$smokeMetaAccountId, $smokeTiktokAccountId]);
+    }
 } catch (\Throwable $e) { check('Async conversion-event smoke', false, $e->getMessage()); }
 
 echo "\nResult: {$pass} passed, {$fail} failed.\n";

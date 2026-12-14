@@ -121,7 +121,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'zernio_connected') {
     // (ids are never fabricated).
     $segment = ThirdPartyGateway::zernioPlatformSegment($network) ?: $network;
     $match = null;
-    foreach (ThirdPartyGateway::zernioListAccounts() as $za) {
+    foreach (ThirdPartyGateway::zernioListAccountsForUser($userId) as $za) {
         if (($za['platform'] ?? '') === $segment && !empty($za['id'])) {
             $match = $za;
             break;

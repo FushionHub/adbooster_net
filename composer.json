@@ -1,7 +1,8 @@
 {
     "license": "MIT",
     "require": {
-        "phpmailer/phpmailer": "^7.1"
+        "phpmailer/phpmailer": "^7.1",
+        "zernio-dev/zernio-php": "^0.1.279"
     },
     "require-dev": {
         "phpunit/phpunit": "^11.0"

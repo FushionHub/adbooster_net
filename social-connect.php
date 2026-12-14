@@ -45,6 +45,18 @@ if (isset($_GET['action']) && $_GET['action'] === 'connect_zernio') {
     exit;
 }
 
+if (isset($_GET['action']) && $_GET['action'] === 'connect_zernio_business') {
+    $authUrl = ThirdPartyGateway::getZernioGoogleBusinessConnectUrl($userId, 'social-connect.php');
+    if ($authUrl === '') {
+        $reason = trim((string)(ThirdPartyGateway::lastConnectFailure() ?? ''));
+        set_flash('error', 'The Google Business Profile connection could not start — '
+            . ($reason !== '' ? $reason : 'check the Zernio gateway settings and try again.'));
+        redirect(url('social-connect'));
+    }
+    header('Location: ' . $authUrl);
+    exit;
+}
+
 // Handle Bundle.social OAuth callback (organic journey — signed, single-use state)
 if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
     // Provider landed back with ?error= (cancelled / refused authorization):
@@ -135,9 +147,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'zernio_connected') {
     // connection on this platform segment, and its REAL `_id` is stored
     // (earlier code invented ids like 'act_google_…' which made every
     // ad-account lookup and campaign launch fail).
+    $isGoogleBusiness = $network === 'google_business';
     $segment = ThirdPartyGateway::zernioPlatformSegment($network) ?: $network;
     $match = null;
-    foreach (ThirdPartyGateway::zernioListAccounts() as $za) {
+    foreach (ThirdPartyGateway::zernioListAccountsForUser($userId) as $za) {
         if (($za['platform'] ?? '') === $segment && !empty($za['id'])) {
             $match = $za;
             break;
@@ -153,32 +166,34 @@ if (isset($_GET['action']) && $_GET['action'] === 'zernio_connected') {
     try {
         db()->query(
             "INSERT INTO connected_accounts (user_id, gateway_provider, account_type, platform_name, external_account_id, display_name, status)
-             VALUES (?, 'zernio', 'ad_account', ?, ?, ?, 'connected')
-             ON DUPLICATE KEY UPDATE external_account_id = VALUES(external_account_id), display_name = VALUES(display_name), status = 'connected'",
-            [$userId, $network, $extId, $name]
+             VALUES (?, 'zernio', ?, ?, ?, ?, 'connected')
+             ON DUPLICATE KEY UPDATE account_type = VALUES(account_type), external_account_id = VALUES(external_account_id), display_name = VALUES(display_name), status = 'connected'",
+            [$userId, $isGoogleBusiness ? 'organic_profile' : 'ad_account', $network, $extId, $name]
         );
         try {
             NotificationService::create(
                 $userId,
                 'social_connected',
                 'Ad Manager Connected',
-                "{$name} was successfully linked via Zernio Ad Gateway.",
+                "{$name} was successfully linked via Zernio.",
                 '/social-connect.php'
             );
         } catch (\Throwable $e) {}
         try {
             require_once __DIR__ . '/modules/notifier.php';
             Notifier::user($userId, 'account_connected', [
-                'platform'     => ucfirst((string)$network) . ' Ads',
+                'platform'     => $isGoogleBusiness ? 'Google Business Profile' : ucfirst((string)$network) . ' Ads',
                 'account_name' => $name,
-                'account_type' => 'Ad account (Zernio)',
+                'account_type' => $isGoogleBusiness ? 'Business profile (Zernio)' : 'Ad account (Zernio)',
                 'connected_at' => date('c'),
-                'link'         => BASE_URL . '/create-ad',
+                'link'         => BASE_URL . ($isGoogleBusiness ? '/google-business' : '/create-ad'),
             ]);
         } catch (\Throwable $e) {
             error_log('Ad-account-connected email failed: ' . $e->getMessage());
         }
-        set_flash('success', "Ad Manager account ({$name}) connected successfully via Zernio!");
+        set_flash('success', $isGoogleBusiness
+            ? "Google Business Profile ({$name}) connected successfully via Zernio!"
+            : "Ad Manager account ({$name}) connected successfully via Zernio!");
     } catch (\Throwable $e) {
         set_flash('error', "Could not link ad account: " . $e->getMessage());
     }
@@ -210,7 +225,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 // Fetch user's connected accounts
 $allConnected = db()->fetchAll("SELECT * FROM connected_accounts WHERE user_id = ? ORDER BY created_at DESC", [$userId]);
 $organicAccounts = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'bundle_social');
-$adAccounts      = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'zernio');
+$adAccounts      = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'zernio' && ($a['account_type'] ?? '') === 'ad_account');
+$businessAccounts = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'zernio' && ($a['account_type'] ?? '') === 'organic_profile');
 
 $connectedOrganicPlatforms = array_column($organicAccounts, 'platform_name');
 $connectedAdPlatforms      = array_column($adAccounts, 'platform_name');
@@ -231,6 +247,8 @@ $adList = [
     'google'    => ['label' => 'Google Ads & PMax',  'icon' => 'ph-google-logo',    'color' => '#4285F4', 'desc' => 'High-intent search, Performance Max, and YouTube video ads'],
     'linkedin'  => ['label' => 'LinkedIn Ads',       'icon' => 'ph-linkedin-logo',  'color' => '#0A66C2', 'desc' => 'B2B lead-gen campaigns, sponsored content, and job ads'],
     'pinterest' => ['label' => 'Pinterest Ads',      'icon' => 'ph-pinterest-logo', 'color' => '#E60023', 'desc' => 'Product pins, shopping spotlights, and affinity targeting'],
+    'snapchat' => ['label' => 'Snapchat Ads', 'icon' => 'ph-ghost', 'color' => '#FFFC00', 'desc' => 'Snapchat ad campaigns managed through Zernio'],
+    'microsoft_ads' => ['label' => 'Microsoft Ads', 'icon' => 'ph-windows-logo', 'color' => '#00A4EF', 'desc' => 'Microsoft Advertising campaigns managed through Zernio'],
 ];
 
 $pageTitle = 'Connected Accounts & Third-Party Gateways — ' . get_setting('site_name', 'Adsbooster.net');
@@ -426,6 +444,38 @@ require_once __DIR__ . '/includes/app_header.php';
                 </div>
             <?php endforeach; ?>
         </div>
+    </div>
+
+    <!-- Zernio Google Business Profile publishing -->
+    <div class="card-dark" style="margin-bottom:32px;padding:24px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:12px">
+            <div>
+                <h4 style="margin:0;font-size:16px;font-weight:700;color:#fff">Google Business Profile via Zernio</h4>
+                <p style="margin:4px 0 0;font-size:12.5px;color:var(--fg3)">Connect a verified business profile and queue profile updates through the Zernio V2 API.</p>
+            </div>
+            <a href="<?= e(url('google-business')) ?>" class="btn-outline-dark btn-sm">Open Google Business</a>
+        </div>
+        <?php $businessAccount = reset($businessAccounts) ?: null; ?>
+        <?php if ($businessAccount): ?>
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
+                <div>
+                    <div class="fw-bold text-white"><?= e((string)$businessAccount['display_name']) ?></div>
+                    <div class="text-white-50 small"><?= e((string)$businessAccount['external_account_id']) ?></div>
+                </div>
+                <form method="POST" onsubmit="return confirm('Disconnect this Google Business Profile from Zernio?')">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="disconnect">
+                    <input type="hidden" name="account_id" value="<?= (int)$businessAccount['id'] ?>">
+                    <button type="submit" class="btn-outline-dark btn-sm" style="color:#f43f5e;border-color:rgba(244,63,94,0.3)">
+                        <i class="ph ph-link-break"></i> Disconnect
+                    </button>
+                </form>
+            </div>
+        <?php else: ?>
+            <a href="<?= e(url('social-connect')) ?>?action=connect_zernio_business" class="btn-accent btn-sm">
+                <i class="ph ph-plug"></i> Connect Google Business via Zernio
+            </a>
+        <?php endif; ?>
     </div>
 </div>
 
