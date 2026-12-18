@@ -127,12 +127,14 @@ PREPARE stmt FROM @migrate; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 DROP TABLE IF EXISTS `marketplace_listings`;
 
--- ── 5. Zernio v2: the gateway base moved to https://zernio.com/api/v2 ─────
+-- ── 5. Zernio: V1-root base for legacy paths; V2 tracking via official SDK ──
+-- The gateway base is the documented V1 root; V2 tracking routes are served
+-- by the official zernio-dev/zernio-php SDK (integrated December 2026).
 -- third_party_gateways.base_url is IGNORED by the gateway (canonical constants
 -- are forced in code), so no data change is required — this row is updated
 -- only so an operator reading the table sees the truth.
-UPDATE `third_party_gateways` SET `base_url` = 'https://zernio.com/api/v2'
- WHERE `provider_key` = 'zernio' AND `base_url` <> 'https://zernio.com/api/v2';
+UPDATE `third_party_gateways` SET `base_url` = 'https://zernio.com/api'
+ WHERE `provider_key` = 'zernio' AND `base_url` <> 'https://zernio.com/api';
 
 -- Done. The SchemaGuard will pick up everything else on the next boot.
 

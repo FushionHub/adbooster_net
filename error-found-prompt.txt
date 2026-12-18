@@ -1,0 +1,257 @@
+================================================================================
+ADSBOOSTER.NET — CONSOLIDATED AUDIT, FIXES & ARCHITECTURE
+error-found-prompt.txt · rebuilt December 13, 2026
+Scope: 234 PHP files · 78-table live schema · dual-gateway architecture
+This file supersedes all previous versions. Statuses verified against code.
+================================================================================
+
+================================================================================
+PART 1 — ARCHITECTURE / STRUCTURE (WIREFRAME)
+Full graphs live in docs/architecture.md; the condensed wireframes:
+================================================================================
+
+REQUEST PATH
+  browser ──► root *.php / admin/* ──► includes guard ──► controller logic
+                    │                                        │
+                    │ bootstrap (site_setting_and_config)    │
+                    │  session · CSRF · auth · money · TZ    │
+                    ▼                                        ▼
+              MySQL 8 (adsbooster)            modules/ domain engines
+
+ASYNC BOUNDARY (external calls)
+  handler ──► AsyncQueue::push ──► async_job_queue ──► cron/queue_worker.php
+                                                             │ (flock lock)
+                              ┌──────────────────────────────┘
+                              ▼
+              ThirdPartyGateway.php  (ONLY outbound surface)
+                 │                                │
+                 ▼                                ▼
+        ZERNIO https://zernio.com/api       BUNDLE.SOCIAL /api/v1
+        (V2 tracking via official SDK)      (per-user teams)
+                 │                                │
+                 └── confirmed answers only ──────┘
+                              │
+                    local rows update (never on simulated/failed)
+
+MONEY PATH
+  display: price_ngn_fmt(₦) ◄─ naira storage (ad_credits)
+           price_fmt($)     ◄─ USD-canonical legacy units
+                              (referrals, bounties, listings)
+           crossing: credit_units_to_ngn() — once, at the wallet boundary
+
+ROLES
+  superadmin ▸ admin ▸ team_member ▸ user
+  (superadmin alone governs /admin/product-updates catalog)
+
+TIMEZONE  Africa/Lagos — one bootstrap constant; MySQL session pinned via
+          date('P'); cron + billing + scheduling all inherit.
+
+================================================================================
+PART 2 — ERROR LEDGER (status per item, verified against code)
+Legend: [FIXED] shipped · [NOT-AN-ISSUE] evidence-based rejection ·
+        [OPERATOR] requires human/provider action outside the repo
+================================================================================
+
+SEC-1  keys.local.php quarantined credentials ............ [OPERATOR]
+       File is git-ignored + .htaccess-blocked; the live Paystack sk_live key
+       also sat in the dbfile.sql export history — ROTATE FIRST at paystack,
+       then the rest (zernio, nvidia, replicate, fal, firecrawl, flutterwave,
+       SMTP). No code action remains.
+
+SEC-2  capi-bridge undefined $baseUrl ................... [FIXED]
+       $baseUrl = defined('BASE_URL') ? rtrim(...) : '' before the embed.
+
+SEC-3  webhook single-failure auto-disable ............... [FIXED]
+       failed_attempts column (guarded ALTER in schema_guard COLUMNS +
+       upgrade_live_to_v6.sql), 5-strike threshold, auto-disable notification,
+       success resets the counter.
+
+SEC-4  tracker.php trusted HTTP_CLIENT_IP ................ [FIXED]
+       Uses client_ip() from security.php (proxy-aware, no raw header trust).
+
+SEC-5  admin_sweep weakens admin on prod ................. [FIXED]
+       Refuses any adsbooster.net host: "FORBIDDEN ... never run against
+       production", exit 1.
+
+BUG-1  price_fmt on NGN = 1550× inflation ................ [NOT-AN-ISSUE]
+       money.php documents referrals/bounties/listings/agency retainers as
+       USD-canonical credit units converted once by credit_units_to_ngn() at
+       the wallet boundary (see escrow: ad_credits += credit_units_to_ngn()).
+       price_fmt is the CORRECT formatter there. (MED-6 same unit model.)
+
+BUG-2  pricing migration overwrites divergent rows ....... [FIXED]
+       Third UPDATE guarded: WHERE price_ngn IS NOT NULL AND price <> price_ngn.
+
+BUG-3  audience criteria stored in two columns ............ [FIXED — documented]
+       createSegment() docblock: criteria_json is AUTHORITATIVE; dual-write
+       kept for old readers; never update one without the other.
+
+BUG-4  calendar campaigns dated by created_at ............. [FIXED]
+       COALESCE(JSON_UNQUOTE(JSON_EXTRACT(targeting_spec,
+       '$.commitment_started_at')), created_at) as start_time (both the
+       SELECT and the BETWEEN window).
+
+BUG-5  escrow release not transactional ................... [FIXED]
+       BEGIN + SELECT escrow_status FOR UPDATE (closes the retry bypass)
+       + 3 writes + COMMIT; ROLLBACK + rethrow on any failure.
+
+BUG-6  register duplicate plaintext mail() ................ [FIXED]
+       mail() removed; single branded Notifier::user email.
+
+BUG-7  reset OTP plaintext in session ..................... [FIXED]
+       password_hash() on store, password_verify() on the session path.
+
+BUG-8  "#{ $uId }" broken interpolation ................... [FIXED]
+       "(#{$uId})".
+
+BUG-9  achievements tables missing on fresh installs ...... [FIXED]
+       achievements + user_achievements added to schema_guard TABLES.
+
+BUG-10 AB winner: no traffic reallocation ................. [NOT-AN-ISSUE]
+       cron/ab_test_winner.php already sets winner split 100 and losers 0
+       (lines ~119-133). Stale finding.
+
+BUG-11 blog mojibake emoji ................................ [FIXED]
+       Clean UTF-8 text labels; zero mojibake bytes remain.
+
+HIGH-1 LinkedIn icon was Instagram ....................... [FIXED]
+       ph-linkedin-logo.
+
+HIGH-2 notification email flood ........................... [FIXED]
+       Pre-insert probe: same user+type within 10 minutes suppresses the
+       branded email (bell row still created).
+
+HIGH-3 server_tracking platform-status columns ............ [KEPT — justified]
+       The columns are live-mapped and consumed by Zernio-routed dispatch
+       bookkeeping (server_tracking.php). Renaming would break the tracking
+       flow; the gateway-only truth is documented in CLAUDE.md.
+
+HIGH-4 Google OAuth missing CA bundle ..................... [FIXED]
+       ca_curl_setopt on both token + userinfo calls.
+
+HIGH-5 firecrawl missing CA bundle ........................ [FIXED]
+       ca_curl_setopt on all five cURL blocks.
+
+HIGH-6 auto-refill vs unconfigured gateway ................ [FIXED]
+       PaymentGateways::isEnabled($gateway) check before initiating; user
+       skipped with an error_log trail.
+
+HIGH-7 hard user delete orphans data ...................... [FIXED]
+       Soft-delete (status='deleted'), live campaigns paused, pending queue
+       jobs cancelled, scheduled posts cancelled, financials preserved.
+
+MED-1  admin 2FA warn-only ................................ [FIXED]
+       Guard redirects to security-2fa until enrolled.
+
+MED-2  GA placeholder id .................................. [FIXED]
+       Loaded only when site_settings.google_analytics_id is set; consent-
+       gated; no placeholder id ever shipped.
+
+MED-3  composer Windows .dll flag ......................... [FIXED]
+       vendor/bin/phpunit + platform php 8.3.
+
+MED-4  tickets duplicate dropdown option .................. [FIXED]
+       (verified removed)
+
+MED-5  rate-limit cache unbounded ......................... [FIXED]
+       Hourly sweep unlinks stale counters.
+
+MED-6  agency retainer USD ................................ [NOT-AN-ISSUE]
+       Same USD-canonical unit model as BUG-1 (see money.php).
+
+MED-7  status.php probe abuse ............................. [FIXED]
+       6 probes/min/IP rate limit + hourly service_check_log prune stamp.
+
+MED-8  installer web-accessible ........................... [FIXED — code side]
+       Auto-lock sentinel + setup token gate; deletion after install remains
+       an OPERATOR step.
+
+MED-9  capi CORS wildcard ................................. [FIXED]
+       Pinnable via site_settings.allowed_origins; wildcard only as fallback.
+
+LOW-1  HSTS commented ..................................... [OPERATOR]
+       Enable after SSL confirmed stable on the live host.
+
+LOW-2  developer email hardcoded .......................... [FIXED]
+       get_setting('developer_alert_email') with support@ fallback.
+
+LOW-3  invoice brand color ................................ [FIXED]
+       #c8ff00.
+
+LOW-4  UGC stubs auth-first UX ............................ [FIXED]
+       Stubs redirect before meaningful content; feature retired.
+
+LOW-5  title double-escape ................................ [NOT-AN-ISSUE]
+       Escape-once-then-raw-output is the correct pattern; the proposed
+       "fix" would have introduced an XSS hole. Verified by test.
+
+LOW-6  random prune 1-in-20 ............................... [FIXED]
+       Hourly file-stamp gate.
+
+LOW-7  CI workflow ........................................ [FIXED]
+       test.yml: lint all files + composer install + Unit suite + node checks.
+
+ARCH-1 two paid-user definitions .......................... [FIXED]
+       is_paid_user_sql() helper in the bootstrap; used by admin_messaging
+       and admin/users tier filter — single source of truth.
+
+ARCH-2 schema guard on first boot ......................... [DOCUMENTED]
+       DEPLOYMENT.md documents the CLI warm-up:
+       php -r "require 'config/schema_guard.php';"
+
+ARCH-3 worker no process lock ............................. [FIXED]
+       flock LOCK_EX|LOCK_NB on cache/queue_worker.lock.
+
+ARCH-4 tickets naming ..................................... [DOCUMENTED]
+       `tickets` = read surface; `support_tickets` = storage table. The view
+       definition ships in adsbooster_complete.sql (restored after it was
+       found deleted — see PASS-1/E1).
+
+================================================================================
+PART 3 — PASS HISTORY
+================================================================================
+
+PASS 1 (Dec 8) — first consolidated audit
+  E1  tickets view deleted from master schema (stray ";") → restored
+  E2  run_auto_buyer_cycle() undefined → AutoBuyerEngine::evaluateAllRules()
+  E3  send_notification_email() undefined → EmailService::sendDirectEmail()
+      + success-array handling
+  E4  uploads bypass validate_upload → both pages now route through
+      validate_upload + store_upload
+  E5  installer no auto-lock → sentinel + token gate
+  E6  notifications GET state change → POST-only
+  E7  marketplace_listings dead schema → removed (rows migrate first)
+  E8  silent DB credential fallback → production refusal guard
+  E9  API directory listings written to a dead table → marketplace_items
+
+PASS 2 (Dec 8) — features + deep sweep
+  · Zernio status reconciliation in pull_campaign_metrics
+  · UGC image/video engines deleted (gemini_engine, ai_video_engine);
+    AI rewired text-only; consultant deep-links fixed
+  · Upload previews fixed (recursion, drag-drop, object URLs)
+  · UGC pages/API retired to redirects/410
+  · Per-user Bundle.social teams (bundleTeamIdForUser) with copy migration
+  · bundle_promote_ad: confirmed launches cross-post organically
+  · Credentials quarantined to keys.local.php; admin key editing removed
+  · Upload validation (E4) + notifications CSRF (E6) shipped here
+
+PASS 3 (Dec 10) — see PART 2 ledger (all items above)
+
+PASS 4 (Dec 13) — remote sync + verification
+  · Fetched PR #3 (composer license metadata) + PR #4 (Zernio V2 tracking
+    via the official zernio-dev/zernio-php SDK — gateway base is now the
+    documented /api root with SDK-served V2 routes)
+  · upgrade_live_to_v6.sql section 5 aligned to the merged gateway base
+  · composer install pulled the official SDK; the new route test went green
+  · is_paid_user_sql() helper + audience authority doc (ARCH-1, BUG-3)
+  · error-found-prompt.txt rebuilt (this file)
+
+================================================================================
+PART 4 — VERIFICATION SNAPSHOT (this rebuild)
+================================================================================
+  lint        234/234 PHP files clean
+  unit tests  144 tests · 427 assertions · ALL GREEN
+  smoke       gateway 24 pass / 2 environmental · simulated-guards 5/5
+  upgrade sql 6 creates · 4 guarded alters · 1 guarded data-migration drop
+  wireframes  docs/architecture.md (7 diagrams)
+================================================================================
