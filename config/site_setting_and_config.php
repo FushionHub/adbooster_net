@@ -559,6 +559,26 @@ function is_admin(): bool
 }
 
 /** Superadmin: the only role that manages the product catalog/updates. */
+/**
+ * THE authoritative paid-user SQL expression (alias-aware).
+ *
+ * A user is PAID when the account carries a plan (users.plan_id, set by the
+ * payment processor) OR has at least one successful plan_subscription
+ * transaction. Used by admin messaging (audiences), the admin users tier
+ * filter, and anywhere the paid/free split matters — keep it in ONE place
+ * so the definitions can never drift apart (see the third-pass audit).
+ */
+function is_paid_user_sql(string $alias = 'u'): string
+{
+    return "(($alias.plan_id IS NOT NULL AND $alias.plan_id > 0)
+        OR EXISTS (
+            SELECT 1 FROM transactions t
+            WHERE t.user_id = $alias.id
+              AND t.type = 'plan_subscription'
+              AND t.status = 'successful'
+        ))";
+}
+
 function is_superadmin(): bool
 {
     return current_user_role() === 'superadmin';

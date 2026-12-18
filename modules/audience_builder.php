@@ -19,6 +19,14 @@ class AudienceBuilder
      * @return int The created segment ID
      * @throws Exception On database error
      */
+    /**
+     * Column authority (documented — see the dual-column note): the INSERT
+     * writes the same JSON into both `criteria` and `criteria_json` for
+     * backward compatibility with older readers; `criteria_json` is the
+     * AUTHORITATIVE column (every read goes through
+     * COALESCE(criteria_json, criteria), so json wins whenever present).
+     * Do not update one without the other.
+     */
     public static function createSegment(int $userId, string $name, array $criteria): int
     {
         try {

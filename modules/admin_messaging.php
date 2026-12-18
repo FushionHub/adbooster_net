@@ -34,15 +34,8 @@ class AdminMessaging
      * least one successful plan_subscription transaction. Both signals are
      * consulted so a payer is never missed by either path.
      */
-    private const PAID_EXPR = "(
-        (u.plan_id IS NOT NULL AND u.plan_id > 0)
-        OR EXISTS (
-            SELECT 1 FROM transactions t
-            WHERE t.user_id = u.id
-              AND t.type = 'plan_subscription'
-              AND t.status = 'successful'
-        )
-    )";
+    // Paid definition lives in the bootstrap helper is_paid_user_sql()
+    // (single source of truth shared with the admin users tier filter).
 
     /**
      * Resolve an audience to a compact recipient list.
@@ -53,7 +46,7 @@ class AdminMessaging
      */
     public static function resolveAudience(string $audience, int $singleId = 0): array
     {
-        $paidExpr = self::PAID_EXPR;
+        $paidExpr = is_paid_user_sql('u');
 
         if ($audience === 'single') {
             $u = db()->fetchOne(
@@ -112,7 +105,7 @@ class AdminMessaging
      */
     public static function audienceCounts(): array
     {
-        $paidExpr = self::PAID_EXPR;
+        $paidExpr = is_paid_user_sql('u');
         try {
             $row = db()->fetchOne(
                 "SELECT COUNT(*) AS total,

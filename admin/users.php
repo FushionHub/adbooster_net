@@ -233,15 +233,7 @@ $perPage    = in_array($perPageRaw, [10, 25, 50, 100], true) ? $perPageRaw : 25;
 // ONE paid definition, shared with the messaging engine: the account carries
 // a plan (users.plan_id, set by the payment processor) OR has at least one
 // successful plan_subscription transaction.
-$paidExpr = "(
-    (u.plan_id IS NOT NULL AND u.plan_id > 0)
-    OR EXISTS (
-        SELECT 1 FROM transactions t
-        WHERE t.user_id = u.id
-          AND t.type = 'plan_subscription'
-          AND t.status = 'successful'
-    )
-)";
+$paidExpr = is_paid_user_sql('u');
 
 $conds  = ['1=1'];
 $params = [];
