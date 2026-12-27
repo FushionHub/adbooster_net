@@ -61,11 +61,18 @@ final class TwoFactorAuthTest extends TestCase
         $this->assertStringContainsString(rawurlencode('Adsbooster.net:user+tag@example.com'), $uri);
     }
 
-    public function testQRCodeUrlWrapsOtpAuthUriEncoded(): void
+    public function testSetupPageRendersQrLocallyWithoutSendingSecretToThirdParties(): void
     {
-        $url = TwoFactorAuth::getQRCodeUrl('ABC234DEF567', 'user@example.com');
-        $this->assertStringStartsWith('https://api.qrserver.com/v1/create-qr-code/?size=256x256&margin=10&data=', $url);
-        $this->assertStringContainsString(rawurlencode('otpauth://totp/'), $url);
+        // The otpauth URI embeds the live TOTP secret. Rendering it through
+        // an external QR image API (the old api.qrserver.com hotlink) would
+        // disclose the second factor to a third party. The setup page must
+        // generate the QR in-browser instead.
+        $page = (string)file_get_contents(__DIR__ . '/../../security-2fa.php');
+
+        $this->assertStringNotContainsString('api.qrserver.com', $page, '2FA setup must not ship the TOTP secret to an external QR service');
+        $this->assertStringNotContainsString('quickchart.io', $page, '2FA setup must not ship the TOTP secret to an external QR service');
+        $this->assertStringContainsString('id="qrCodeCanvas"', $page, 'QR must be rendered client-side');
+        $this->assertStringContainsString('renderJsQrFallback', $page, 'client-side QR renderer must be wired up');
     }
 
     // ---------------------------------------------------------------

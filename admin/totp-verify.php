@@ -6,11 +6,23 @@ require_once __DIR__ . '/../modules/two_factor.php';
 require_once __DIR__ . '/../modules/email_service.php';
 
 $pendingAdminId = (int)($_SESSION['admin_pending_totp'] ?? 0);
+// The admin guard (includes/admin_guard.php) also redirects HERE when an
+// admin has 2FA enrolled but this session has not passed the challenge yet
+// — e.g. right after forced enrolment via security-2fa.php, where
+// `admin_pending_totp` was never set. Without this fallback the page bounced
+// to admin-login, which bounced a still-authenticated session straight back
+// to the guard: an infinite redirect loop that locked admins out of the
+// panel. The challenge itself is NOT skipped — the code below still runs.
+if ($pendingAdminId <= 0 && is_logged_in()
+    && in_array(current_user_role(), ['admin', 'superadmin'], true)) {
+    $pendingAdminId = current_user_id();
+    $_SESSION['admin_pending_totp'] = $pendingAdminId;
+}
 if ($pendingAdminId <= 0) {
     redirect(url('admin-login'));
 }
 
-$admin = db()->fetchOne("SELECT * FROM users WHERE id = ? AND role = 'admin'", [$pendingAdminId]);
+$admin = db()->fetchOne("SELECT * FROM users WHERE id = ? AND role IN ('admin', 'superadmin')", [$pendingAdminId]);
 if (!$admin) {
     unset($_SESSION['admin_pending_totp']);
     redirect(url('admin-login'));

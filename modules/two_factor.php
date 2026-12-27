@@ -63,19 +63,6 @@ class TwoFactorAuth
     }
 
     /**
-     * Generate a Google Authenticator compatible QR code URL.
-     *
-     * @param string $secret The Base32 encoded TOTP secret
-     * @param string $email  User's email address (used as account name)
-     * @return string Live QR code image URL via reliable api.qrserver.com
-     */
-    public static function getQRCodeUrl(string $secret, string $email): string
-    {
-        $otpauthUri = self::getOtpAuthUri($secret, $email);
-        return 'https://api.qrserver.com/v1/create-qr-code/?size=256x256&margin=10&data=' . rawurlencode($otpauthUri);
-    }
-
-    /**
      * Verify a TOTP code against the stored secret.
      *
      * Implements RFC 6238 with a time window to account for clock drift.

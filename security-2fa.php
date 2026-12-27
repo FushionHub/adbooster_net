@@ -22,7 +22,9 @@ if (empty($setupSecret)) {
     $setupSecret = !empty($userData['two_factor_secret']) ? $userData['two_factor_secret'] : TwoFactorAuth::generateSecret();
     $_SESSION['setup_totp_secret'] = $setupSecret;
 }
-$qrCodeUrl  = TwoFactorAuth::getQRCodeUrl($setupSecret, $userData['email']);
+// NOTE: no QR image URL is built here. The otpauth URI contains this
+// account's live TOTP secret, so the setup page renders the QR locally with
+// qrcodejs instead of sending the secret to an external image API.
 $otpauthUri = TwoFactorAuth::getOtpAuthUri($setupSecret, $userData['email']);
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && csrf_verify()) {
@@ -67,6 +69,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && csrf_verify()) {
             ], 'id = ?', [$userId]);
 
             unset($_SESSION['setup_totp_secret'], $_SESSION['temp_email_2fa_code']);
+
+            // Enrolling required a valid second-factor code, so an admin who
+            // completes it has satisfied the challenge. Record that here:
+            // otherwise includes/admin_guard.php bounces this session to
+            // admin/totp-verify (which needs `admin_pending_totp` from the
+            // login flow) → admin-login → back to the guard — an infinite
+            // redirect loop that locks the admin out of the panel.
+            if (in_array((string)current_user_role(), ['admin', 'superadmin'], true)) {
+                $_SESSION['admin_2fa_verified'] = time();
+            }
 
             $success = 'Two-Factor Authentication is now ENABLED on your account! Save your emergency backup codes below.';
             $is2faEnabled = true;
@@ -226,8 +238,15 @@ require_once __DIR__ . '/includes/app_header.php';
                     <div class="row align-items-center g-4">
                         <div class="col-md-4 text-center">
                             <div style="background:#fff;padding:12px;border-radius:14px;display:inline-block;box-shadow:0 8px 30px rgba(0,0,0,0.5);">
-                                <img id="qrCodeImage" src="<?= e($qrCodeUrl) ?>" alt="Google Authenticator QR Code" style="width:160px;height:160px;display:block;" onerror="renderJsQrFallback()">
-                                <div id="qrCodeCanvas" style="display:none;width:160px;height:160px;"></div>
+                                <!--
+                                  The QR is rendered CLIENT-SIDE with qrcodejs below.
+                                  It must never be fetched from an external image API:
+                                  the otpauth URI carries this account's live TOTP
+                                  secret, and sending it to a third-party host would
+                                  hand out the second factor.
+                                -->
+                                <div id="qrCodeCanvas" role="img" aria-label="Google Authenticator QR Code" style="width:160px;height:160px;"></div>
+                                <noscript><div style="width:160px;font-size:12px;color:#333;text-align:center;padding:8px;">JavaScript is off — use the manual key below instead.</div></noscript>
                             </div>
                             <div style="font-size:12px;color:var(--fg2);margin-top:10px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px;">
                                 <i class="ph ph-qr-code text-accent"></i> Real-Time TOTP QR
@@ -336,26 +355,30 @@ function select2faType(type) {
 }
 
 function renderJsQrFallback() {
-    const img = document.getElementById('qrCodeImage');
     const canvasBox = document.getElementById('qrCodeCanvas');
-    if (img && canvasBox) {
-        img.style.display = 'none';
-        canvasBox.style.display = 'block';
-        canvasBox.innerHTML = '';
-        try {
-            new QRCode(canvasBox, {
-                text: <?= json_encode($otpauthUri) ?>,
-                width: 160,
-                height: 160,
-                colorDark: "#000000",
-                colorLight: "#ffffff",
-                correctLevel: QRCode.CorrectLevel.M
-            });
-        } catch (e) {
-            console.error("QR Code JS fallback error", e);
-        }
+    if (!canvasBox) return;
+    canvasBox.innerHTML = '';
+    if (typeof QRCode === 'undefined') {
+        // CDN blocked/offline — the manual Base32 key below still works.
+        canvasBox.innerHTML = '<div style="width:160px;font-size:12px;color:#333;text-align:center;padding:8px;">QR unavailable — enter the manual key below.</div>';
+        return;
+    }
+    try {
+        new QRCode(canvasBox, {
+            text: <?= json_encode($otpauthUri) ?>,
+            width: 160,
+            height: 160,
+            colorDark: "#000000",
+            colorLight: "#ffffff",
+            correctLevel: QRCode.CorrectLevel.M
+        });
+    } catch (e) {
+        console.error("QR Code JS fallback error", e);
+        canvasBox.innerHTML = '<div style="width:160px;font-size:12px;color:#333;text-align:center;padding:8px;">QR unavailable — enter the manual key below.</div>';
     }
 }
+// Render immediately: the library tag above has already executed.
+renderJsQrFallback();
 
 function copySecretKey(secret) {
     navigator.clipboard.writeText(secret).then(() => {
