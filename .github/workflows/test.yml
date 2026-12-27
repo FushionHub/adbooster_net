@@ -37,3 +37,115 @@ jobs:
         run: |
           node --check api/v1/sdk/adsbooster.js
           node --check assets/js/adsbooster-ui.js
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # scan full history, not just the tip
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Secret scan (current tree)
+        # Fails on live-shaped credentials in tracked files. Placeholders
+        # ('' / YOUR_…) do not match. Docs only reference truncated prefixes.
+        run: |
+          FAILS=0
+          PATTERNS=(
+            "sk_[0-9a-f]{40,}"
+            "FLWSECK-[A-Za-z0-9]{20,}"
+            "FLWPUBK-[A-Za-z0-9]{20,}"
+            "nvapi-[A-Za-z0-9_]{20,}"
+            "r8_[A-Za-z0-9]{30,}"
+            "fal_sk_[A-Za-z0-9:]{30,}"
+            "fc-[0-9a-f]{24,}"
+            "ghp_[A-Za-z0-9]{36}"
+            "github_pat_[A-Za-z0-9_]{40,}"
+            "AKIA[0-9A-Z]{16}"
+            "AIza[0-9A-Za-z_-]{35}"
+            "xox[baprs]-[A-Za-z0-9-]{10,}"
+            "-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"
+          )
+          for p in "${PATTERNS[@"}"; do
+            if git grep -nIE "$p" -- . ':(exclude)docs/SECURITY_AUDIT.md' ':(exclude)find-errors.txt' 2>/dev/null | head -5; then
+              echo "::error::secret pattern matched: $p"
+              FAILS=$((FAILS+1))
+            fi
+          done
+          # Non-empty credential defines anywhere in PHP sources
+          # (placeholder values YOUR_…/EXAMPLE/… are allowed)
+          DEFINES=$(git grep -nIE "define\('[A-Z0-9_]*(KEY|SECRET|TOKEN|PASSWORD)'[[:space:]]*,[[:space:]]*'[A-Za-z0-9_\-]{16,}'" -- '*.php' 2>/dev/null | grep -vE "YOUR_|EXAMPLE|PLACEHOLDER|example" || true)
+          if [ -n "$DEFINES" ]; then
+            echo "$DEFINES" | head -5
+            echo "::error::hardcoded credential define() found"
+            FAILS=$((FAILS+1))
+          fi
+          echo "secret-scan failures: $FAILS"
+          [ "$FAILS" -eq 0 ]
+
+      - name: Dependency audit (Composer)
+        run: |
+          composer audit --no-interaction 2>&1 | tee composer-audit.txt
+          if ! grep -q "No security vulnerability advisories found" composer-audit.txt; then
+            echo "::error::composer reported security advisories"
+            exit 1
+          fi
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: adsbooster
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, pdo_mysql, mbstring, json
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Import schema into service MySQL
+        # --force: the master dump has one known non-fatal bad INSERT row;
+        # schema creation and all other seeds must still apply.
+        run: mysql -h127.0.0.1 -P3306 -uroot -proot --force adsbooster < database/adsbooster_complete.sql
+
+      - name: Clone adsbooster_test
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: "3306"
+          DB_USER: root
+          DB_PASS: root
+          DB_SOURCE_NAME: adsbooster
+          DB_NAME: adsbooster_test
+        run: php tests/make-test-db.php
+
+      - name: Run PHPUnit (full suite — Unit + Integration)
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: "3306"
+          DB_USER: root
+          DB_PASS: root
+        run: vendor/bin/phpunit
