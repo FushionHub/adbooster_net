@@ -104,6 +104,11 @@ if (!empty($_SESSION['adsbooster_consent'])) {
     </div>
 </div>
 
+<!-- Persistent control: reopen cookie preferences after the initial choice -->
+<button id="cookie-prefs-fab" class="d-none" type="button" aria-label="Open cookie preferences" title="Cookie preferences">
+    <i class="ph ph-cookie" aria-hidden="true"></i>
+</button>
+
 <style>
     #cookie-consent-banner {
         position: fixed;
@@ -190,6 +195,30 @@ if (!empty($_SESSION['adsbooster_consent'])) {
     .cookie-toggle-switch input:checked + .cookie-toggle-slider:before {
         transform: translateX(18px);
     }
+    #cookie-prefs-fab {
+        position: fixed;
+        bottom: 16px;
+        left: 16px;
+        z-index: 99998;
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        background: #18181b;
+        border: 1px solid #3f3f46;
+        color: #d4d4d8;
+        font-size: 18px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: border-color 0.2s, color 0.2s;
+    }
+    #cookie-prefs-fab:hover,
+    #cookie-prefs-fab:focus-visible {
+        border-color: var(--main-600);
+        color: var(--main-600);
+        outline: none;
+    }
     @media (max-width: 768px) {
         #cookie-banner-main .d-flex {
             flex-direction: column;
@@ -234,9 +263,22 @@ if (!empty($_SESSION['adsbooster_consent'])) {
         document.cookie = name + '=' + value + ';expires=' + d.toUTCString() + ';path=/;SameSite=Lax';
     }
 
+    // The banner writes this cookie raw; the Privacy Center writes it through
+    // PHP's setcookie(), which URL-encodes the value. Accept both shapes.
+    function readPrefsCookie() {
+        var raw = getCookie('adsbooster_consent_prefs');
+        if (!raw) return null;
+        try { return JSON.parse(raw); } catch (e) {}
+        try { return JSON.parse(decodeURIComponent(raw)); } catch (e) {}
+        return null;
+    }
+
     function sendConsent(necessary, preferences, analytics, marketing) {
         var uuid = getCookie('adsbooster_consent_uuid') || generateUUID();
-        var baseUrl = window.BASE_URL || '';
+        // BASE_URL is derived server-side from the allow-listed host, so the
+        // handler resolves correctly on subdirectory installs too (a bare
+        // '/includes/...' path would 404 under /adsbooster in local dev).
+        var baseUrl = window.BASE_URL || <?= json_encode(rtrim((string)BASE_URL, '/'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
         var params = new URLSearchParams({
             action: 'save',
@@ -261,8 +303,8 @@ if (!empty($_SESSION['adsbooster_consent'])) {
                     marketing: marketing ? 1 : 0
                 }), 365);
                 banner.classList.add('d-none');
-                if (analytics) loadAnalytics();
-                if (marketing) loadMarketing();
+                loadTracking(analytics, marketing);
+                showCookieFab();
             })
             .catch(function() {
                 setCookie('adsbooster_consent', '1', 365);
@@ -273,9 +315,21 @@ if (!empty($_SESSION['adsbooster_consent'])) {
                     marketing: marketing ? 1 : 0
                 }), 365);
                 banner.classList.add('d-none');
-                if (analytics) loadAnalytics();
-                if (marketing) loadMarketing();
+                loadTracking(analytics, marketing);
+                showCookieFab();
             });
+    }
+
+    // Consent-gated tracking entry point: nothing optional loads before the
+    // visitor has made an explicit choice for that category. If the
+    // container is already live, every later choice (including a full
+    // revoke) is synced to it via Consent Mode.
+    function loadTracking(analytics, marketing) {
+        if (analytics) loadAnalytics();
+        if (marketing) loadMarketing();
+        if (analytics || marketing || window._adsbooster_gtm_loaded) {
+            loadGTM(!!analytics, !!marketing);
+        }
     }
 
     function loadAnalytics() {
@@ -301,6 +355,60 @@ if (!empty($_SESSION['adsbooster_consent'])) {
         window._adsbooster_marketing_loaded = true;
     }
 
+    // Google Tag Manager (container GTM-NZDVJ9PK). Loaded only after the
+    // visitor grants analytics or marketing consent. Consent Mode defaults
+    // are pushed before gtm.js so any tag inside the container respects the
+    // categories the visitor refused. The noscript fallback iframe is
+    // deliberately omitted: without JavaScript no consent choice can be
+    // made, so loading tracking from a noscript element would bypass
+    // consent.
+    function loadGTM(analyticsGranted, marketingGranted) {
+        var gtmId = <?= json_encode(trim((string)get_setting('gtm_container_id', 'GTM-NZDVJ9PK')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        if (!gtmId) return;
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { window.dataLayer.push(arguments); }
+        var consent = {
+            analytics_storage: analyticsGranted ? 'granted' : 'denied',
+            ad_storage: marketingGranted ? 'granted' : 'denied',
+            ad_user_data: marketingGranted ? 'granted' : 'denied',
+            ad_personalization: marketingGranted ? 'granted' : 'denied'
+        };
+        if (window._adsbooster_gtm_loaded) {
+            // Preferences changed after the container loaded: sync Consent
+            // Mode instead of injecting a second gtm.js copy.
+            gtag('consent', 'update', consent);
+            return;
+        }
+        window._adsbooster_gtm_loaded = true;
+        gtag('consent', 'default', consent);
+        gtag('js', new Date());
+        var s = document.createElement('script');
+        s.src = 'https://www.googletagmanager.com/gtm.js?id=' + encodeURIComponent(gtmId);
+        s.async = true;
+        document.head.appendChild(s);
+    }
+
+    // Small control that lets visitors reopen cookie preferences after their
+    // initial decision (a requirement of the consent policy).
+    var prefsFab = document.getElementById('cookie-prefs-fab');
+
+    function showCookieFab() {
+        if (prefsFab) prefsFab.classList.remove('d-none');
+    }
+
+    function hideCookieFab() {
+        if (prefsFab) prefsFab.classList.add('d-none');
+    }
+
+    if (prefsFab) {
+        prefsFab.addEventListener('click', function() {
+            hideCookieFab();
+            mainPanel.classList.add('d-none');
+            settingsPanel.classList.remove('d-none');
+            banner.classList.remove('d-none');
+        });
+    }
+
     document.getElementById('cookie-btn-reject').addEventListener('click', function() {
         sendConsent(true, false, false, false);
     });
@@ -316,7 +424,14 @@ if (!empty($_SESSION['adsbooster_consent'])) {
 
     document.getElementById('cookie-close-panel').addEventListener('click', function() {
         settingsPanel.classList.add('d-none');
-        mainPanel.classList.remove('d-none');
+        if (getCookie('adsbooster_consent')) {
+            // Reopened from the preferences control: dismiss without forcing
+            // the visitor to re-confirm an already-recorded choice.
+            banner.classList.add('d-none');
+            showCookieFab();
+        } else {
+            mainPanel.classList.remove('d-none');
+        }
     });
 
     document.getElementById('cookie-btn-save-prefs').addEventListener('click', function() {
@@ -334,13 +449,10 @@ if (!empty($_SESSION['adsbooster_consent'])) {
     if (!getCookie('adsbooster_consent')) {
         banner.classList.remove('d-none');
     } else {
-        var savedPrefs = getCookie('adsbooster_consent_prefs');
+        showCookieFab();
+        var savedPrefs = readPrefsCookie();
         if (savedPrefs) {
-            try {
-                var p = JSON.parse(savedPrefs);
-                if (p.analytics) loadAnalytics();
-                if (p.marketing) loadMarketing();
-            } catch(e) {}
+            loadTracking(savedPrefs.analytics, savedPrefs.marketing);
         }
     }
 })();

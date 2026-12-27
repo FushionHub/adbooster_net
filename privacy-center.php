@@ -64,6 +64,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             setcookie('consent_analytics', (string)$analytics, time() + 365 * 86400, '/');
             setcookie('consent_marketing', (string)$marketing, time() + 365 * 86400, '/');
 
+            // Keep the cookie banner's state in sync. The consent script —
+            // and the Google Tag Manager gate — read the adsbooster_consent*
+            // cookies, so a choice made here must be visible there; otherwise
+            // tracking would keep running on a stale decision (or the banner
+            // would keep re-appearing after the visitor already chose here).
+            $bannerPrefs = [
+                'necessary'   => 1,
+                'preferences' => 0,
+                'analytics'   => $analytics,
+                'marketing'   => $marketing,
+            ];
+            $rawBannerPrefs = $_COOKIE['adsbooster_consent_prefs'] ?? '';
+            if (is_string($rawBannerPrefs) && $rawBannerPrefs !== '') {
+                $decodedBannerPrefs = json_decode($rawBannerPrefs, true);
+                if (!is_array($decodedBannerPrefs)) {
+                    $decodedBannerPrefs = json_decode((string)rawurldecode($rawBannerPrefs), true);
+                }
+                if (is_array($decodedBannerPrefs) && isset($decodedBannerPrefs['preferences'])) {
+                    $bannerPrefs['preferences'] = (int)$decodedBannerPrefs['preferences'];
+                }
+            }
+            setcookie('adsbooster_consent', '1', time() + 365 * 86400, '/');
+            setcookie('adsbooster_consent_uuid', $consentUuid, time() + 365 * 86400, '/');
+            setcookie('adsbooster_consent_prefs', (string)json_encode($bannerPrefs), time() + 365 * 86400, '/');
+
             try {
                 db()->insert('cookie_consents', [
                     'user_id'      => $userId,
@@ -123,8 +148,28 @@ try {
 }
 
 $latestConsent = !empty($consentHistory) ? $consentHistory[0] : null;
-$hasAnalytics = $latestConsent ? (bool)$latestConsent['analytics'] : true;
-$hasMarketing = $latestConsent ? (bool)$latestConsent['marketing'] : true;
+// Optional categories are OFF until the visitor has actually chosen them:
+// pre-ticked consent boxes are not valid consent, and the banner also
+// starts from "no choice yet". Fall back to the banner's own cookie for
+// visitors whose consent row predates user_id being recorded.
+$hasAnalytics = false;
+$hasMarketing = false;
+if ($latestConsent) {
+    $hasAnalytics = (bool)$latestConsent['analytics'];
+    $hasMarketing = (bool)$latestConsent['marketing'];
+} else {
+    $rawBannerPrefs = $_COOKIE['adsbooster_consent_prefs'] ?? '';
+    if (is_string($rawBannerPrefs) && $rawBannerPrefs !== '') {
+        $decodedBannerPrefs = json_decode($rawBannerPrefs, true);
+        if (!is_array($decodedBannerPrefs)) {
+            $decodedBannerPrefs = json_decode((string)rawurldecode($rawBannerPrefs), true);
+        }
+        if (is_array($decodedBannerPrefs)) {
+            $hasAnalytics = !empty($decodedBannerPrefs['analytics']);
+            $hasMarketing = !empty($decodedBannerPrefs['marketing']);
+        }
+    }
+}
 
 $pageTitle = 'Privacy Center & Data Rights — ' . get_setting('site_name', 'Adsbooster.net');
 require_once __DIR__ . '/includes/app_header.php';

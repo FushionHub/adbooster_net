@@ -335,6 +335,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') close
 // ── Onboarding popup + social connector (responsive, gateway-backed) ──
 require_once __DIR__ . '/onboarding_popup.php';
 ?>
+<?php require_once __DIR__ . '/cookie_consent.php'; ?>
 <script src="<?= BASE_URL ?>/assets/js/adsbooster-ui.js?v=1" defer></script>
 </body>
 </html>

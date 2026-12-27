@@ -15,6 +15,8 @@ $cookies = [
     ['consent_analytics', 'Analytics', '1 year', 'Set when you adjust analytics consent in the Privacy Center.'],
     ['consent_marketing', 'Marketing', '1 year', 'Set when you adjust marketing consent in the Privacy Center.'],
     ['review_prompt_dismissed', 'Functionality', '7 days', 'Stops the review prompt reappearing after you dismiss it.'],
+    ['_ga, _ga_*', 'Analytics', '13 months', 'Set by Google Analytics only after you consent to analytics. Counts visits and page views so we can see which pages are useful. No analytics id is loaded before you agree.'],
+    ['Google advertising cookies', 'Marketing', '90 days', 'May be set by advertising tags inside our Google Tag Manager container, and only after you consent to marketing. Used to measure ad campaign results.'],
 ];
 ?>
 
@@ -68,10 +70,13 @@ $cookies = [
             <p>
                 Our own site does not set advertising cookies. When you connect a third-party account (Meta, Google, TikTok) or embed their content, that platform sets its own cookies under its own policy. We do not control those, and we recommend you read their policies before connecting an account.
             </p>
+            <p>
+                We use <strong>Google Tag Manager</strong> (container <code>GTM-NZDVJ9PK</code>) to manage measurement and marketing tags from one place. The container script is not requested at all until you have accepted analytics or marketing in our banner; when it does load, Google Consent Mode defaults are set first so tags inside it cannot read or write storage for a category you refused. You can change your choice at any time with the cookie button in the bottom-left corner of any page.
+            </p>
 
             <h3 class="h5 text-white fw-bold tw-mt-6 tw-mb-3">5. Changing your choice</h3>
             <p>
-                You can change your cookie preferences at any time in the <a href="<?= url('privacy-center') ?>" class="text-main-600 text-decoration-underline">Privacy Center</a>, or clear cookies through your browser settings. Turning off strictly necessary cookies will sign you out and break login.
+                You can change your cookie preferences at any time with the cookie button in the bottom-left corner of any page, in the <a href="<?= url('privacy-center') ?>" class="text-main-600 text-decoration-underline">Privacy Center</a>, or clear cookies through your browser settings. Turning off strictly necessary cookies will sign you out and break login.
             </p>
 
             <h3 class="h5 text-white fw-bold tw-mt-6 tw-mb-3">6. Do Not Track and Global Privacy Control</h3>

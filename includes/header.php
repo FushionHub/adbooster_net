@@ -580,7 +580,7 @@ function _navSubActive(string $page): string {
                             try {
                                 $stmt = db()->fetch("SELECT COUNT(*) as cnt FROM notifications WHERE user_id = ? AND is_read = 0", [current_user_id()]);
                                 $unreadCount = (int)($stmt['cnt'] ?? 0);
-                            } catch (Throwable $e) {
+                            } catch (\Throwable $e) {
                                 // silently fail
                             }
                             if ($unreadCount > 0): ?>

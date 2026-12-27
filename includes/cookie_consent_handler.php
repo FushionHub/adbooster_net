@@ -46,14 +46,14 @@ $preferences = (int)($_GET['preferences'] ?? $_POST['preferences'] ?? 0);
 $analytics = (int)($_GET['analytics'] ?? $_POST['analytics'] ?? 0);
 $marketing = (int)($_GET['marketing'] ?? $_POST['marketing'] ?? 0);
 
-$ip = '0.0.0.0';
-foreach (['HTTP_CLIENT_IP', 'HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR'] as $key) {
-    if (!empty($_SERVER[$key])) {
-        $ip = trim(explode(',', $_SERVER[$key])[0]);
-        if (filter_var($ip, FILTER_VALIDATE_IP)) break;
-        $ip = '0.0.0.0';
-    }
-}
+// Associate the consent record with the signed-in account when there is one,
+// so the Privacy Center (which lists consent rows by user_id) can show and
+// amend the choice the visitor actually made in the banner.
+$currentUserId = function_exists('current_user_id') ? current_user_id() : null;
+
+// client_ip() only honours forwarded headers behind a private proxy hop,
+// so a visitor cannot spoof the IP recorded on their consent row.
+$ip = client_ip();
 
 $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
 $currentPage = $_SERVER['HTTP_REFERER'] ?? $_SERVER['REQUEST_URI'] ?? '';
@@ -66,24 +66,29 @@ try {
     );
 
     if ($existing) {
+        $updateData = [
+            'necessary'   => $necessary,
+            'preferences' => $preferences,
+            'analytics'   => $analytics,
+            'marketing'   => $marketing,
+            'ip_address'  => $ip,
+            'user_agent'  => $userAgent,
+            'current_page'=> $currentPage,
+            'updated_at'  => $createdAt,
+        ];
+        if ($currentUserId !== null) {
+            $updateData['user_id'] = $currentUserId;
+        }
         db()->update(
             'cookie_consents',
-            [
-                'necessary'   => $necessary,
-                'preferences' => $preferences,
-                'analytics'   => $analytics,
-                'marketing'   => $marketing,
-                'ip_address'  => $ip,
-                'user_agent'  => $userAgent,
-                'current_page'=> $currentPage,
-                'updated_at'  => $createdAt,
-            ],
+            $updateData,
             'consent_uuid = ?',
             [$consentUuid]
         );
     } else {
         db()->insert('cookie_consents', [
             'consent_uuid' => $consentUuid,
+            'user_id'      => $currentUserId,
             'necessary'    => $necessary,
             'preferences'  => $preferences,
             'analytics'    => $analytics,

@@ -75,7 +75,7 @@ try {
         'request_uri' => $requestUri,
         'country'     => '', // Can be populated by geo-IP service later
     ]);
-} catch (Throwable $e) {
+} catch (\Throwable $e) {
     // Silently fail - never block page render
     error_log("Tracker error: " . $e->getMessage());
 }
