@@ -21,6 +21,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     exit;
 }
 
+if (!csrf_verify()) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => 'Invalid security token.']);
+    exit;
+}
+
 if (isset($_GET['id']) || isset($_POST['id'])) {
     $id = (int)($_POST['id'] ?? $_GET['id']);
     db()->update('notifications', ['is_read' => 1, 'read_at' => date('Y-m-d H:i:s')], 'id = ? AND user_id = ?', [$id, $userId]);

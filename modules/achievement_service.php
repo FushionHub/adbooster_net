@@ -42,7 +42,7 @@ class AchievementService
                     self::awardAchievement($userId, (int) $achievement['id']);
                 }
             }
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("AchievementService::checkAndAward Error: " . $e->getMessage());
             throw $e;
         }
@@ -70,7 +70,7 @@ class AchievementService
             );
             $stmt->execute([$userId]);
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("AchievementService::getUserAchievements Error: " . $e->getMessage());
             throw $e;
         }
@@ -93,7 +93,7 @@ class AchievementService
                  ORDER BY points ASC, name ASC"
             );
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("AchievementService::getAllAchievements Error: " . $e->getMessage());
             throw $e;
         }
@@ -194,7 +194,7 @@ class AchievementService
                 default:
                     return false;
             }
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("AchievementService::checkAchievement Error: " . $e->getMessage());
             return false;
         }
@@ -255,7 +255,7 @@ class AchievementService
             }
 
             $db->commit();
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             if (isset($db) && $db->inTransaction()) {
                 $db->rollBack();
             }

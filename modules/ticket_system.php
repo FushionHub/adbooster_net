@@ -66,10 +66,13 @@ class TicketSystem
         $ticketNumber = self::generateTicketNumber();
 
         try {
-            $ticketId = db()->insert('tickets', [
+            // Insert into the base table directly: `tickets` is only a view
+            // (ticket_type AS type) and view INSERTs are not reliable across
+            // MySQL versions/configurations.
+            $ticketId = db()->insert('support_tickets', [
                 'ticket_number' => $ticketNumber,
                 'user_id'       => $userId,
-                'type'          => $type,
+                'ticket_type'   => $type,
                 'priority'      => $priority,
                 'subject'       => trim($subject),
                 'status'        => 'open',

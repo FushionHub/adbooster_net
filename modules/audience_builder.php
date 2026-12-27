@@ -45,7 +45,7 @@ class AudienceBuilder
             ]);
 
             return (int) $db->lastInsertId();
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("AudienceBuilder::createSegment Error: " . $e->getMessage());
             throw $e;
         }
@@ -77,7 +77,7 @@ class AudienceBuilder
             }
 
             return $segments;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("AudienceBuilder::getSegments Error: " . $e->getMessage());
             throw $e;
         }
@@ -138,7 +138,7 @@ class AudienceBuilder
                 'platform' => $campaign['campaign_type'],
                 'message' => 'Lookalike generated successfully'
             ];
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("AudienceBuilder::suggestLookalike Error: " . $e->getMessage());
             return [
                 'success' => false,
@@ -169,7 +169,7 @@ class AudienceBuilder
             $stmt->execute([$segmentId]);
 
             return $stmt->rowCount() > 0;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("AudienceBuilder::deleteSegment Error: " . $e->getMessage());
             throw $e;
         }

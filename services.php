@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-$pageTitle = 'Services - Adsbooster.net'; require __DIR__ . '/includes/header.php'; ?>
+$pageTitle = 'Services - Adsbooster.net'; require_once __DIR__ . '/includes/header.php'; ?>
 
         <!-- ==================== Breadcrumb Start Here ==================== -->
 <section class="breadcrumb position-relative background-img bg-img z-1 mb-0" data-background-image="<?= ASSETS_URL ?>/images/thumbs/breadcrumb-bg-img.png">
@@ -591,4 +591,4 @@ $pageTitle = 'Services - Adsbooster.net'; require __DIR__ . '/includes/header.ph
 </section>
 <!-- ============================ BLog section end ======================== -->
 
-<?php require __DIR__ . '/includes/footer.php'; ?>
+<?php require_once __DIR__ . '/includes/footer.php'; ?>

@@ -49,7 +49,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && csrf_verify()) {
             'requirements'       => $requirements,
             'skills_required'    => $skillsRequired,
             'status'             => 'open',
-            'featured'           => 1,
+            // Featured slots are granted by admins only (admin/jobs.php toggle);
+            // self-posted jobs must not bypass that.
+            'featured'           => 0,
             'views_count'        => 0,
             'applications_count' => 0,
             'created_at'         => date('Y-m-d H:i:s'),

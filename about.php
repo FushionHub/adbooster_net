@@ -785,7 +785,6 @@ require_once __DIR__ . '/includes/header.php';
     </div>
 </div>
 
-<?php require_once __DIR__ . '/includes/footer.php'; ?>
                 <!-- Pricing CTA: no pricing display here, just a link to the pricing page -->
 <section class="pricing-cta py-120">
   <div class="container">
@@ -816,3 +815,5 @@ require_once __DIR__ . '/includes/header.php';
   </div>
 </section>
 <!-- ========================= pricing plan two section end =============================== -->
+
+<?php require_once __DIR__ . '/includes/footer.php'; ?>

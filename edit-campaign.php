@@ -263,7 +263,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     try {
                         require_once __DIR__ . '/modules/notification_service.php';
                         NotificationService::create((int)$userId, 'campaign', 'Campaign Updated', 'Campaign "' . $campaignName . '" was updated.');
-                    } catch (Throwable $e) {
+                    } catch (\Throwable $e) {
                         error_log('Campaign notification failed: ' . $e->getMessage());
                     }
 
@@ -276,7 +276,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     redirect(url('dashboard'));
                 }
-            } catch (Throwable $e) {
+            } catch (\Throwable $e) {
                 error_log('Edit campaign failed: ' . $e->getMessage());
                 if ($e->getMessage() === 'insufficient ad credits') {
                     $errors[] = 'Not enough ad credits for the new budget. Please top up your wallet first.';

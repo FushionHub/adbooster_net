@@ -60,7 +60,7 @@ class ReferralEngine
             $stmt->execute([$code, $userId]);
 
             return $code;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ReferralEngine::generateCode Error: " . $e->getMessage());
             throw $e;
         }
@@ -97,7 +97,7 @@ class ReferralEngine
             $referralId = ReferralService::record((int)$referrer['id'], $newUserId, $code);
 
             return $referralId > 0;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ReferralEngine::processReferral Error: " . $e->getMessage());
             throw $e;
         }
@@ -121,7 +121,7 @@ class ReferralEngine
                 'total_earned'    => $stats['earned'],
                 'pending_earned'  => $stats['pending_amount'],
             ];
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ReferralEngine::getReferralStats Error: " . $e->getMessage());
             throw $e;
         }
@@ -155,7 +155,7 @@ class ReferralEngine
             );
             $stmt->execute([$userId]);
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ReferralEngine::getReferredUsers Error: " . $e->getMessage());
             throw $e;
         }

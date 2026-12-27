@@ -51,7 +51,7 @@ try {
             $platformOptions[] = $pName;
         }
     }
-} catch (Throwable $e) {
+} catch (\Throwable $e) {
     // keep defaults
 }
 
@@ -118,13 +118,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     require_once __DIR__ . '/modules/notification_service.php';
                     NotificationService::create((int)$userId, 'post', 'Post Updated', 'Your scheduled post for ' . $platform . ' was updated.');
-                } catch (Throwable $e) {
+                } catch (\Throwable $e) {
                     error_log('Post notification failed: ' . $e->getMessage());
                 }
 
                 set_flash('success', 'Post updated successfully.');
                 redirect(url('post-creator'));
-            } catch (Throwable $e) {
+            } catch (\Throwable $e) {
                 if (db()->inTransaction()) {
                     db()->rollBack();
                 }
@@ -152,7 +152,7 @@ $currentMediaSpec = in_array(($post['media_type'] ?? ''), ['text', 'image', 'vid
 $schedValue = '';
 try {
     $schedValue = $post['scheduled_time'] ? date('Y-m-d\TH:i', strtotime((string)$post['scheduled_time'])) : '';
-} catch (Throwable $e) {
+} catch (\Throwable $e) {
     $schedValue = '';
 }
 

@@ -124,11 +124,12 @@ class AIEngine
                     ]);
 
                     $ch = curl_init('https://api.groq.com/openai/v1/chat/completions');
-                    curl_setopt_array($ch, [
-                        CURLOPT_POST           => true,
-                        CURLOPT_POSTFIELDS     => $payload,
-                        CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $groqKey, 'Content-Type: application/json'],
-                        CURLOPT_RETURNTRANSFER => true,
+                    try {
+                        curl_setopt_array($ch, [
+                            CURLOPT_POST           => true,
+                            CURLOPT_POSTFIELDS     => $payload,
+                            CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $groqKey, 'Content-Type: application/json'],
+                            CURLOPT_RETURNTRANSFER => true,
                             CURLOPT_TIMEOUT        => 15,
                             CURLOPT_SSL_VERIFYPEER => true,
                             CURLOPT_SSL_VERIFYHOST => 2,
@@ -136,14 +137,16 @@ class AIEngine
                         ca_curl_setopt($ch);
                         $response = curl_exec($ch);
                         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-                    curl_close($ch);
 
-                    if ($code === 200 && $response) {
-                        $json = json_decode($response, true);
-                        $reply = $json['choices'][0]['message']['content'] ?? '';
-                        if (!empty($reply)) {
-                            return trim($reply);
+                        if ($code === 200 && $response) {
+                            $json = json_decode($response, true);
+                            $reply = $json['choices'][0]['message']['content'] ?? '';
+                            if (!empty($reply)) {
+                                return trim($reply);
+                            }
                         }
+                    } finally {
+                        curl_close($ch);
                     }
                 } catch (\Throwable $e) {
                     error_log("AIEngine::chatConsultant Groq error ({$model}): " . $e->getMessage());

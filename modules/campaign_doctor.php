@@ -201,7 +201,7 @@ class CampaignDoctor
                 'overall_health' => self::calculateHealthScore($recommendations),
                 'analyzed_at' => date('Y-m-d H:i:s')
             ];
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("CampaignDoctor::analyzeCampaign Error: " . $e->getMessage());
             throw $e;
         }
@@ -266,7 +266,7 @@ class CampaignDoctor
 
             $db->commit();
             return true;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             if (isset($db) && $db->inTransaction()) {
                 $db->rollBack();
             }
@@ -293,7 +293,7 @@ class CampaignDoctor
             $stmt->execute([$recId]);
 
             return $stmt->rowCount() > 0;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("CampaignDoctor::dismissRecommendation Error: " . $e->getMessage());
             throw $e;
         }
@@ -327,7 +327,7 @@ class CampaignDoctor
             );
             $stmt->execute([$userId]);
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("CampaignDoctor::getRecommendations Error: " . $e->getMessage());
             throw $e;
         }

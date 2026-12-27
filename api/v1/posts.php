@@ -14,7 +14,7 @@ require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/../../modules/social_post_engine.php';
 
 $userId = (int)$auth['user']['id'];
-$postId = isset($_GET['id']) ? (int)$_GET['id'] : (isset($segments[1]) ? (int)$segments[1] : null);
+$postId = isset($_GET['id']) ? (int)$_GET['id'] : null;
 
 switch ($method) {
     case 'GET':

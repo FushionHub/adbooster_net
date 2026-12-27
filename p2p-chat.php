@@ -28,13 +28,13 @@ $aiUser = db()->fetchOne("SELECT id, full_name, email FROM users WHERE id = ?", 
 if (!$aiUser) {
     try {
         db()->query(
-            "INSERT INTO users (id, full_name, email, password, role, status, created_at) 
-             VALUES (?, 'Adsbooster AI Consultant', 'ai@adsbooster.net', 'ai_bot_protected', 'admin', 'active', NOW()) 
+            "INSERT INTO users (id, full_name, email, password, role, status, created_at)
+             VALUES (?, 'Adsbooster AI Consultant', 'ai@adsbooster.net', 'ai_bot_protected', 'user', 'active', NOW())
              ON DUPLICATE KEY UPDATE full_name = 'Adsbooster AI Consultant'",
             [AI_BOT_ID]
         );
     } catch (\Throwable $e) {}
-    $aiUser = ['id' => AI_BOT_ID, 'full_name' => 'Adsbooster AI Consultant', 'email' => 'ai@adsbooster.net', 'role' => 'admin'];
+    $aiUser = ['id' => AI_BOT_ID, 'full_name' => 'Adsbooster AI Consultant', 'email' => 'ai@adsbooster.net', 'role' => 'user'];
 }
 
 // Pre-seed a default welcome conversation if user has zero conversations
@@ -483,7 +483,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && csrf_verify()) {
 
 // Fetch all conversations
 $myConversations = db()->fetchAll(
-    "SELECT pc.*, 
+    "SELECT pc.*,
             CASE WHEN pc.user_a = ? THEN pc.user_b ELSE pc.user_a END as other_user_id,
             (SELECT message FROM p2p_messages WHERE conversation_id = pc.id ORDER BY created_at DESC LIMIT 1) as last_message,
             (SELECT created_at FROM p2p_messages WHERE conversation_id = pc.id ORDER BY created_at DESC LIMIT 1) as last_message_at,
@@ -777,7 +777,7 @@ require_once __DIR__ . '/includes/app_header.php';
 
         <!-- Right: Active Chat Area -->
         <div class="chat-main-panel">
-            <?php if ($chatUser || $chatUserId === AI_BOT_ID): 
+            <?php if ($chatUser || $chatUserId === AI_BOT_ID):
                 $isAIBot = ($chatUserId === AI_BOT_ID);
                 $displayName = $isAIBot ? 'Adsbooster AI Consultant' : htmlspecialchars($chatUser['full_name']);
                 $displayEmail = $isAIBot ? 'Text-based AI Consultant' : htmlspecialchars($chatUser['email']);
@@ -828,7 +828,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             <p style="color:var(--fg2); font-size:13px; max-width:420px; margin:0 auto 20px;">
                                 <?= $isAIBot ? 'Ask questions about advertising formulas, copy, audience targeting, or campaign optimization.' : 'Say hello or send a quick proposal to ' . $displayName . '.' ?>
                             </p>
-                            
+
                             <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
                                 <?php if ($isAIBot): ?>
                                     <button type="button" class="quick-chip" onclick="quickSend('ðŸ“ˆ How can I optimize my Meta & Facebook ROAS?')">ðŸ“ˆ Meta ROAS Formula</button>
@@ -843,7 +843,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             </div>
                         </div>
                     <?php else: ?>
-                        <?php foreach ($messages as $msg): 
+                        <?php foreach ($messages as $msg):
                             $isMine = (int)$msg['sender_id'] === $userId;
                             $senderLabel = $isMine ? 'You' : ($msg['sender_id'] == AI_BOT_ID ? 'ðŸ¤– AI Consultant' : htmlspecialchars($msg['sender_name']));
                         ?>
@@ -1415,7 +1415,7 @@ require_once __DIR__ . '/includes/app_header.php';
      }
  })();
  </script>
- 
+
  <!-- Propose Deal / Contract Modal -->
  <div id="dealModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.8);z-index:9999;align-items:center;justify-content:center;">
      <div class="card-dark" style="max-width:520px;width:90%;padding:28px;border-radius:16px;">
@@ -1425,7 +1425,7 @@ require_once __DIR__ . '/includes/app_header.php';
              </h5>
              <button type="button" class="btn-close btn-close-white" onclick="document.getElementById('dealModal').style.display='none'"></button>
          </div>
- 
+
          <form method="POST" action="<?= url('p2p-chat', ['user' => $chatUserId]) ?>">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="propose_deal">

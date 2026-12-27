@@ -76,7 +76,7 @@ class NotificationService
             }
 
             return $id;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("NotificationService::create Error: " . $e->getMessage());
             throw $e;
         }
@@ -100,7 +100,7 @@ class NotificationService
             $stmt->execute([$userId]);
 
             return (int) $stmt->fetchColumn();
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("NotificationService::getUnreadCount Error: " . $e->getMessage());
             throw $e;
         }
@@ -135,7 +135,7 @@ class NotificationService
             }
 
             return $notifications;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("NotificationService::getNotifications Error: " . $e->getMessage());
             throw $e;
         }
@@ -159,7 +159,7 @@ class NotificationService
             $stmt->execute([$notifId]);
 
             return $stmt->rowCount() > 0;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("NotificationService::markAsRead Error: " . $e->getMessage());
             throw $e;
         }
@@ -183,7 +183,7 @@ class NotificationService
             $stmt->execute([$userId]);
 
             return $stmt->rowCount() > 0;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("NotificationService::markAllAsRead Error: " . $e->getMessage());
             throw $e;
         }

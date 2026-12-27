@@ -15,7 +15,7 @@ $existingCols = [];
 try {
     $colRows = db()->fetchAll("SHOW COLUMNS FROM users");
     $existingCols = array_column($colRows, 'Field');
-} catch (Throwable $e) {
+} catch (\Throwable $e) {
     $existingCols = ['full_name', 'email'];
 }
 $hasCol = static function (string $col) use ($existingCols): bool {
@@ -55,12 +55,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'profi
                 try {
                     require_once __DIR__ . '/modules/notification_service.php';
                     NotificationService::create((int)$userId, 'profile', 'Profile Updated', 'Your profile was updated.');
-                } catch (Throwable $e) {
+                } catch (\Throwable $e) {
                     error_log('Profile notification failed: ' . $e->getMessage());
                 }
                 set_flash('success', 'Profile updated successfully.');
                 redirect(url('profile'));
-            } catch (Throwable $e) {
+            } catch (\Throwable $e) {
                 error_log('Profile update failed: ' . $e->getMessage());
                 $errors[] = 'Failed to update profile. Please try again.';
             }
@@ -93,12 +93,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'passw
                 try {
                     require_once __DIR__ . '/modules/notification_service.php';
                     NotificationService::create((int)$userId, 'profile', 'Profile Updated', 'Your profile was updated.');
-                } catch (Throwable $e) {
+                } catch (\Throwable $e) {
                     error_log('Profile notification failed: ' . $e->getMessage());
                 }
                 set_flash('success', 'Password changed successfully.');
                 redirect(url('profile'));
-            } catch (Throwable $e) {
+            } catch (\Throwable $e) {
                 error_log('Password change failed: ' . $e->getMessage());
                 $errors[] = 'Failed to change password. Please try again.';
             }

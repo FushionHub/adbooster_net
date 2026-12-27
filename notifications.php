@@ -22,13 +22,13 @@ try {
     if ($filter === 'unread') { $where .= ' AND is_read = 0'; }
     elseif ($filter === 'read') { $where .= ' AND is_read = 1'; }
     $notifs = db()->fetchAll("SELECT id, type, title, body, link, is_read, created_at, read_at FROM notifications $where ORDER BY created_at DESC LIMIT 100", $params);
-} catch (Throwable $e) {}
+} catch (\Throwable $e) {}
 
 $unreadCount = 0;
 try {
     $n = db()->fetchOne("SELECT COUNT(*) as cnt FROM notifications WHERE user_id = ? AND is_read = 0", [$userId]);
     $unreadCount = (int)($n['cnt'] ?? 0);
-} catch (Throwable $e) {}
+} catch (\Throwable $e) {}
 ?>
 
 <h1 class="page-title">Notifications</h1>

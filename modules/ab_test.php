@@ -60,7 +60,7 @@ class ABTest
             }
 
             return $created;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ABTest::createTest Error: " . $e->getMessage());
             throw $e;
         }
@@ -107,7 +107,7 @@ class ABTest
             );
             $stmt->execute([$campaignId]);
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ABTest::getTestResults Error: " . $e->getMessage());
             throw $e;
         }

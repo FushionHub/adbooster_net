@@ -104,7 +104,7 @@ class PolicyScanner
                 'compliant' => $score >= 70,
                 'scanned_at' => date('Y-m-d H:i:s')
             ];
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("PolicyScanner::scan Error: " . $e->getMessage());
             throw $e;
         }
@@ -143,7 +143,7 @@ class PolicyScanner
                 'text_rules' => $builtinRules['text_rules'],
                 'platform_rules' => $builtinRules['platform_rules'][$platform] ?? []
             ];
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("PolicyScanner::getRules Error: " . $e->getMessage());
             // Fall back to built-in rules
             return self::getBuiltInRules();
@@ -177,7 +177,7 @@ class PolicyScanner
                 $score,
                 json_encode($issues)
             ]);
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("PolicyScanner::logScan Error: " . $e->getMessage());
             throw $e;
         }

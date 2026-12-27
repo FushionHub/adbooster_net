@@ -3,6 +3,13 @@ config/keys.local.php
 config/db.local.php
 .env
 .env.*
+!.env.example
+
+# Live database exports — contain real customer rows (emails, password
+# hashes, billing history). NEVER commit them to this PUBLIC repository.
+# Keep them as local/offline backups only.
+livedbsqlfile.sql
+database/dbfile.sql
 
 # One-shot ops tools (upload to server manually, never commit)
 db-doctor.php

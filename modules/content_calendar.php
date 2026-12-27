@@ -89,7 +89,7 @@ class ContentCalendar
             });
 
             return $events;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ContentCalendar::getEvents Error: " . $e->getMessage());
             throw $e;
         }
@@ -152,7 +152,7 @@ class ContentCalendar
             }
 
             return $rescheduled;
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("ContentCalendar::rescheduleEvent Error: " . $e->getMessage());
             throw $e;
         }

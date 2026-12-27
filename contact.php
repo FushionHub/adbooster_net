@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 $pageTitle = 'Contact Us - Adsbooster.net';
-require __DIR__ . '/includes/header.php';
+require_once __DIR__ . '/includes/header.php';
 
 $contact = get_setting('contact');
 $phone = get_setting('phone');
@@ -184,4 +184,4 @@ $address = get_setting('address');
         </div>
         <!-- Google Map end -->
 
-<?php require __DIR__ . '/includes/footer.php'; ?>
+<?php require_once __DIR__ . '/includes/footer.php'; ?>

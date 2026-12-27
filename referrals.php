@@ -15,7 +15,6 @@ if ($referralCode === '') {
     db()->update('users', ['referral_code' => $referralCode], 'id = ?', [$userId]);
 }
 
-$protocol = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http');
 $referralLink = BASE_URL . '/register.php?ref=' . $referralCode;
 
 // Handle payout request & convert to credits
