@@ -27,7 +27,10 @@ $adminId  = (int)$admin['id'];
 $email    = (string)$admin['email'];
 $origHash = (string)$admin['password'];
 
-$tempPassword = 'Adm!nSweep2026';
+// Random per-run password: a fixed literal in the repository would be a
+// known credential for every clone of this codebase (it was committed
+// before). The sweep restores the original hash at the end regardless.
+$tempPassword = bin2hex(random_bytes(16));
 $tempHash     = password_hash($tempPassword, PASSWORD_BCRYPT);
 
 // ── temporarily swap the password + disable 2FA ─────────────────────────
