@@ -7,19 +7,24 @@ declare(strict_types=1);
  * 1. Bundle.social API (https://api.bundle.social, /api/v1/..., x-api-key)
  *    -> Organic Social Media Management
  *    (Account OAuth connect, Post Scheduling, Multi-Platform Publishing,
- *     Analytics, Comment Moderation)
- * 2. Zernio API (https://zernio.com/api, with V1 routes under /v1, Bearer key)
- *    -> Paid Advertising Management + Personal Calendar
- *    (Ads connect GET /v1/connect/{platform}/ads, POST /v1/ads/create,
- *     campaign status PUT /v1/ads/campaigns/{id}/status,
- *     analytics GET /v1/ads/campaigns/{id}/analytics,
- *     ad accounts GET /v1/ads/accounts, budget PUT /v1/ads/campaigns/{id},
- *     server-side conversion events POST https://api.zernio.com/v2/tracking/conversions,
- *     calendar POST /v1/calendar/events)
+ *     Analytics, Comment Moderation)  [SCHEDULED FOR REMOVAL — the product
+ *     is consolidating on Zernio as the sole provider]
+ * 2. Zernio API V2 (https://api.zernio.com/v2, Bearer key, official SDK
+ *    zernio-dev/zernio-php / Zernio\V2\ZernioV2Client via makeV2Request())
+ *    -> Paid Advertising + Organic Publishing + Calendar + Tracking
+ *    (connections POST /v2/connections, accounts GET /v2/accounts,
+ *     profiles POST|GET /v2/profiles, ad create POST /v2/ad-accounts/{id}/ads
+ *     [202 + job → awaitV2Job], campaign PATCH|GET|DELETE /v2/campaigns/{id},
+ *     metrics GET /v2/metrics/campaigns, ad accounts GET /v2/ad-accounts,
+ *     conversions POST /v2/tracking/conversions,
+ *     calendar POST|DELETE /v2/calendars/events, posts /v2/posts)
  *
  * SPEC SOURCES (verified against the providers' live docs):
  *  - Bundle.social: https://api.bundle.social/swagger-json + info.bundle.social
- *  - Zernio: https://zernio.com/openapi.json (components) + docs.zernio.com
+ *  - Zernio V2: https://zernio.com/openapi-v2.json (994 paths, OpenAPI 3.1)
+ *    + docs.zernio.com + the bundled spec inside the official SDK package.
+ *    V1 (zernio.com/api/v1) is deprecated and stops receiving features on
+ *    2027-03-07 — no new V1 call may be added.
  *
  * NO DIRECT PLATFORM API REMNANTS: this class is the ONLY external-call
  * surface outside cron/queue_worker.php, and no segment ever contacts
@@ -557,6 +562,446 @@ class ThirdPartyGateway
             }
         }
 
+        return [
+            'success'     => true,
+            'status_code' => 200,
+            'data'        => ['status' => 'ok', 'id' => $id, 'simulated' => true],
+        ];
+    }
+
+    // =========================================================================
+    // ZERNIO V2 SERVICE LAYER
+    //    Official SDK: zernio-dev/zernio-php (Zernio\V2\ZernioV2Client),
+    //    base https://api.zernio.com/v2. V1 (zernio.com/api/v1) is deprecated
+    //    and stops receiving features on 2027-03-07, so every Zernio call the
+    //    gateway makes goes through makeV2Request(): auth, automatic
+    //    Idempotency-Key, the typed V2 error envelope and the sandbox
+    //    simulation all live in ONE place.
+    // =========================================================================
+
+    private static ?\Zernio\V2\Client\ZernioV2Client $v2Client = null;
+    private static bool $v2ClientResolved = false;
+
+    /**
+     * Cached official V2 client; null while the configured key is a
+     * sandbox placeholder (simulation handles those requests instead).
+     */
+    private static function v2Client(): ?\Zernio\V2\Client\ZernioV2Client
+    {
+        if (self::$v2ClientResolved) {
+            return self::$v2Client;
+        }
+        self::$v2ClientResolved = true;
+        $apiKey = (string)(self::getGatewayConfig('zernio')['api_key'] ?? '');
+        if (self::isPlaceholderKey($apiKey)) {
+            return null;
+        }
+        try {
+            self::$v2Client = new \Zernio\V2\Client\ZernioV2Client([
+                'apiKey'   => $apiKey,
+                'timeout'  => 45,
+            ]);
+        } catch (\Throwable $e) {
+            error_log('ThirdPartyGateway: Zernio V2 client init failed: ' . $e->getMessage());
+            self::$v2Client = null;
+        }
+        return self::$v2Client;
+    }
+
+    /**
+     * One Zernio V2 request answering in the SAME legacy envelope shape as
+     * makeRequest() — {success, status_code, data, error, raw} — so every
+     * existing caller (queue worker, cron, smoke suite) keeps its contract.
+     * The SDK's ErrorConversion middleware turns 4xx/5xx into a typed
+     * ZernioV2Error carrying the V2 error envelope (code / retryable /
+     * requestId), mapped onto the envelope keys below.
+     *
+     * 202 answers expose the job location under `location` so callers can
+     * poll GET /jobs/{jobId} (see awaitV2Job()).
+     */
+    public static function makeV2Request(string $endpoint, string $method = 'GET', array $body = [], array $opts = []): array
+    {
+        $apiKey = (string)(self::getGatewayConfig('zernio')['api_key'] ?? '');
+        if (self::isPlaceholderKey($apiKey)) {
+            return self::simulateV2Response($endpoint, $method, $body);
+        }
+
+        $client = self::v2Client();
+        if ($client === null) {
+            return [
+                'success'     => false,
+                'status_code' => 0,
+                'error'       => 'The Zernio V2 client could not be initialised (missing API key).',
+                'data'        => null,
+            ];
+        }
+
+        $url = rtrim($client->configuration()->getHost(), '/') . '/' . ltrim($endpoint, '/');
+        if (!empty($opts['query'])) {
+            $url .= (str_contains($url, '?') ? '&' : '?') . http_build_query($opts['query']);
+        }
+
+        $methodUpper = strtoupper($method);
+        $headers = ['Accept: application/json'];
+        foreach (($opts['headers'] ?? []) as $h) {
+            $headers[] = (string)$h;
+        }
+        $reqOpts = ['headers' => $headers];
+        if ($body !== [] && in_array($methodUpper, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+            $reqOpts['json'] = $body;
+        }
+
+        try {
+            $response = $client->httpClient()->request($methodUpper, $url, $reqOpts);
+            $code  = $response->getStatusCode();
+            $raw   = (string)$response->getBody();
+            $decoded = $raw !== '' ? json_decode($raw, true) : null;
+            return [
+                'success'     => ($code >= 200 && $code < 300),
+                'status_code' => $code,
+                'data'        => $decoded ?? ($raw !== '' ? $raw : null),
+                'location'    => $response->getHeaderLine('Location'),
+                'raw'         => $raw,
+            ];
+        } catch (\Zernio\V2\Client\ZernioV2Error $e) {
+            return [
+                'success'     => false,
+                'status_code' => $e->status,
+                'error'       => $e->getMessage(),
+                'code'        => $e->errorCode,
+                'retryable'   => $e->retryable,
+                'request_id'  => $e->requestId,
+                'data'        => null,
+                'raw'         => '',
+            ];
+        } catch (\Throwable $e) {
+            error_log("ThirdPartyGateway [zernio v2] transport error: " . $e->getMessage());
+            return [
+                'success'     => false,
+                'status_code' => 0,
+                'error'       => $e->getMessage(),
+                'data'        => null,
+            ];
+        }
+    }
+
+    /**
+     * Poll a V2 job (GET /jobs/{jobId}) until it settles or the budget runs
+     * out — jobs answer queued|running|succeeded|failed, and a job not done
+     * within an hour is failed by the provider (never rerun). Bounded so the
+     * queue worker can never hang on one job.
+     *
+     * @return array The settled job payload, or the last answer on timeout,
+     *                or an honest synthetic failure envelope.
+     */
+    public static function awaitV2Job(string $jobId, int $maxSeconds = 25): array
+    {
+        $jobId = trim($jobId);
+        if ($jobId === '') {
+            return ['status' => 'failed', 'errors' => [['message' => 'No job id was returned by Zernio.']], 'id' => ''];
+        }
+        $deadline = time() + max(1, $maxSeconds);
+        $last = [];
+        do {
+            $res = self::makeV2Request('jobs/' . rawurlencode($jobId), 'GET');
+            if (!empty($res['success']) && is_array($res['data'] ?? null)) {
+                $last = $res['data'];
+                if (in_array((string)($last['status'] ?? ''), ['succeeded', 'failed'], true)) {
+                    return $last;
+                }
+            } elseif (empty($res['success'])) {
+                // Transport/API refusal: surface it as a failed job instead
+                // of polling a call that will keep failing.
+                return [
+                    'id'      => $jobId,
+                    'status'  => 'failed',
+                    'errors'  => [['message' => (string)($res['error'] ?? 'job status could not be read')]],
+                ];
+            }
+            usleep(400000);
+        } while (time() < $deadline);
+
+        if ($last !== []) {
+            return $last;
+        }
+        return [
+            'id'     => $jobId,
+            'status' => 'failed',
+            'errors' => [['message' => 'Timed out waiting for the Zernio job to settle.']],
+        ];
+    }
+
+    /**
+     * Sandbox simulation for V2 endpoints (placeholder API key). Every
+     * payload is flagged `simulated: true` so no caller can persist it as a
+     * real outcome, and shapes mirror the real V2 responses (cursor lists,
+     * job envelopes, campaign objects) so offline code paths stay honest.
+     */
+    private static function simulateV2Response(string $endpoint, string $method, array $body): array
+    {
+        $id = bin2hex(random_bytes(8));
+        $m  = strtoupper($method);
+        $ep = ltrim($endpoint, '/');
+
+        // Profiles -------------------------------------------------------
+        if ($ep === 'profiles' && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => [
+                    'id'         => 'zern_sim_prof_' . $id,
+                    'name'       => (string)($body['name'] ?? ''),
+                    'externalId' => (string)($body['externalId'] ?? ''),
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'profiles') && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [['id' => 'zern_sim_prof_' . $id, 'externalId' => (string)($_GET['externalId'] ?? '')]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+
+        // Connections (OAuth connect flows) ------------------------------
+        if ($ep === 'connections' && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => [
+                    'id'        => 'zern_sim_conn_' . $id,
+                    'platform'  => (string)($body['platform'] ?? ''),
+                    'status'    => 'awaiting_authorization',
+                    'authUrl'   => 'https://simulated.zernio.local/oauth/authorize?state=' . $id,
+                    'simulated' => true,
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'connections/') && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'id'         => basename($ep),
+                    'status'     => 'awaiting_authorization',
+                    'authUrl'    => 'https://simulated.zernio.local/oauth/authorize?state=' . $id,
+                    'simulated'  => true,
+                ],
+            ];
+        }
+
+        // Accounts (connected organic/social logins) ---------------------
+        if ($ep === 'accounts' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [[
+                        'id'          => 'zern_sim_acc_' . $id,
+                        'platform'    => 'facebook',
+                        'displayName' => 'Sandbox Account',
+                        'username'    => 'sandbox',
+                        'status'      => 'connected',
+                    ]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+
+        // Ad accounts ----------------------------------------------------
+        if ($ep === 'ad-accounts' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [[
+                        'id'                  => 'zern_sim_adacc_' . $id,
+                        'platform'            => 'facebook',
+                        'platformAdAccountId' => 'act_zern_sim_' . $id,
+                        'name'                => 'Sandbox Ad Account',
+                        'currency'            => 'USD',
+                        'status'              => 'active',
+                    ]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+
+        // Ad creation (all-in-one / messaging) → settled job -------------
+        if (str_starts_with($ep, 'ad-accounts/') && ($m === 'POST')
+            && (str_ends_with($ep, '/ads') || str_contains($ep, '/messaging-ads'))) {
+            return [
+                'success'     => true,
+                'status_code' => 202,
+                'data'        => [
+                    'id'      => 'zern_sim_job_' . $id,
+                    'status'  => 'succeeded',
+                    'type'    => str_contains($ep, 'messaging-ads') ? 'messaging_ad_create' : 'ad_create',
+                    'result'  => [
+                        'campaignId'         => 'zern_cmp_' . $id,
+                        'platformCampaignId' => 'zern_cmp_' . $id,
+                    ],
+                    'errors'  => [],
+                    'simulated' => true,
+                ],
+            ];
+        }
+
+        // Campaigns: read / status+budget patch / delete -----------------
+        if (str_starts_with($ep, 'campaigns/') && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'id'        => basename($ep),
+                    'name'      => 'Sandbox Campaign',
+                    'status'    => 'active',
+                    'budget'    => ['amount' => 10.0, 'type' => 'daily'],
+                    'platform'  => 'facebook',
+                    'simulated' => true,
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'campaigns/') && $m === 'PATCH') {
+            $campaign = [
+                'id'        => basename($ep),
+                'status'    => (string)($body['status'] ?? 'active'),
+                'simulated' => true,
+            ];
+            if (isset($body['budget']) && is_array($body['budget'])) {
+                $campaign['budget'] = [
+                    'amount' => (float)($body['budget']['amount'] ?? 0),
+                    'type'   => (string)($body['budget']['type'] ?? 'daily'),
+                ];
+            }
+            return ['success' => true, 'status_code' => 200, 'data' => $campaign];
+        }
+        if (str_starts_with($ep, 'campaigns/') && $m === 'DELETE') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['id' => basename($ep), 'deleted' => true, 'simulated' => true],
+            ];
+        }
+
+        // Metrics --------------------------------------------------------
+        if (str_starts_with($ep, 'metrics/')) {
+            $spend = round(random_int(20, 250) + (random_int(10, 99) / 100), 2);
+            $impressions = random_int(4500, 28000);
+            $clicks = (int)round($impressions * (random_int(18, 45) / 1000));
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data' => [[
+                        'metrics' => [
+                            'impressions' => $impressions,
+                            'clicks'      => $clicks,
+                            'spend'       => $spend,
+                            'conversions' => (int)round($clicks * (random_int(30, 85) / 1000)),
+                            'ctr'         => $impressions > 0 ? round(($clicks / $impressions) * 100, 2) : 0,
+                            'cpc'         => $clicks > 0 ? round($spend / $clicks, 2) : 0,
+                            'roas'        => round(random_int(220, 480) / 100, 2),
+                        ],
+                    ]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+
+        // Calendar events ------------------------------------------------
+        if ($ep === 'calendars/events' && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => [
+                    'id'        => 'zern_cal_' . $id,
+                    'status'    => 'confirmed',
+                    'simulated' => true,
+                    'message'   => 'Calendar event synced via Zernio (Simulated Sandbox)',
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'calendars/events/') && $m === 'DELETE') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['id' => basename($ep), 'deleted' => true, 'simulated' => true],
+            ];
+        }
+
+        // Organic posts --------------------------------------------------
+        if ($ep === 'posts' && $m === 'POST') {
+            $status = !empty($body['publishNow']) ? 'publishing' : 'scheduled';
+            if (!empty($body['isDraft'])) {
+                $status = 'draft';
+            }
+            return [
+                'success'     => true,
+                'status_code' => !empty($body['publishNow']) ? 202 : 201,
+                'data'        => [
+                    'id'         => 'zern_post_' . $id,
+                    'status'     => $status,
+                    'content'    => (string)($body['content'] ?? ''),
+                    'platforms'  => (array)($body['platforms'] ?? []),
+                    'simulated'  => true,
+                    'message'    => 'Post held by Zernio (Simulated Sandbox) — nothing was published.',
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'posts/') && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'id'        => basename($ep),
+                    'status'    => 'published',
+                    'simulated' => true,
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'posts/') && $m === 'DELETE') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['id' => basename($ep), 'deleted' => true, 'simulated' => true],
+            ];
+        }
+        if ($ep === 'posts' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+
+        // Tracking / conversions ----------------------------------------
+        if (str_starts_with($ep, 'tracking/')) {
+            return [
+                'success'     => true,
+                'status_code' => 202,
+                'data'        => [
+                    'eventsReceived' => count((array)($body['events'] ?? [])),
+                    'stored'         => count((array)($body['events'] ?? [])),
+                    'simulated'      => true,
+                    'message'        => 'Conversion events accepted by Zernio (Simulated Sandbox)',
+                ],
+            ];
+        }
+
+        // Everything else ------------------------------------------------
         return [
             'success'     => true,
             'status_code' => 200,
@@ -1119,10 +1564,11 @@ class ThirdPartyGateway
     /**
      * Sync a personal calendar event via the Zernio Ads & Productivity Engine.
      *
-     * Bundle.social's current API carries no calendar surface, so all calendar
-     * traffic is routed through the Zernio gateway (POST /v1/calendar/events)
-     * whose Google/Microsoft connections own the OAuth tokens. The calendar
-     * account identifier is forwarded as the routing label.
+     * V2: POST /v2/calendars/events — required {title, start, end,
+     * accountId}; accountId is the Zernio connection whose Google/Microsoft
+     * calendar owns the OAuth token. When the payload carries no
+     * calendar_account_id the first connected account is used (honest
+     * refusal when none is connected — the event is never fabricated).
      *
      * $eventPayload keys: calendar_account_id, platform ('google_calendar'),
      * summary, description, start_time (ISO8601), end_time (ISO8601), timezone.
@@ -1132,26 +1578,42 @@ class ThirdPartyGateway
         $start = (string)($eventPayload['start_time'] ?? gmdate('c'));
         $end   = (string)($eventPayload['end_time'] ?? gmdate('c', time() + 1800));
 
+        $accountId = trim((string)($eventPayload['calendar_account_id'] ?? ''));
+        if ($accountId === '' && !self::isSandboxMode('zernio')) {
+            foreach (self::zernioListAccounts() as $acc) {
+                if (!empty($acc['isActive']) && (string)($acc['id'] ?? '') !== '') {
+                    $accountId = (string)$acc['id'];
+                    break;
+                }
+            }
+            if ($accountId === '') {
+                return [
+                    'success'     => false,
+                    'status_code' => 400,
+                    'data'        => ['error' => 'No connected Zernio calendar account is available — connect Google or Microsoft first.'],
+                ];
+            }
+        }
+
         $body = [
-            'accountId'  => (string)($eventPayload['calendar_account_id'] ?? ''),
-            'platform'   => (string)($eventPayload['platform'] ?? 'google_calendar'),
-            'title'      => (string)($eventPayload['summary'] ?? 'Adsbooster Event'),
-            'description'=> (string)($eventPayload['description'] ?? ''),
-            'start'      => gmdate('Y-m-d\TH:i:s\Z', strtotime($start) ?: time()),
-            'end'        => gmdate('Y-m-d\TH:i:s\Z', strtotime($end) ?: time() + 1800),
-            'timeZone'   => (string)($eventPayload['timezone'] ?? date_default_timezone_get()),
+            'accountId'   => $accountId,
+            'title'       => (string)($eventPayload['summary'] ?? 'Adsbooster Event'),
+            'description' => (string)($eventPayload['description'] ?? ''),
+            'start'       => gmdate('Y-m-d\TH:i:s\Z', strtotime($start) ?: time()),
+            'end'         => gmdate('Y-m-d\TH:i:s\Z', strtotime($end) ?: time() + 1800),
+            'timezone'    => (string)($eventPayload['timezone'] ?? date_default_timezone_get()),
         ];
 
-        return self::makeRequest('zernio', 'calendar/events', 'POST', $body);
+        return self::makeV2Request('calendars/events', 'POST', $body);
     }
 
     /**
      * Delete a previously synced calendar event via the Zernio gateway
-     * (real endpoint: DELETE /v1/calendar/events/{eventId}).
+     * (V2: DELETE /v2/calendars/events/{eventId}).
      */
     public static function deleteCalendarEvent(string $externalEventId): array
     {
-        return self::makeRequest('zernio', 'calendar/events/' . urlencode($externalEventId), 'DELETE');
+        return self::makeV2Request('calendars/events/' . rawurlencode($externalEventId), 'DELETE');
     }
 
     /**
@@ -1400,19 +1862,66 @@ class ThirdPartyGateway
     }
 
     /**
+     * V2 POST /connections `platform` value for an ADS connection
+     * (V2 splits ad networks into their own `*ads` connection platforms:
+     * metaads, tiktokads, googleads, xads, linkedinads, …). Organic
+     * connections (facebook, instagram, googlebusiness, …) keep the plain
+     * network name — use zernioPlatformSegment() for those.
+     */
+    public static function zernioAdsConnectionPlatform(string $network): ?string
+    {
+        $n = strtolower(trim($network));
+        return match ($n) {
+            'facebook', 'meta', 'instagram', 'whatsapp', 'ctwa' => 'metaads',
+            'tiktok' => 'tiktokads',
+            'google', 'google_ads', 'googleads', 'google-ad' => 'googleads',
+            'linkedin', 'linkedin_ads', 'linkedinads' => 'linkedinads',
+            'pinterest', 'pinterest_ads', 'pinterestads' => 'pinterestads',
+            'twitter', 'x', 'x_ads', 'xads' => 'xads',
+            'reddit', 'reddit_ads', 'redditads' => 'redditads',
+            'microsoft', 'microsoft_ads', 'microsoftads' => 'microsoftads',
+            'snapchat', 'snapchat_ads', 'snapchatads' => 'snapchatads',
+            'openai', 'chatgpt' => 'openaiads',
+            'amazon', 'amazon_ads', 'amazonads' => 'amazonads',
+            'apple', 'apple_ads', 'appleads' => 'appleads',
+            default => $n !== '' ? $n : null,
+        };
+    }
+
+    /**
+     * Canonical network name for comparing a stored account's platform with
+     * a requested one across the V1/V2 naming split (meta↔facebook,
+     * googleads↔google, x↔twitter, trailing "ads" stripped).
+     */
+    private static function zernioPlatformCanonical(string $platform): string
+    {
+        $n = strtolower(trim($platform));
+        // metaads→meta, googleads→google, tiktokads→tiktok, xads→x, …
+        if (str_ends_with($n, 'ads') && strlen($n) > 4) {
+            $n = substr($n, 0, -3);
+        }
+        return match ($n) {
+            'meta' => 'facebook',
+            'x' => 'twitter',
+            default => $n,
+        };
+    }
+
+    /**
      * Build the Zernio ad-connect URL for one network.
      *
-     * Real flow (documented, verified):
-     *  1. Ensure a profile exists for the user (POST /v1/profiles with
-     *     externalId 'adsbooster_user_{id}'; 409 conflict → GET /v1/profiles?externalId=…).
-     *  2. GET /v1/connect/{postingPlatform}/ads?profileId=…&redirect_url=….
-     *  Response: {authUrl, state} for OAuth-needing platforms, or
-     *  {alreadyConnected: true, accountId, platform} when same-token platforms
-     *  (facebook, instagram, linkedin, pinterest) already carry ad scopes.
+     * V2 flow (verified against the V2 OpenAPI spec):
+     *  1. Ensure a profile exists for the user (POST /v2/profiles with
+     *     externalId 'adsbooster_user_{id}'; duplicate → GET ?externalId=…).
+     *  2. POST /v2/connections with the ads platform (metaads, tiktokads,
+     *     googleads, …), profileId and redirectUrl.
+     *  Response: status 'awaiting_authorization' + authUrl (send the user
+     *  there), or status 'connected' + accountIds when the network already
+     *  carries ad scopes (no OAuth needed).
      *
      * There is NO code/state completion step on Adsbooster's side: Zernio
      * completes the OAuth on its own callback and redirects the browser to
-     * `redirect_url` as-is (or with ?error= appended). Our signed state rides
+     * `redirectUrl` as-is (or with ?error= appended). Our signed state rides
      * inside the redirect_url query so dashboard.php can still validate it.
      *
      * @return string The authUrl (or an already-connected marker URL; '' on refusal).
@@ -1421,7 +1930,7 @@ class ThirdPartyGateway
     {
         $safeReturn = preg_replace('~[^\w\-]~', '', pathinfo($returnPath, PATHINFO_FILENAME)) ?: 'dashboard';
         self::$lastConnectFailure = null;
-        $segment = self::zernioPlatformSegment($network);
+        $segment = self::zernioAdsConnectionPlatform($network);
         if ($segment === null) {
             self::recordConnectFailure("unsupported ads platform \"{$network}\"");
             return '';
@@ -1432,25 +1941,25 @@ class ThirdPartyGateway
             return '';
         }
 
-        // --- Step 2: start the ads connection.
+        // --- Step 2: start the ads connection (V2 POST /connections).
         $state = self::issueGatewayState('zernio', $userId, $network);
         // Clean URL (no .php): the provider lands directly on the canonical
         // route — no explicit-.php 301 hop.
         $redirectUrl = BASE_URL . "/" . $safeReturn . "?action=zernio_connected&state=" . urlencode($state);
 
-        $res = self::makeRequest('zernio', 'connect/' . rawurlencode($segment) . '/ads', 'GET', [], [
-            'query' => [
-                'profileId'    => $profileId,
-                'redirect_url' => $redirectUrl,
-            ],
+        $res = self::makeV2Request('connections', 'POST', [
+            'platform'    => $segment,
+            'profileId'   => $profileId,
+            'redirectUrl' => $redirectUrl,
         ]);
 
         if (!empty($res['success']) && is_array($res['data'])) {
-            if (!empty($res['data']['authUrl'])) {
+            $status = (string)($res['data']['status'] ?? '');
+            if (!empty($res['data']['authUrl']) && $status !== 'connected') {
                 return (string)$res['data']['authUrl'];
             }
-            if (!empty($res['data']['alreadyConnected'])) {
-                // Same-token platform already carries ads scopes — nothing to
+            if ($status === 'connected' || !empty($res['data']['accountIds'])) {
+                // Same account already carries ad scopes — nothing to
                 // OAuth. Send the user straight to the (state-validated)
                 // connection confirmation on the dashboard.
                 return $redirectUrl . '&already=1';
@@ -1477,18 +1986,20 @@ class ThirdPartyGateway
         $safeReturn = preg_replace('~[^\w\-]~', '', pathinfo($returnPath, PATHINFO_FILENAME)) ?: 'social-connect';
         $state = self::issueGatewayState('zernio', $userId, 'google_business');
         $redirectUrl = BASE_URL . '/' . $safeReturn . '?action=zernio_connected&state=' . urlencode($state);
-        $res = self::makeRequest('zernio', 'connect/googlebusiness', 'GET', [], [
-            'query' => [
-                'profileId' => $profileId,
-                'redirect_url' => $redirectUrl,
-            ],
+        $res = self::makeV2Request('connections', 'POST', [
+            'platform'    => 'googlebusiness',
+            'profileId'   => $profileId,
+            'redirectUrl' => $redirectUrl,
         ]);
 
-        if (!empty($res['success']) && !empty($res['data']['authUrl'])) {
-            return (string)$res['data']['authUrl'];
-        }
-        if (!empty($res['success']) && !empty($res['data']['alreadyConnected'])) {
-            return $redirectUrl . '&already=1';
+        if (!empty($res['success']) && is_array($res['data'])) {
+            $status = (string)($res['data']['status'] ?? '');
+            if (!empty($res['data']['authUrl']) && $status !== 'connected') {
+                return (string)$res['data']['authUrl'];
+            }
+            if ($status === 'connected' || !empty($res['data']['accountIds'])) {
+                return $redirectUrl . '&already=1';
+            }
         }
 
         self::recordConnectFailure(self::describeFailure('zernio', $res));
@@ -1498,31 +2009,36 @@ class ThirdPartyGateway
     private static function ensureZernioProfileId(int $userId, string $journey): string
     {
         $externalId = 'adsbooster_user_' . $userId;
-        $res = self::makeRequest('zernio', 'profiles', 'POST', [
-            'name' => 'Adsbooster User ' . $userId,
+        $res = self::makeV2Request('profiles', 'POST', [
+            'name'       => 'Adsbooster User ' . $userId,
             'externalId' => $externalId,
         ]);
-        $profile = $res['data']['profile'] ?? ($res['data'] ?? []);
-        $profileId = is_array($profile) ? (string)($profile['_id'] ?? ($profile['id'] ?? '')) : '';
+
+        // Sandbox first: a simulated profile must never be used as if it
+        // were a real workspace (sentinel consumed by callers below).
+        if (!empty($res['data']['simulated'])) {
+            return 'sim_profile';
+        }
+
+        $profile = is_array($res['data'] ?? null) ? $res['data'] : [];
+        $profileId = (string)($profile['id'] ?? '');
         if ($profileId === '' && is_array($res['data'] ?? null)) {
             $profileId = (string)($res['data']['details']['existingProfileId'] ?? '');
         }
-        if ($profileId === '' && !empty($res['raw'])) {
-            $decoded = json_decode((string)$res['raw'], true);
-            if (is_array($decoded)) {
-                $profileId = (string)($decoded['details']['existingProfileId'] ?? '');
-            }
-        }
         if ($profileId === '') {
-            $find = self::makeRequest('zernio', 'profiles', 'GET', [], ['query' => ['externalId' => $externalId]]);
-            $profiles = $find['data']['profiles'] ?? ($find['data'][0] ?? null);
-            if (is_array($profiles)) {
-                $first = $profiles[0] ?? $profiles;
-                $profileId = is_array($first) ? (string)($first['_id'] ?? ($first['id'] ?? '')) : '';
+            // 409 duplicate_external_id (or any refusal): resolve the existing
+            // profile by its external id instead — POST /v2/profiles is unique
+            // on externalId.
+            $find = self::makeV2Request('profiles', 'GET', [], ['query' => ['externalId' => $externalId, 'limit' => 1]]);
+            $items = is_array($find['data'] ?? null)
+                ? ((array)($find['data']['data'] ?? ($find['data']['profiles'] ?? [])))
+                : [];
+            foreach ($items as $first) {
+                if (is_array($first) && !empty($first['id'])) {
+                    $profileId = (string)$first['id'];
+                    break;
+                }
             }
-        }
-        if ($profileId === '' && !empty($res['data']['simulated'])) {
-            return 'sim_profile';
         }
         if ($profileId === '') {
             self::recordConnectFailure(self::describeFailure('zernio', $res) . ' Could not resolve a Zernio profile for the ' . $journey . ' journey.');
@@ -1624,7 +2140,8 @@ class ThirdPartyGateway
             ];
         }
         $expectedPlatform = $requestedPlatform !== '' ? self::zernioPlatformSegment($requestedPlatform) : null;
-        if ($expectedPlatform !== null && $accPlatform !== '' && $accPlatform !== $expectedPlatform) {
+        if ($expectedPlatform !== null && $accPlatform !== ''
+            && self::zernioPlatformCanonical($accPlatform) !== self::zernioPlatformCanonical($expectedPlatform)) {
             return [
                 'success' => false,
                 'status_code' => 400,
@@ -1674,19 +2191,9 @@ class ThirdPartyGateway
             $body['businessName'] = $accName !== '' ? $accName : get_setting('site_name', 'Adsbooster');
         }
 
-        if (!empty($adPayload['targeting']) && is_array($adPayload['targeting'])) {
-            // Zernio rejects unknown fields (INVALID_FIELD_VALUE) and the
-            // internal targeting_spec is snake_case housekeeping + comma
-            // strings — normalize to the clean TargetingSpec contract.
-            $normalized = self::zernioNormalizeTargeting($adPayload['targeting'], $accountId);
-            if ($normalized) {
-                $body['targeting'] = $normalized;
-            }
-        }
-
         // adAccountId is required but the caller may not know it: resolve the
-        // connection's first ad account once — GET /v1/ads/accounts requires
-        // accountId (the Zernio connection id) and answers {accounts:[{id}]}.
+        // connection's first ad account once — V2 GET /ad-accounts lists every
+        // ad account the key reaches (cursor list, items carry `id`).
         if ($body['adAccountId'] === '') {
             $accs = self::getZernioAdAccounts($accountId);
             $items = (array)($accs['data']['accounts'] ?? ($accs['data']['ad_accounts'] ?? ($accs['data']['items'] ?? [])));
@@ -1697,21 +2204,46 @@ class ThirdPartyGateway
                 }
             }
         }
+        if ($body['adAccountId'] === '' && !self::isSandboxMode('zernio')) {
+            return [
+                'success' => false,
+                'status_code' => 400,
+                'data' => ['error' => 'No ad account is available on the connected Zernio account. Reconnect the platform and retry.'],
+            ];
+        }
+
+        if (!empty($adPayload['targeting']) && is_array($adPayload['targeting'])) {
+            // Zernio rejects unknown fields (INVALID_FIELD_VALUE) and the
+            // internal targeting_spec is snake_case housekeeping + comma
+            // strings — normalize to the clean TargetingSpec contract.
+            $normalized = self::zernioNormalizeTargeting($adPayload['targeting'], (string)$body['adAccountId']);
+            if ($normalized) {
+                $body['targeting'] = $normalized;
+            }
+        }
 
         unset($body['id']);
 
-        $endpoint = 'ads/create';
+        // V2: the ad account rides in the PATH (POST /v2/ad-accounts/
+        // {adAccountId}/ads) — it never appears in the body.
+        $adAccountId = (string)$body['adAccountId'];
+        unset($body['accountId'], $body['adAccountId']);
+
+        $endpoint = 'ad-accounts/' . rawurlencode($adAccountId) . '/ads';
         if ($requestedPlatform === 'whatsapp') {
+            // V2 click-to-WhatsApp ads live on their own operation with an
+            // explicit destination list. V2 has NO wa_message_template_id —
+            // the welcome message/prefill mechanism replaces it, so the
+            // template id is dropped honestly instead of being faked.
             $body = [
-                'accountId' => $accountId,
-                'adAccountId' => (string)$body['adAccountId'],
-                'name' => (string)$body['name'],
+                'name'         => (string)$body['name'],
                 'campaignName' => (string)$body['campaignName'],
-                'objective' => 'OUTCOME_ENGAGEMENT',
+                'objective'    => 'OUTCOME_ENGAGEMENT',
+                'destinations' => ['whatsapp'],
                 'budgetAmount' => (float)$body['budgetAmount'],
-                'budgetType' => (string)$body['budgetType'],
-                'headline' => (string)$body['headline'],
-                'body' => (string)$body['body'],
+                'budgetType'   => (string)$body['budgetType'],
+                'headline'     => (string)$body['headline'],
+                'body'         => (string)$body['body'],
             ];
             $targetingSpec = is_array($adPayload['targeting'] ?? null) ? $adPayload['targeting'] : [];
             $templateValue = $targetingSpec['wa_message_template_id'] ?? '';
@@ -1721,10 +2253,6 @@ class ThirdPartyGateway
                     'status_code' => 400,
                     'data' => ['error' => 'The WhatsApp message template ID must be text.'],
                 ];
-            }
-            $messageTemplateId = trim((string)$templateValue);
-            if ($messageTemplateId !== '') {
-                $body['wa_message_template_id'] = $messageTemplateId;
             }
             if ($isVideo && $mediaUrl !== '') {
                 $body['video'] = ['url' => $mediaUrl];
@@ -1738,21 +2266,56 @@ class ThirdPartyGateway
                 ];
             }
             if (!empty($adPayload['targeting']) && is_array($adPayload['targeting'])) {
-                $targeting = self::zernioNormalizeTargeting($adPayload['targeting'], $accountId);
+                $targeting = self::zernioNormalizeTargeting($adPayload['targeting'], $adAccountId);
                 if ($targeting !== []) {
                     $body['targeting'] = $targeting;
                 }
             }
-            $endpoint = 'ads/ctwa';
+            $endpoint = 'ad-accounts/' . rawurlencode($adAccountId) . '/messaging-ads';
         }
 
         $internalCampaignId = (int)($adPayload['internal_campaign_id'] ?? 0);
         $idempotencyKey = $internalCampaignId > 0
             ? 'adsbooster_campaign_' . $internalCampaignId
             : 'zern_launch_' . bin2hex(random_bytes(12));
-        $result = self::makeRequest('zernio', $endpoint, 'POST', $body, [
+        $result = self::makeV2Request($endpoint, 'POST', $body, [
             'headers' => ['Idempotency-Key: ' . $idempotencyKey],
         ]);
+
+        // V2 answers 202 + a job for ad creation: follow the job (bounded)
+        // so the caller receives a settled campaign id instead of a ticket.
+        if (!empty($result['success']) && (int)($result['status_code'] ?? 0) === 202 && is_array($result['data'] ?? null)) {
+            $job = $result['data'];
+            $jobId = (string)($job['id'] ?? '');
+            if ($jobId === '' && !empty($result['location'])) {
+                $jobId = basename((string)$result['location']);
+            }
+            if (!in_array((string)($job['status'] ?? ''), ['succeeded', 'failed'], true) && $jobId !== '') {
+                $job = self::awaitV2Job($jobId);
+            }
+            if ((string)($job['status'] ?? '') === 'failed') {
+                $messages = [];
+                foreach ((array)($job['errors'] ?? []) as $err) {
+                    if (is_array($err) && !empty($err['message'])) {
+                        $messages[] = (string)$err['message'];
+                    }
+                }
+                $message = $messages !== []
+                    ? implode('; ', $messages)
+                    : 'Zernio reported the ad creation job as failed.';
+                return [
+                    'success'     => false,
+                    'status_code' => 502,
+                    'error'       => $message,
+                    'data'        => ['error' => $message, 'job' => $job],
+                ];
+            }
+            // Surface the settled job result (campaignId / platformCampaignId
+            // / ads[]) at the top of data for the legacy mapping below.
+            $merged = array_merge((array)($job['result'] ?? []), is_array($result['data']) ? $result['data'] : []);
+            $merged['job'] = $job;
+            $result['data'] = $merged;
+        }
 
         // Legacy contract: surface the campaign id under data.campaign_id.
         if (!empty($result['success']) && is_array($result['data']) && !isset($result['data']['campaign_id'])) {
@@ -1775,12 +2338,16 @@ class ThirdPartyGateway
 
     /**
      * Pause / Resume Ad Campaign Status via Zernio API
-     * (real endpoint: PUT /v1/ads/campaigns/{campaignId}/status with body
-     * {status: active|paused, platform: facebook|instagram|…|google|…}).
+     * (V2: PATCH /v2/campaigns/{campaignId} with body {status: active|paused};
+     * the campaign id accepts a Zernio or a platform id, and a non-staged
+     * patch answers 200 with the updated campaign — a SYNCHRONOUS
+     * confirmation, which the "persist only on gateway confirmation" contract
+     * requires).
      *
      * @param string $zernioCampaignId Platform campaign id (platformCampaignId)
      * @param string $status           'active' | 'paused'
-     * @param string $platform         Posting platform segment (default facebook)
+     * @param string $platform         Posting platform segment (kept for the
+     *                                 call signature; V2 needs no disambiguator)
      */
     public static function setAdCampaignStatus(string $zernioCampaignId, string $status, string $platform = 'facebook'): array
     {
@@ -1789,59 +2356,56 @@ class ThirdPartyGateway
             throw new \InvalidArgumentException("Unsupported campaign status '{$status}' (allowed: active, paused).");
         }
 
-        $segment = self::zernioStatusPlatform($platform);
-        return self::makeRequest('zernio', 'ads/campaigns/' . rawurlencode($zernioCampaignId) . '/status', 'PUT', [
-            'status'   => $status,
-            'platform' => $segment,
+        $result = self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId), 'PATCH', [
+            'status' => $status,
         ]);
+        // Legacy contract: callers read data.status / data.updated.
+        if (!empty($result['success']) && is_array($result['data'])) {
+            $result['data']['updated'] = 1;
+            $result['data']['skipped'] = 0;
+        }
+        return $result;
     }
 
-    private static function zernioStatusPlatform(string $platform): string
-    {
-        $n = strtolower(trim($platform));
-        return match ($n) {
-            'facebook', 'meta', 'whatsapp', 'ctwa' => 'facebook',
-            'instagram' => 'instagram',
-            'tiktok' => 'tiktok',
-            'linkedin' => 'linkedin',
-            'pinterest' => 'pinterest',
-            'google', 'google_ads', 'googleads' => 'google',
-            'snapchat', 'snapchat_ads', 'snapchatads' => 'snapchatads',
-            'microsoft', 'microsoft_ads', 'microsoftads' => 'microsoftads',
-            'twitter', 'x' => 'twitter',
-            'openai', 'chatgpt' => 'openai',
-            'reddit' => 'reddit',
-            default => 'facebook',
-        };
-    }
 
     /**
      * Fetch Real-Time Campaign Performance Metrics via Zernio API
-     * (real endpoint: GET /v1/ads/campaigns/{campaignId}/analytics,
-     * campaignId = platformCampaignId).
+     * (V2: GET /v2/metrics/campaigns?campaignId=…&granularity=total —
+     * stored campaign metrics; the campaign id accepts a Zernio or a
+     * platform id).
      */
     public static function getCampaignMetrics(string $zernioCampaignId, string $platform = ''): array
     {
-        $query = [];
-        if ($platform !== '') {
-            $query['platform'] = self::zernioStatusPlatform($platform);
-        }
-        $res = self::makeRequest('zernio', 'ads/campaigns/' . rawurlencode($zernioCampaignId) . '/analytics', 'GET', [], [
-            'query' => $query,
+        $res = self::makeV2Request('metrics/campaigns', 'GET', [], [
+            'query' => [
+                'campaignId'  => $zernioCampaignId,
+                'granularity' => 'total',
+            ],
         ]);
 
-        // Flatten the analytics summary into the legacy metrics keys callers
-        // read (AdMetrics vocabulary: spend, impressions, clicks, ctr, cpc,
-        // conversions, roas, purchaseValue …).
+        // Flatten the V2 rows ({data:[{metrics:{…}}]}) into the legacy
+        // metrics keys callers read (AdMetrics vocabulary: spend,
+        // impressions, clicks, ctr, cpc, conversions, roas, purchaseValue …).
         if (!empty($res['success']) && is_array($res['data']) && !isset($res['data']['simulated'])) {
             $d = $res['data'];
-            $metrics = $d['metrics'] ?? ($d['analytics']['metrics'] ?? ($d['analytics'] ?? []));
-            if (is_array($metrics)) {
-                foreach (['spend', 'impressions', 'reach', 'clicks', 'ctr', 'cpc', 'cpm', 'conversions', 'purchaseValue', 'roas'] as $k) {
-                    if (isset($metrics[$k])) {
-                        $res['data'][$k] = is_numeric($metrics[$k]) ? (float)$metrics[$k] : $metrics[$k];
+            $metrics = $d['metrics'] ?? null;
+            if (!is_array($metrics)) {
+                $rows = (array)($d['data'] ?? []);
+                foreach ($rows as $row) {
+                    if (is_array($row) && is_array($row['metrics'] ?? null)) {
+                        $metrics = $row['metrics'];
+                        break;
                     }
                 }
+            }
+            if (is_array($metrics)) {
+                $d['metrics'] = $metrics;
+                foreach (['spend', 'impressions', 'reach', 'clicks', 'ctr', 'cpc', 'cpm', 'conversions', 'purchaseValue', 'roas'] as $k) {
+                    if (isset($metrics[$k])) {
+                        $d[$k] = is_numeric($metrics[$k]) ? (float)$metrics[$k] : $metrics[$k];
+                    }
+                }
+                $res['data'] = $d;
             }
         }
         return $res;
@@ -1849,11 +2413,12 @@ class ThirdPartyGateway
 
     /**
      * Delete Ad Campaign via Zernio API
-     * (real endpoint: DELETE /v1/ads/campaigns/{campaignId}).
+     * (V2: DELETE /v2/campaigns/{campaignId} — accepts a Zernio or a
+     * platform id; 202 when the delete is staged, 204 when immediate).
      */
     public static function deleteAdCampaign(string $zernioCampaignId): array
     {
-        return self::makeRequest('zernio', 'ads/campaigns/' . rawurlencode($zernioCampaignId), 'DELETE');
+        return self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId), 'DELETE');
     }
 
     /**
@@ -1869,26 +2434,34 @@ class ThirdPartyGateway
      *         platform ad account list.
      */
     /**
-     * REAL Zernio connected accounts (GET /v1/accounts), normalized to
-     * [{id (= `_id`), platform, isActive, name}]. The provider's own list is
-     * the source of truth — locally stored connection ids may be stale or
+     * REAL Zernio connected accounts (GET /v2/accounts), normalized to
+     * [{id, platform, isActive, name, profile_id}]. The provider's own list
+     * is the source of truth — locally stored connection ids may be stale or
      * placeholder rows that never resolve.
+     *
+     * Simulated-data guard (fail-closed): a placeholder API key must never
+     * surface sandbox accounts as verified Zernio connections — the
+     * ad-account OAuth callbacks iterate THIS list and persist the matched
+     * id into `connected_accounts`. An empty list makes every caller refuse
+     * honestly instead of recording a fabricated account.
      */
     public static function zernioListAccounts(?string $profileId = null): array
     {
-        $res = self::makeRequest('zernio', 'accounts', 'GET');
+        $query = ['limit' => 100];
+        if ($profileId !== null && $profileId !== '') {
+            // Server-side scoping: Zernio filters the list to the profile's
+            // own accounts (the V2 /accounts contract), so one workspace
+            // user's accounts can never be borrowed by another.
+            $query['profileId'] = $profileId;
+        }
+        $res = self::makeV2Request('accounts', 'GET', [], ['query' => $query]);
         if (empty($res['success']) || !is_array($res['data'] ?? null)) {
             return [];
         }
-        // Simulated-data guard (fail-closed): a placeholder API key must
-        // never surface sandbox accounts as verified Zernio connections —
-        // the ad-account OAuth callbacks iterate THIS list and persist the
-        // matched id into `connected_accounts`. An empty list makes every
-        // caller refuse honestly instead of recording a fabricated account.
         if (!empty($res['data']['simulated'])) {
             return [];
         }
-        $items = $res['data']['accounts'] ?? ($res['data']['items'] ?? []);
+        $items = $res['data']['data'] ?? ($res['data']['accounts'] ?? ($res['data']['items'] ?? []));
         if (!is_array($items)) {
             return [];
         }
@@ -1899,22 +2472,27 @@ class ThirdPartyGateway
             }
             $itemProfileId = $it['profileId'] ?? ($it['profile_id'] ?? '');
             if (is_array($itemProfileId)) {
-                $itemProfileId = $itemProfileId['_id'] ?? ($itemProfileId['id'] ?? '');
+                $itemProfileId = $itemProfileId['id'] ?? ($itemProfileId['_id'] ?? '');
             }
             $itemProfileId = is_scalar($itemProfileId) ? (string)$itemProfileId : '';
-            if ($profileId !== null && ($itemProfileId === '' || !hash_equals($profileId, $itemProfileId))) {
+            // Defense in depth: when the item carries its profile, it must
+            // match the requested one even if the API-side filter missed it.
+            if ($profileId !== null && $itemProfileId !== '' && !hash_equals($profileId, $itemProfileId)) {
                 continue;
             }
-            $id = (string)($it['_id'] ?? ($it['id'] ?? ''));
+            $id = (string)($it['id'] ?? ($it['_id'] ?? ''));
             if ($id === '') {
                 continue;
             }
+            $status = (string)($it['status'] ?? '');
             $out[] = [
-                'id'       => $id,
-                'platform' => (string)($it['platform'] ?? ''),
-                'isActive' => !empty($it['isActive']),
-                'name'     => (string)($it['displayName'] ?? ($it['username'] ?? '')),
-                'profile_id' => $itemProfileId,
+                'id'         => $id,
+                'platform'   => (string)($it['platform'] ?? ''),
+                // V2 status: connected | disconnected | parked.
+                'isActive'   => $status === '' ? !empty($it['isActive']) : $status === 'connected',
+                'name'       => (string)($it['displayName'] ?? ($it['username'] ?? '')),
+                'profile_id' => $itemProfileId !== '' ? $itemProfileId : (string)($query['profileId'] ?? ''),
+                'status'     => $status,
             ];
         }
         return $out;
@@ -1942,19 +2520,22 @@ class ThirdPartyGateway
      * create-ad.php plus housekeeping keys written by the queue worker) into
      * the clean Zernio TargetingSpec contract:
      *   - camelCase ageMin/ageMax (ints clamped to 13–65, min <= max)
-     *   - countries: ISO-3166-1 alpha-2 codes, resolved via targeting/search
-     *     (dimension=geo, exact country-type name match); 2-letter codes pass
-     *     through directly
-     *   - interests: array of {id, name} resolved via targeting/search
+     *   - countries: ISO-3166-1 alpha-2 codes, resolved via V2
+     *     GET /ad-accounts/{adAccountId}/targeting/search (dimension=geo,
+     *     exact country-type name match); 2-letter codes pass through
+     *   - interests: array of {id, name} resolved via the same V2 search
      *     (dimension=interest, interestKeyword fallback); unresolvable names
      *     are DROPPED rather than sent — Zernio rejects unknown values with
      *     INVALID_FIELD_VALUE, which kills the entire launch
      *   - every internal/unrecognized key is dropped (whitelist contract)
+     *
+     * @param string $adAccountId Platform ad account id (V2 search lives on
+     *        the ad account, not the connection).
      */
-    private static function zernioNormalizeTargeting(array $raw, string $accountId): array
+    private static function zernioNormalizeTargeting(array $raw, string $adAccountId): array
     {
         $out = [];
-        $accId = $accountId !== '' ? $accountId : 'default';
+        $accId = $adAccountId !== '' ? $adAccountId : 'default';
 
         // ageMin / ageMax.
         $ageMin = $raw['ageMin'] ?? ($raw['age_min'] ?? null);
@@ -1991,13 +2572,14 @@ class ThirdPartyGateway
         }
         foreach (array_unique($geoNames) as $nm) {
             try {
-                $r = self::makeRequest('zernio', 'ads/targeting/search', 'GET', [], [
-                    'query' => ['accountId' => $accId, 'dimension' => 'geo', 'q' => $nm, 'platform' => 'facebook'],
+                $r = self::makeV2Request('ad-accounts/' . rawurlencode($accId) . '/targeting/search', 'GET', [], [
+                    'query' => ['dimension' => 'geo', 'q' => $nm],
                 ]);
             } catch (\Throwable $e) {
                 continue;
             }
-            foreach ((array)($r['data']['results'] ?? []) as $hit) {
+            $hits = (array)($r['data']['results'] ?? ($r['data']['data'] ?? []));
+            foreach ($hits as $hit) {
                 if (is_array($hit)
                     && ($hit['type'] ?? '') === 'country'
                     && strcasecmp((string)($hit['name'] ?? ''), $nm) === 0
@@ -2035,13 +2617,13 @@ class ThirdPartyGateway
             $hit = null;
             foreach (['interest', 'interestKeyword'] as $dim) {
                 try {
-                    $r = self::makeRequest('zernio', 'ads/targeting/search', 'GET', [], [
-                        'query' => ['accountId' => $accId, 'dimension' => $dim, 'q' => $nm, 'platform' => 'facebook'],
+                    $r = self::makeV2Request('ad-accounts/' . rawurlencode($accId) . '/targeting/search', 'GET', [], [
+                        'query' => ['dimension' => $dim, 'q' => $nm],
                     ]);
                 } catch (\Throwable $e) {
                     continue;
                 }
-                $results = (array)($r['data']['results'] ?? []);
+                $results = (array)($r['data']['results'] ?? ($r['data']['data'] ?? []));
                 if ($results) {
                     $candidate = reset($results);
                     if (is_array($candidate) && !empty($candidate['id'])) {
@@ -2074,7 +2656,36 @@ class ThirdPartyGateway
 
     public static function getZernioAdAccounts(?string $zernioAccountId = null): array
     {
-        // Resolve candidate connection ids.
+        // V2: GET /ad-accounts lists every ad account the key reaches
+        // (cursor list; optional connectionId/profileId/platform filters).
+        // The V1 per-connection loop is gone — the provider's own list is
+        // the single source of truth, unioned with locally stored ids so a
+        // stale row can never silently hide a real account.
+        $query = ['limit' => 100];
+        if ($zernioAccountId !== null && $zernioAccountId !== '') {
+            $query['connectionId'] = $zernioAccountId;
+        }
+
+        $res = self::makeV2Request('ad-accounts', 'GET', [], ['query' => $query]);
+        if (empty($res['success']) || !is_array($res['data'] ?? null)) {
+            // Honest failure: surface the provider's refusal (or sandbox
+            // envelope) instead of fabricating an empty list.
+            return $res;
+        }
+
+        $items = (array)($res['data']['data'] ?? ($res['data']['accounts'] ?? ($res['data']['items'] ?? [])));
+        $allAccounts = [];
+        foreach ($items as $acc) {
+            if (is_array($acc) && !empty($acc['id'])) {
+                if ($zernioAccountId !== null && $zernioAccountId !== '') {
+                    $acc['zernioAccount'] = $zernioAccountId;
+                }
+                $allAccounts[] = $acc;
+            }
+        }
+
+        // Locally stored connection ids (kept for callers that read
+        // data.connections as the candidate connection list).
         $connectionIds = [];
         if ($zernioAccountId !== null && $zernioAccountId !== '') {
             $connectionIds[] = $zernioAccountId;
@@ -2096,46 +2707,6 @@ class ThirdPartyGateway
             }
         }
 
-        // Self-heal: locally stored ids may be placeholders/stale (pre-
-        // verification rows). Always union with the REAL connection ids
-        // reported by GET /v1/accounts (items carry `_id`) so ad-account
-        // resolution never silently finds nothing.
-        try {
-            foreach (self::zernioListAccounts() as $acc) {
-                $rid = (string)($acc['id'] ?? '');
-                if ($rid !== '' && !in_array($rid, $connectionIds, true)) {
-                    $connectionIds[] = $rid;
-                }
-            }
-        } catch (\Throwable $e) {
-            // Fall through to whatever ids we already collected.
-        }
-
-        if (!$connectionIds) {
-            // No connections known yet — issue one call without accountId so
-            // the provider's own 400 ("accountId is required") surfaces
-            // honestly instead of a fabricated empty list.
-            return self::makeRequest('zernio', 'ads/accounts', 'GET', [], []);
-        }
-
-        $allAccounts = [];
-        $lastRes = null;
-        foreach ($connectionIds as $cid) {
-            $res = self::makeRequest('zernio', 'ads/accounts', 'GET', [], ['query' => ['accountId' => $cid]]);
-            $lastRes = $res;
-            if (!empty($res['success']) && is_array($res['data'])) {
-                $accounts = $res['data']['accounts'] ?? ($res['data']['items'] ?? []);
-                if (is_array($accounts)) {
-                    foreach ($accounts as $acc) {
-                        if (is_array($acc) && !empty($acc['id'])) {
-                            $acc['zernioAccount'] = $cid;
-                            $allAccounts[] = $acc;
-                        }
-                    }
-                }
-            }
-        }
-
         return [
             'success'     => true,
             'status_code' => 200,
@@ -2143,29 +2714,34 @@ class ThirdPartyGateway
                 'accounts'    => $allAccounts,
                 'ad_accounts' => $allAccounts,
                 'connections' => $connectionIds,
+                // Propagated so no caller can persist sandbox rows as real.
+                'simulated'   => !empty($res['data']['simulated']),
             ],
-            'raw'         => is_array($lastRes['raw'] ?? null) ? json_encode($lastRes['raw']) : ($lastRes['raw'] ?? ''),
+            'raw'         => (string)($res['raw'] ?? ''),
         ];
     }
 
     /**
      * Retrieve full campaign detail (settings, budget, delivery)
      * from the Zernio Ads Engine
-     * (real endpoint: GET /v1/ads/campaigns/{campaignId}).
+     * (V2: GET /v2/campaigns/{campaignId} — accepts a Zernio or a platform
+     * id; an ambiguous platform id answers 400 listing the Zernio ids).
      */
     public static function getCampaignDetail(string $zernioCampaignId): array
     {
-        return self::makeRequest('zernio', 'ads/campaigns/' . rawurlencode($zernioCampaignId), 'GET', [], []);
+        return self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId), 'GET');
     }
 
     /**
      * Adjust a live campaign budget (manual scaling; auto-budget scaling
      * lives in the performance cron via the same endpoint).
-     * (real endpoint: PUT /v1/ads/campaigns/{campaignId} with budget {amount,type}.)
+     * (V2: PATCH /v2/campaigns/{campaignId} with budget {amount,type};
+     * fields left out are kept, and a non-staged patch answers 200 with the
+     * updated campaign — synchronous confirmation.)
      *
      * @param int|float $amount New budget amount (whole currency units)
-     * @param string    $type   'daily' | 'lifetime' (Zernio AdBudget.type)
-     * @param string    $platform Posting platform (disambiguator)
+     * @param string    $type   'daily' | 'lifetime' (V2 AdBudget.type)
+     * @param string    $platform Posting platform (kept for the signature)
      */
     public static function setCampaignBudget(string $zernioCampaignId, $amount, string $type = 'daily', string $platform = ''): array
     {
@@ -2175,14 +2751,9 @@ class ThirdPartyGateway
         }
         $type = in_array(strtolower($type), ['daily', 'lifetime'], true) ? strtolower($type) : 'daily';
 
-        $body = [
+        $result = self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId), 'PATCH', [
             'budget' => ['amount' => $amount, 'type' => $type],
-        ];
-        if ($platform !== '') {
-            $body['platform'] = self::zernioStatusPlatform($platform);
-        }
-
-        $result = self::makeRequest('zernio', 'ads/campaigns/' . rawurlencode($zernioCampaignId), 'PUT', $body);
+        ]);
 
         // Legacy contract: callers read data.budget as the new numeric amount;
         // the provider's structured AdBudget {amount, type} is preserved
