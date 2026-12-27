@@ -14,17 +14,18 @@ $aiCredits = (int)($userData['ai_credits'] ?? 0);
 // UGC / AI image generation has been removed from the product: media is
 // attached by direct upload with a live preview.
 
-// Gateway-shaped connection detection (Bundle.social organic profiles only —
+// Gateway-shaped connection detection (Zernio organic profiles only —
 // the legacy `platform`/`access_token` columns no longer exist).
 $connections = db()->fetchAll(
     "SELECT platform_name, gateway_provider, account_type
      FROM connected_accounts
-     WHERE user_id = ? AND status = 'connected'",
+     WHERE user_id = ? AND status = 'connected'
+       AND platform_name NOT IN ('google_calendar', 'google_business', 'googlebusiness')",
     [$userId]
 );
 $connectedPlatforms = array_values(array_filter(array_column(array_filter(
     $connections,
-    static fn(array $c): bool => ($c['gateway_provider'] ?? '') === 'bundle_social'
+    static fn(array $c): bool => ($c['gateway_provider'] ?? '') === 'zernio'
         && ($c['account_type'] ?? '') === 'organic_profile'
 ), 'platform_name')));
 
@@ -34,7 +35,7 @@ if (in_array('meta', $connectedPlatforms, true)) {
 }
 
 $scheduledPosts = db()->fetchAll(
-    "SELECT id, platform, caption, media_type, media_url, scheduled_time, status, bundle_post_id FROM scheduled_posts WHERE user_id = ? AND status IN ('scheduled','published') ORDER BY scheduled_time ASC LIMIT 20",
+    "SELECT id, platform, caption, media_type, media_url, scheduled_time, status, gateway_post_id FROM scheduled_posts WHERE user_id = ? AND status IN ('scheduled','published') ORDER BY scheduled_time ASC LIMIT 20",
     [$userId]
 );
 
@@ -147,14 +148,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             if (!empty($successChans)) {
-                $success = "🚀 Publish queued! Background workers are dispatching to Bundle.social now — Channels: " . implode(', ', $successChans);
+                $success = "🚀 Publish queued! Background workers are dispatching through Zernio now — Channels: " . implode(', ', $successChans);
             }
             if (!empty($failedChans)) {
                 $errors[] = "Some channels could not be queued: " . implode(' | ', $failedChans);
             }
 
             $scheduledPosts = db()->fetchAll(
-                "SELECT id, platform, caption, media_type, media_url, scheduled_time, status, bundle_post_id FROM scheduled_posts WHERE user_id = ? AND status IN ('scheduled','published') ORDER BY created_at DESC LIMIT 20",
+                "SELECT id, platform, caption, media_type, media_url, scheduled_time, status, gateway_post_id FROM scheduled_posts WHERE user_id = ? AND status IN ('scheduled','published') ORDER BY created_at DESC LIMIT 20",
                 [$userId]
             );
         }
@@ -222,7 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 );
                 $success = 'Post queued into scheduled pipeline successfully!';
                 $scheduledPosts = db()->fetchAll(
-                    "SELECT id, platform, caption, media_type, media_url, scheduled_time, status, bundle_post_id FROM scheduled_posts WHERE user_id = ? AND status IN ('scheduled','published') ORDER BY scheduled_time ASC LIMIT 20",
+                    "SELECT id, platform, caption, media_type, media_url, scheduled_time, status, gateway_post_id FROM scheduled_posts WHERE user_id = ? AND status IN ('scheduled','published') ORDER BY scheduled_time ASC LIMIT 20",
                     [$userId]
                 );
             } catch (\Throwable $e) {
@@ -254,7 +255,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             SocialPostEngine::cancelPost($postId);
             $success = 'Post cancelled.';
             $scheduledPosts = db()->fetchAll(
-                "SELECT id, platform, caption, media_type, media_url, scheduled_time, status, bundle_post_id FROM scheduled_posts WHERE user_id = ? AND status IN ('scheduled','published') ORDER BY scheduled_time ASC LIMIT 20",
+                "SELECT id, platform, caption, media_type, media_url, scheduled_time, status, gateway_post_id FROM scheduled_posts WHERE user_id = ? AND status IN ('scheduled','published') ORDER BY scheduled_time ASC LIMIT 20",
                 [$userId]
             );
         }
@@ -285,7 +286,7 @@ $pcQueueJs = array_map(static function (array $p): array {
         'media_url'      => (string)($p['media_url'] ?? ''),
         'scheduled_time' => (string)$p['scheduled_time'],
         'status'         => (string)$p['status'],
-        'bundle_post_id' => (string)($p['bundle_post_id'] ?? ''),
+        'gateway_post_id' => (string)($p['gateway_post_id'] ?? ''),
     ];
 }, $scheduledPosts);
 ?>
@@ -721,7 +722,7 @@ function pcRenderQueue() {
       '<td><span class="pc-soft" style="text-transform:capitalize">' + escapePc(p.media_type || 'text') + '</span></td>' +
       '<td class="pc-soft">' + escapePc(fmtPcDT(p.scheduled_time)) + '</td>' +
       '<td><span class="pc-status ' + st + '">' + escapePc(st) + '</span>' +
-        (p.bundle_post_id ? '<div class="pc-soft mt-1" style="font-size:10px;"><i class="ph-bold ph-link-simple text-accent"></i> ' + escapePc(p.bundle_post_id) + '</div>' : '') +
+        (p.gateway_post_id ? '<div class="pc-soft mt-1" style="font-size:10px;"><i class="ph-bold ph-link-simple text-accent"></i> ' + escapePc(p.gateway_post_id) + '</div>' : '') +
       '</td>' +
       '<td class="text-end">' + (st === 'scheduled'
         ? '<button type="button" class="pc-pillbtn" style="border-color:rgba(244,63,94,.3);color:#fda4af;" onclick="pcCancel(' + (p.id) + ')"><i class="ph ph-trash"></i> Cancel</button>'

@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * CLI Asynchronous Queue Worker Daemon — Adsbooster.net
  *
- * The ONLY component allowed to talk to the Bundle.social / Zernio gateways
+ * The ONLY component allowed to talk to the Zernio gateway
  * directly. Every user-facing HTTP path (dashboard, create-ad, post-creator,
  * REST API v1) enqueues jobs via modules/AsyncQueue.php and answers instantly;
  * this daemon processes them out-of-band with exponential backoff retries.

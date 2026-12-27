@@ -2,13 +2,13 @@
 declare(strict_types=1);
 
 /**
- * Asynchronous Job Queue — Adsbooster.net (Dual Gateway Architecture)
+ * Asynchronous Job Queue — Adsbooster.net (Zernio Gateway Architecture)
  *
  * Zero synchronous external API calls in request/response loops: producers
  * (page controllers, REST handlers, crons) only INSERT into the queue and
  * return instantly; `cron/queue_worker.php` (and any test harness) runs
- * `processBatch()` out-of-band against the Bundle.social / Zernio gateways
- * with exponential backoff retries.
+ * `processBatch()` out-of-band against the Zernio gateway with exponential
+ * backoff retries.
  *
  * Persistence honesty rule (mirrors the gateway no-fabrication policy):
  * when a gateway call is answered by sandbox simulation (placeholder API
@@ -29,10 +29,8 @@ class AsyncQueue
 {
     /** @var array<string> Supported job types */
     public const JOB_TYPES = [
-        'bundle_publish_post',   // organic scheduled/realtime post dispatch
-        'bundle_cancel_post',    // withdraw an already-dispatched scheduled post
-        'bundle_reply_comment',  // organic comment reply via Bundle.social
-        'bundle_moderate_comment', // organic comment moderation via Bundle.social
+        'organic_publish_post',   // organic scheduled/realtime post dispatch
+        'organic_cancel_post',    // withdraw an already-dispatched scheduled post
         'zernio_launch_ad',      // paid campaign launch via Zernio
         'zernio_toggle_status',  // paid campaign pause/resume via Zernio
         'zernio_set_budget',     // paid campaign budget change via Zernio
@@ -290,10 +288,10 @@ class AsyncQueue
             try {
                 db()->query(
                     "UPDATE scheduled_posts sp
-                     JOIN async_job_queue q ON q.subject_key = CONCAT('post:', sp.id) AND q.job_type = 'bundle_publish_post'
+                     JOIN async_job_queue q ON q.subject_key = CONCAT('post:', sp.id) AND q.job_type = 'organic_publish_post'
                      SET sp.status = 'scheduled', sp.updated_at = NOW()
                      WHERE q.status = 'failed' AND sp.status = 'failed'"
-                    . ($jobType === 'bundle_publish_post' || $jobType === null ? '' : ' AND FALSE'),
+                    . ($jobType === 'organic_publish_post' || $jobType === null ? '' : ' AND FALSE'),
                     []
                 );
             } catch (\Throwable $ignore) {}
@@ -307,7 +305,7 @@ class AsyncQueue
                     "UPDATE async_job_queue q
                      JOIN scheduled_posts sp
                        ON q.subject_key = CONCAT('post:', sp.id)
-                      AND q.job_type = 'bundle_publish_post'
+                      AND q.job_type = 'organic_publish_post'
                      SET q.status = 'pending',
                          q.attempts = 0,
                          q.scheduled_at = sp.scheduled_time,
@@ -329,7 +327,7 @@ class AsyncQueue
                 ],
                 ($jobType !== null ? "job_type = ? AND " : "")
                 . "status = 'failed'"
-                . ($jobType === null ? " AND job_type <> 'bundle_publish_post'" : ""),
+                . ($jobType === null ? " AND job_type <> 'organic_publish_post'" : ""),
                 $jobType !== null ? [$jobType] : []
             );
             return $requeued;
@@ -492,20 +490,14 @@ class AsyncQueue
         $payload['user_id'] = (int)($job['user_id'] ?? 0);
 
         switch ((string)$job['job_type']) {
-            case 'bundle_publish_post':
-                self::handleBundlePublishPost($payload, $log);
+            case 'organic_publish_post':
+                self::handleOrganicPublishPost($payload, $log);
                 return;
-            case 'bundle_cancel_post':
-                self::handleBundleCancelPost($payload, $log);
+            case 'organic_cancel_post':
+                self::handleOrganicCancelPost($payload, $log);
                 return;
-            case 'bundle_reply_comment':
-                self::handleBundleReplyComment($payload, $log);
-                return;
-            case 'bundle_moderate_comment':
-                self::handleBundleModerateComment($payload, $log);
-                return;
-            case 'bundle_promote_ad':
-                self::handleBundlePromoteAd($payload, $log);
+            case 'organic_promote_ad':
+                self::handleOrganicPromoteAd($payload, $log);
                 return;
             case 'zernio_launch_ad':
                 self::handleZernioLaunchAd($payload, $log);
@@ -526,20 +518,20 @@ class AsyncQueue
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
     }
 
-    /** Dispatch an organic post row via Bundle.social. */
-    private static function handleBundlePublishPost(array $payload, callable $log): void
+    /** Dispatch an organic post row via the Zernio publishing API. */
+    private static function handleOrganicPublishPost(array $payload, callable $log): void
     {
         $postId = (int)($payload['post_id'] ?? $payload['internal_post_id'] ?? 0);
         if ($postId <= 0) {
-            throw new \RuntimeException('bundle_publish_post payload missing post_id.');
+            throw new \RuntimeException('organic_publish_post payload missing post_id.');
         }
 
         require_once __DIR__ . '/social_post_engine.php';
 
         // Idempotency: a row already published (with a real external id)
         // makes the job a no-op success rather than a scary retry.
-        $row = db()->fetchOne("SELECT status, bundle_post_id FROM scheduled_posts WHERE id = ?", [$postId]);
-        if ($row && $row['status'] === 'published' && !empty($row['bundle_post_id'])) {
+        $row = db()->fetchOne("SELECT status, gateway_post_id FROM scheduled_posts WHERE id = ?", [$postId]);
+        if ($row && $row['status'] === 'published' && !empty($row['gateway_post_id'])) {
             $log('[Worker] Post #' . $postId . ' already published (external id recorded) — nothing to do.');
             return;
         }
@@ -547,93 +539,42 @@ class AsyncQueue
         $result = SocialPostEngine::publishScheduledRow($postId);
 
         if (empty($result['success'])) {
-            throw new \RuntimeException((string)($result['error'] ?? 'Bundle.social publish failed.'));
+            throw new \RuntimeException((string)($result['error'] ?? 'Zernio publish failed.'));
         }
 
         // Guard against simulated payloads sneaking through as real outcomes.
         $data = $result['data'] ?? [];
         if (!empty($data['simulated'])) {
-            throw new \RuntimeException('SIMULATED: Bundle.social answered from the sandbox (placeholder API key) — publish held, nothing recorded as real.');
+            throw new \RuntimeException('SIMULATED: Zernio answered from the sandbox (placeholder API key) — publish held, nothing recorded as real.');
         }
 
-        $log('[Worker] Post #' . $postId . ' dispatched on Bundle.social.');
+        $log('[Worker] Post #' . $postId . ' dispatched via Zernio.');
     }
 
-    /** Ask Bundle.social to withdraw a previously dispatched scheduled post. */
-    private static function handleBundleCancelPost(array $payload, callable $log): void
+    /** Ask Zernio to withdraw a previously dispatched scheduled post. */
+    private static function handleOrganicCancelPost(array $payload, callable $log): void
     {
-        $bundlePostId = (string)($payload['bundle_post_id'] ?? '');
-        if ($bundlePostId === '') {
-            $log('[Worker] bundle_cancel_post: no external id to withdraw; local cancel already applied.');
+        $gatewayPostId = (string)($payload['gateway_post_id'] ?? '');
+        if ($gatewayPostId === '') {
+            $log('[Worker] organic_cancel_post: no external id to withdraw; local cancel already applied.');
             return;
         }
-        $res = ThirdPartyGateway::deleteOrganicPost($bundlePostId);
+        $res = ThirdPartyGateway::deleteOrganicPost($gatewayPostId);
         if (!empty($res['data']['simulated'])) {
             // A simulated delete invents nothing — the local row is already
             // cancelled, so the job completes honestly without recording it.
-            $log('[Worker] bundle_cancel_post: sandbox-simulated withdrawal (nothing recorded).');
+            $log('[Worker] organic_cancel_post: sandbox-simulated withdrawal (nothing recorded).');
             return;
         }
         if (empty($res['success'])) {
-            throw new \RuntimeException((string)($res['error'] ?? 'Bundle.social cancel failed.'));
+            throw new \RuntimeException((string)($res['error'] ?? 'Zernio cancel failed.'));
         }
-        $log('[Worker] bundle_cancel_post: withdrawn on Bundle.social.');
-    }
-
-    /**
-     * Organic comment reply via Bundle.social — performed by the gateway,
-     * which holds the platform credentials. Only a confirmed (non-simulated)
-     * answer completes the job.
-     */
-    private static function handleBundleReplyComment(array $payload, callable $log): void
-    {
-        $commentId = (string)($payload['comment_id'] ?? '');
-        $replyText = (string)($payload['reply_text'] ?? '');
-        if ($commentId === '' || trim($replyText) === '') {
-            throw new \RuntimeException('bundle_reply_comment requires comment_id + reply_text.');
-        }
-
-        $res = ThirdPartyGateway::replyToComment($commentId, $replyText, (int)($payload['user_id'] ?? 0));
-
-        if (!empty($res['data']['simulated'])) {
-            // No-fabrication: a sandbox answer invents no reply id; the host
-            // UI hasn't persisted a reply yet, so failing the job keeps the
-            // moderation feed honest and --retry-failed replays it live.
-            throw new \RuntimeException('SIMULATED: Bundle.social sandbox comment reply — nothing recorded as replied.');
-        }
-        if (empty($res['success'])) {
-            throw new \RuntimeException((string)($res['error'] ?? 'Bundle.social comment reply failed.'));
-        }
-        $log('[Worker] Comment ' . $commentId . ' replied on Bundle.social.');
-    }
-
-    /**
-     * Organic comment moderation (hide/unhide/delete) via Bundle.social.
-     * The gateway executes the action; nothing is recorded locally unless
-     * a real confirmation arrives.
-     */
-    private static function handleBundleModerateComment(array $payload, callable $log): void
-    {
-        $commentId = (string)($payload['comment_id'] ?? '');
-        $action = strtolower((string)($payload['action'] ?? ''));
-        if ($commentId === '' || !in_array($action, ['hide', 'unhide', 'delete'], true)) {
-            throw new \RuntimeException('bundle_moderate_comment requires comment_id + action (hide|unhide|delete).');
-        }
-
-        $res = ThirdPartyGateway::moderateComment($commentId, $action);
-
-        if (!empty($res['data']['simulated'])) {
-            throw new \RuntimeException("SIMULATED: Bundle.social sandbox moderation ({$action}) — nothing persisted as moderated.");
-        }
-        if (empty($res['success'])) {
-            throw new \RuntimeException((string)($res['error'] ?? 'Bundle.social moderation failed.'));
-        }
-        $log('[Worker] Comment ' . $commentId . ' ' . $action . ' confirmed by Bundle.social.');
+        $log('[Worker] organic_cancel_post: withdrawn via Zernio.');
     }
 
     /**
      * Queue the organic cross-post job for a just-launched paid campaign
-     * (bundle_promote_ad). Idempotent: the hasActive() guard plus the
+     * (organic_promote_ad). Idempotent: the hasActive() guard plus the
      * ad_promotion_queued_at spec marker prevent duplicate jobs when the
      * launch job retries or the worker restarts mid-flight.
      */
@@ -657,7 +598,7 @@ class AsyncQueue
 
             $jobId = AsyncQueue::push(
                 $userId,
-                'bundle_promote_ad',
+                'organic_promote_ad',
                 ['internal_campaign_id' => $campaignId, 'platforms' => $platforms],
                 null,
                 'ad-promote:' . $campaignId
@@ -678,7 +619,7 @@ class AsyncQueue
      *
      * Fired by handleZernioLaunchAd the moment Zernio CONFIRMS the launch:
      * the ad's creative (image/video) + copy are dispatched through the
-     * user's own per-user Bundle.social team to every connected account of a
+     * user's own Zernio profile to every connected account of a
      * platform the campaign actually targets (meta → Facebook/Instagram,
      * tiktok → TikTok, snapchat → Snapchat, pinterest → Pinterest,
      * google → YouTube).
@@ -689,11 +630,11 @@ class AsyncQueue
      * gateway answer. A promotion failure never un-launches the paid
      * campaign — the ad is live regardless; the job retries with backoff.
      */
-    private static function handleBundlePromoteAd(array $payload, callable $log): void
+    private static function handleOrganicPromoteAd(array $payload, callable $log): void
     {
         $campaignId = (int)($payload['internal_campaign_id'] ?? 0);
         if ($campaignId <= 0) {
-            throw new \RuntimeException('bundle_promote_ad payload missing internal_campaign_id.');
+            throw new \RuntimeException('organic_promote_ad payload missing internal_campaign_id.');
         }
 
         $campaign = db()->fetchOne("SELECT * FROM ad_campaigns WHERE id = ?", [$campaignId]);
@@ -731,15 +672,16 @@ class AsyncQueue
             return;
         }
 
-        // Keep only platforms the user ACTUALLY connected (Bundle.social
-        // broadcasts socialAccountTypes to every connected account of that
-        // type inside the user's team — empty types would 400).
+        // Keep only platforms the user ACTUALLY connected (Zernio resolves
+        // each destination from GET /v2/accounts — unknown channels are
+        // skipped instead of dispatched to a missing account).
         $userId = (int)($payload['user_id'] ?? ($campaign['user_id'] ?? 0));
         $connected = [];
         try {
             foreach (db()->fetchAll(
                 "SELECT DISTINCT platform_name FROM connected_accounts
-                 WHERE user_id = ? AND gateway_provider = 'bundle_social' AND status = 'connected'",
+                 WHERE user_id = ? AND gateway_provider = 'zernio'
+                   AND account_type = 'organic_profile' AND status = 'connected'",
                 [$userId]
             ) as $r) {
                 $connected[strtolower((string)($r['platform_name'] ?? ''))] = true;
@@ -774,18 +716,18 @@ class AsyncQueue
         }
 
         $res = ThirdPartyGateway::createOrganicPost([
-            'user_id'             => $userId,
-            'social_account_types'=> $types,
-            'caption'             => $caption,
-            'media_urls'          => $creativeUrl !== '' ? [$creativeUrl] : [],
-            'scheduled_at'        => null,
+            'user_id'      => $userId,
+            'platforms'    => $types,
+            'caption'      => $caption,
+            'media_urls'   => $creativeUrl !== '' ? [$creativeUrl] : [],
+            'scheduled_at' => null,
         ]);
 
         if (!empty($res['data']['simulated'])) {
-            throw new \RuntimeException('SIMULATED: Bundle.social sandbox ad promotion — nothing recorded, retryable.');
+            throw new \RuntimeException('SIMULATED: Zernio sandbox ad promotion — nothing recorded, retryable.');
         }
         if (empty($res['success'])) {
-            throw new \RuntimeException('Bundle.social refused the ad promotion: ' . mb_substr((string)($res['error'] ?? 'unknown'), 0, 300));
+            throw new \RuntimeException('Zernio refused the ad promotion: ' . mb_substr((string)($res['error'] ?? 'unknown'), 0, 300));
         }
 
         $postId = (string)($res['data']['post_id'] ?? ($res['data']['id'] ?? ''));
@@ -1032,7 +974,7 @@ class AsyncQueue
 
         // The ad is LIVE on Zernio → cross-post it organically to the
         // user's connected social accounts on the channels it targets
-        // (Bundle.social, per-user team). Out-of-band via its own job so a
+        // (Zernio organic profiles). Out-of-band via its own job so a
         // promotion failure never touches the paid launch.
         self::enqueueAdPromotion($campaignId, (int)$campaign['user_id'], $log);
 
@@ -1455,8 +1397,8 @@ class AsyncQueue
     private static function isPermanentFailure(string $message): bool
     {
         $markers = [
-            'No connected Bundle.social account was found',
-            'is not an organic Bundle.social channel',
+            'No connected Zernio account was found',
+            'is not an organic publishing channel',
             'is no longer connected to this user',
             'The stored Zernio account is no longer available',
             'No verified Zernio account is assigned',

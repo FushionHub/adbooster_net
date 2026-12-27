@@ -4,7 +4,7 @@
  * Central API Keys Store — Adsbooster.net
  *
  * Single source of truth for ALL live integration credentials:
- * dual gateways (Bundle.social / Zernio), Google (sign-in identity),
+ * the Zernio gateway (organic + paid), Google (sign-in identity),
  * AI models (Groq / NVIDIA NIM), payments, email/SMTP, scraper.
  *
  * Priority order for every key (see api_key() below):
@@ -16,13 +16,13 @@
  * OR update the matching site_settings rows from Admin → Settings.
  */
 
-// ── Unified Third-Party Gateways (Bundle.social & Zernio) ──
+// ── Unified Third-Party Gateway (Zernio) ──
 // SECURITY: NEVER commit live keys. Until December 2026 this file carried
 // LIVE credentials in source control — every one of them has been exposed
 // and MUST be rotated at the provider before production use. Supply real
 // values through keys.local.php / environment variables / site_settings.
-defined('BUNDLE_SOCIAL_API_KEY')  or define('BUNDLE_SOCIAL_API_KEY', '');
-defined('BUNDLE_SOCIAL_BASE_URL') or define('BUNDLE_SOCIAL_BASE_URL', 'https://api.bundle.social');
+// REMOVED: BUNDLE_SOCIAL_API_KEY / BUNDLE_SOCIAL_BASE_URL — Bundle.social
+// is no longer a provider (organic publishing runs on Zernio V2).
 defined('ZERNIO_API_KEY')         or define('ZERNIO_API_KEY', '');
 defined('ZERNIO_BASE_URL')        or define('ZERNIO_BASE_URL', 'https://zernio.com/api');
 
@@ -49,11 +49,11 @@ unset($__localKeys);
 // META_APP_SECRET, TIKTOK_CLIENT_KEY/SECRET, SNAPCHAT_CLIENT_ID/SECRET,
 // TWITTER_CLIENT_ID/SECRET, LINKEDIN_CLIENT_ID/SECRET). No traditional
 // platform OAuth flow exists anymore — 100% of external platform traffic
-// flows through the two unified gateways above, and no direct platform
+// flows through the Zernio gateway above, and no direct platform
 // token is ever stored or exchanged.
 
 // ── Google: login identity only ──
-// Google Calendar / Business connections flow through the Bundle.social
+// Google Calendar / Business connections flow through the Zernio
 // gateway. This client pair is used exclusively for the
 // "Sign in with Google" identity flow (users.google_id).
 defined('GOOGLE_CLIENT_ID')     or define('GOOGLE_CLIENT_ID', '');
@@ -148,20 +148,18 @@ if (!function_exists('integration_status')) {
         $live = function (string $c, string $db): bool {
             return api_key($c, $db, '') !== '';
         };
-        $bundleLive = $live('BUNDLE_SOCIAL_API_KEY', 'bundle_social_api_key');
         $zernioLive = $live('ZERNIO_API_KEY', 'zernio_api_key');
         return [
-            // ── Dual gateway architecture: all external platform traffic ──
-            'bundle_social'   => ['configured' => $bundleLive, 'label' => 'Bundle.social (Organic Gateway)'],
-            'zernio'          => ['configured' => $zernioLive, 'label' => 'Zernio (Ads Gateway)'],
-            // Organic channels — provisioned via Bundle.social
-            'meta'            => ['configured' => $bundleLive, 'label' => 'Meta / Facebook (via Bundle.social)'],
-            'instagram'       => ['configured' => $bundleLive, 'label' => 'Instagram (via Bundle.social)'],
-            'tiktok'          => ['configured' => $bundleLive, 'label' => 'TikTok (via Bundle.social)'],
+            // ── Zernio is the sole gateway: all external platform traffic ──
+            'zernio'          => ['configured' => $zernioLive, 'label' => 'Zernio (Organic + Ads Gateway)'],
+            // Organic channels — provisioned via Zernio
+            'meta'            => ['configured' => $zernioLive, 'label' => 'Meta / Facebook (via Zernio)'],
+            'instagram'       => ['configured' => $zernioLive, 'label' => 'Instagram (via Zernio)'],
+            'tiktok'          => ['configured' => $zernioLive, 'label' => 'TikTok (via Zernio)'],
             'google_calendar' => ['configured' => $zernioLive, 'label' => 'Google Calendar (via Zernio)'],
-            'google_business' => ['configured' => $bundleLive, 'label' => 'Google Business (via Bundle.social)'],
-            'twitter'         => ['configured' => $bundleLive, 'label' => 'Twitter / X (via Bundle.social)'],
-            'linkedin'        => ['configured' => $bundleLive, 'label' => 'LinkedIn (via Bundle.social)'],
+            'google_business' => ['configured' => $zernioLive, 'label' => 'Google Business (via Zernio)'],
+            'twitter'         => ['configured' => $zernioLive, 'label' => 'Twitter / X (via Zernio)'],
+            'linkedin'        => ['configured' => $zernioLive, 'label' => 'LinkedIn (via Zernio)'],
             // Paid advertising — provisioned via Zernio
             'google_ads'      => ['configured' => $zernioLive, 'label' => 'Google Ads (via Zernio)'],
             'pinterest_ads'   => ['configured' => $zernioLive, 'label' => 'Pinterest Ads (via Zernio)'],
@@ -177,6 +175,6 @@ if (!function_exists('integration_status')) {
 // The direct per-platform OAuth authorization URL builder
 // (Meta/TikTok/Google/Snapchat/Twitter/LinkedIn) has been removed. Account
 // connect journeys route exclusively through ThirdPartyGateway:
-//   ThirdPartyGateway::getBundleConnectUrl()   -> organic + calendar
+//   ThirdPartyGateway::getOrganicConnectUrl()  -> organic + calendar
 //   ThirdPartyGateway::getZernioAdConnectUrl() -> paid ad accounts
 

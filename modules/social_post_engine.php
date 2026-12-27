@@ -1,11 +1,11 @@
 <?php declare(strict_types=1);
 
 /**
- * Social Media Posting Engine — Unified Bundle.social Gateway (Asynchronous)
+ * Social Media Posting Engine — Zernio Gateway (Asynchronous)
  * Adsbooster.net
  *
  * All organic post scheduling, UGC video publishing, and live social
- * broadcasting are routed exclusively through the Bundle.social Third-Party
+ * broadcasting are routed exclusively through the Zernio Third-Party
  * API — asynchronously. Producers only insert a scheduled_posts row and push
  * a job into modules/AsyncQueue.php (instant, no external HTTP in the
  * request loop); cron/queue_worker.php performs the gateway dispatch,
@@ -17,7 +17,7 @@ require_once __DIR__ . '/ThirdPartyGateway.php';
 
 class SocialPostEngine
 {
-    /** @var array Supported social platforms via Bundle.social */
+    /** @var array Supported organic publishing platforms via Zernio */
     public const SUPPORTED_PLATFORMS = [
         'meta',
         'facebook',
@@ -38,7 +38,7 @@ class SocialPostEngine
     /**
      * Resolve account ID for a given user and platform from connected_accounts
      */
-    private static function resolveBundleAccountId(int $userId, string $platform): ?string
+    private static function resolveOrganicAccountId(int $userId, string $platform): ?string
     {
         $platform = strtolower(trim($platform));
         $match = match ($platform) {
@@ -51,7 +51,8 @@ class SocialPostEngine
             $placeholders = implode(',', array_fill(0, count($match), '?'));
             $row = db()->fetchOne(
                 "SELECT external_account_id FROM connected_accounts 
-                 WHERE user_id = ? AND gateway_provider = 'bundle_social' AND status = 'connected'
+                 WHERE user_id = ? AND gateway_provider = 'zernio'
+                   AND account_type = 'organic_profile' AND status = 'connected'
                    AND external_account_id IS NOT NULL AND external_account_id <> ''
                    AND platform_name IN ({$placeholders})
                  ORDER BY id DESC LIMIT 1",
@@ -77,7 +78,7 @@ class SocialPostEngine
     {
         if (!in_array($platform, self::SUPPORTED_PLATFORMS, true)) {
             throw new \InvalidArgumentException(
-                "Platform '{$platform}' is not an organic Bundle.social channel. Paid advertising platforms (snapchat, google_ads, combo_pack) must be launched via the Zernio Ads Gateway."
+                "Platform '{$platform}' is not an organic publishing channel. Paid advertising platforms (google_ads, combo_pack) must be launched via the Zernio Ads Gateway."
             );
         }
     }
@@ -86,9 +87,9 @@ class SocialPostEngine
      * Publish a post "immediately" — asynchronous path.
      *
      * Inserts the scheduled_posts row marked 'scheduled' and enqueues a
-     * bundle_publish_post job due now; the CLI worker performs the actual
-     * Bundle.social dispatch out-of-band, so no external API call ever runs
-     * in the request/response loop. Returns success=queued state, with
+     * organic_publish_post job due now; the CLI worker performs the actual
+     * Zernio dispatch out-of-band, so no external API call ever runs in the
+     * request/response loop. Returns success=queued state, with
      * external_id null until the worker confirms the real provider id.
      */
     public static function publishLive(
@@ -123,8 +124,8 @@ class SocialPostEngine
             'platform'       => $platform,
             'post_id'        => $postId,
             'queued'         => true,
-            'external_id'    => null, // worker sets bundle_post_id on confirmation
-            'bundle_post_id' => null,
+            'external_id'    => null, // worker sets gateway_post_id on confirmation
+            'gateway_post_id' => null,
             'error'          => null,
             'data'           => ['simulated' => false],
         ];
@@ -163,8 +164,8 @@ class SocialPostEngine
      * Create and schedule a social post — asynchronous path.
      *
      * Persists the scheduled_posts row locally, then enqueues the
-     * bundle_publish_post job to run exactly at the requested time. The
-     * CLI worker talks to Bundle.social; the request loop never does.
+     * organic_publish_post job to run exactly at the requested time. The
+     * CLI worker talks to Zernio; the request loop never does.
      */
     public static function createPost(
         int $userId,
@@ -218,13 +219,13 @@ class SocialPostEngine
 
     /**
      * Shared queue enqueue helper: insert scheduled_posts row WITHOUT a
-     * fabricated external id, then push the Bundle.social job.
+     * fabricated external id, then push the dispatch job.
      */
     private static function enqueuePostJob(array $row, ?int $scheduledTimestamp = null): int
     {
         try {
             $postId = db()->insert('scheduled_posts', array_merge($row, [
-                'bundle_post_id' => null, // set only from a confirmed gateway answer
+                'gateway_post_id' => null, // set only from a confirmed gateway answer
                 'status'         => 'scheduled',
                 'created_at'     => date('Y-m-d H:i:s'),
                 'updated_at'     => date('Y-m-d H:i:s'),
@@ -240,7 +241,7 @@ class SocialPostEngine
         $due = date('Y-m-d H:i:s', $scheduledTimestamp ?: time());
         $jobId = AsyncQueue::push(
             (int)$row['user_id'],
-            'bundle_publish_post',
+            'organic_publish_post',
             ['post_id' => $postId],
             $due,
             'post:' . $postId
@@ -262,7 +263,7 @@ class SocialPostEngine
     }
 
     /**
-     * Publish one existing scheduled_posts row via Bundle.social.
+     * Publish one existing scheduled_posts row via the Zernio API.
      *
      * @param bool $ignoreSchedule When true (explicit "publish now" user
      *                             actions), the row's scheduled_time is not
@@ -274,10 +275,10 @@ class SocialPostEngine
     {
         $post = db()->fetchOne("SELECT * FROM scheduled_posts WHERE id = ?", [$postId]);
         if (!$post) {
-            return ['success' => false, 'error' => 'Scheduled post not found.', 'bundle_post_id' => ''];
+            return ['success' => false, 'error' => 'Scheduled post not found.', 'gateway_post_id' => ''];
         }
         if (!in_array((string)$post['status'], ['scheduled', 'publishing', 'failed'], true)) {
-            return ['success' => false, 'error' => "Post is already {$post['status']}.", 'bundle_post_id' => ''];
+            return ['success' => false, 'error' => "Post is already {$post['status']}.", 'gateway_post_id' => ''];
         }
         if ((string)$post['status'] === 'failed') {
             // Self-heal: a retried publish job whose row is already failed
@@ -336,14 +337,14 @@ class SocialPostEngine
             } catch (\Throwable $mailErr) {
                 error_log('Post-failure email failed: ' . $mailErr->getMessage());
             }
-            return ['success' => false, 'error' => $e->getMessage(), 'bundle_post_id' => (string)($post['bundle_post_id'] ?? '')];
+            return ['success' => false, 'error' => $e->getMessage(), 'gateway_post_id' => (string)($post['gateway_post_id'] ?? '')];
         }
         $mediaUrl = !empty($post['media_url']) ? (string)$post['media_url'] : null;
         $fullMediaUrl = (!empty($mediaUrl) && !str_starts_with($mediaUrl, 'http')) ? (BASE_URL . '/' . ltrim($mediaUrl, '/')) : $mediaUrl;
 
-        $accountId = self::resolveBundleAccountId($userId, $platform);
+        $accountId = self::resolveOrganicAccountId($userId, $platform);
         if ($accountId === null) {
-            $failReason = 'No connected Bundle.social account was found for ' . $platform . '. Connect the account before publishing.';
+            $failReason = 'No connected Zernio account was found for ' . $platform . '. Connect the account before publishing.';
             db()->update('scheduled_posts', [
                 'status'        => 'failed',
                 'publish_error' => $failReason,
@@ -351,7 +352,7 @@ class SocialPostEngine
             ], 'id = ?', [$postId]);
             return [
                 'success'        => false,
-                'bundle_post_id' => (string)($post['bundle_post_id'] ?? ''),
+                'gateway_post_id' => (string)($post['gateway_post_id'] ?? ''),
                 'error'          => $failReason,
             ];
         }
@@ -370,9 +371,9 @@ class SocialPostEngine
 
         // No-fabrication rule: a simulated answer never overwrites the
         // row's real external id and never records the post as published.
-        $bundlePostId = $simulated
-            ? (string)($post['bundle_post_id'] ?? '')
-            : (string)($gatewayResult['data']['post_id'] ?? ($gatewayResult['data']['id'] ?? ($post['bundle_post_id'] ?? '')));
+        $gatewayPostId = $simulated
+            ? (string)($post['gateway_post_id'] ?? '')
+            : (string)($gatewayResult['data']['post_id'] ?? ($gatewayResult['data']['id'] ?? ($post['gateway_post_id'] ?? '')));
 
         $status = $isSuccess ? 'published' : 'failed';
 
@@ -381,14 +382,14 @@ class SocialPostEngine
         // production had no way to see what went wrong).
         $failReason = $isSuccess ? '' : ((string)($gatewayResult['error'] ?? '') !== ''
             ? (string)$gatewayResult['error']
-            : (string)($gatewayResult['data']['message'] ?? 'Bundle.social publish failed.'));
+            : (string)($gatewayResult['data']['message'] ?? 'Zernio publish failed.'));
 
         $previousStatus = (string)$post['status'];
 
         try {
             db()->update('scheduled_posts', [
                 'status'         => $status,
-                'bundle_post_id' => $bundlePostId,
+                'gateway_post_id' => $gatewayPostId,
                 'publish_error'  => $failReason !== '' ? mb_substr($failReason, 0, 500) : '',
                 'updated_at'     => date('Y-m-d H:i:s'),
             ], 'id = ?', [$postId]);
@@ -404,7 +405,7 @@ class SocialPostEngine
                 $notifyData = [
                     'platform' => ucfirst($platform),
                     'caption'  => mb_substr($caption, 0, 400),
-                    'post_id'  => $bundlePostId !== '' ? $bundlePostId : ('local-' . $postId),
+                    'post_id'  => $gatewayPostId !== '' ? $gatewayPostId : ('local-' . $postId),
                     'link'     => (defined('BASE_URL') ? BASE_URL : '') . '/post-creator',
                     'time'     => date('c'),
                 ];
@@ -422,10 +423,10 @@ class SocialPostEngine
 
         return [
             'success'        => $isSuccess,
-            'bundle_post_id' => $bundlePostId,
+            'gateway_post_id' => $gatewayPostId,
             'error'          => $simulated
-                ? 'SIMULATED: Bundle.social sandbox answer (placeholder API key) — publish held, nothing recorded as real.'
-                : ($isSuccess ? null : ($failReason !== '' ? $failReason : 'Bundle.social publish failed.')),
+                ? 'SIMULATED: Zernio sandbox answer (placeholder API key) — publish held, nothing recorded as real.'
+                : ($isSuccess ? null : ($failReason !== '' ? $failReason : 'Zernio publish failed.')),
             'data'           => $gatewayResult['data'] ?? null,
         ];
     }
@@ -450,11 +451,11 @@ class SocialPostEngine
     /**
      * Cancel a scheduled post — asynchronous path.
      *
-     * 1. Withdraws any queued/processing bundle_publish_post job for the row
+     * 1. Withdraws any queued/processing organic_publish_post job for the row
      *    (statuses get 'cancelled' so the worker never dispatches it).
      * 2. If the post was already registered on the gateway, enqueues a
-     *    bundle_cancel_post job so the worker asks Bundle.social to withdraw
-     *    it out-of-band — no external API call in the request loop.
+     *    organic_cancel_post job so the worker asks Zernio to withdraw it
+     *    out-of-band — no external API call in the request loop.
      */
     public static function cancelPost(int $postId): bool
     {
@@ -466,13 +467,13 @@ class SocialPostEngine
         if (!class_exists('AsyncQueue')) {
             require_once __DIR__ . '/AsyncQueue.php';
         }
-        AsyncQueue::cancelSubject('bundle_publish_post', 'post:' . $postId);
+        AsyncQueue::cancelSubject('organic_publish_post', 'post:' . $postId);
 
-        if (!empty($post['bundle_post_id'])) {
+        if (!empty($post['gateway_post_id'])) {
             AsyncQueue::push(
                 (int)$post['user_id'],
-                'bundle_cancel_post',
-                ['post_id' => $postId, 'bundle_post_id' => (string)$post['bundle_post_id']],
+                'organic_cancel_post',
+                ['post_id' => $postId, 'gateway_post_id' => (string)$post['gateway_post_id']],
                 null,
                 'post-cancel:' . $postId
             );
@@ -506,7 +507,7 @@ class SocialPostEngine
             if (!class_exists('AsyncQueue')) {
                 require_once __DIR__ . '/AsyncQueue.php';
             }
-            AsyncQueue::rescheduleSubject('bundle_publish_post', 'post:' . $postId, date('Y-m-d H:i:s', $newTimestamp));
+            AsyncQueue::rescheduleSubject('organic_publish_post', 'post:' . $postId, date('Y-m-d H:i:s', $newTimestamp));
         }
         return $ok;
     }

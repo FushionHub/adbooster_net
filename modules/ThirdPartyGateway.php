@@ -4,23 +4,26 @@ declare(strict_types=1);
 /**
  * Unified Third-Party Service Gateway — Adsbooster.net
  *
- * 1. Bundle.social API (https://api.bundle.social, /api/v1/..., x-api-key)
- *    -> Organic Social Media Management
- *    (Account OAuth connect, Post Scheduling, Multi-Platform Publishing,
- *     Analytics, Comment Moderation)  [SCHEDULED FOR REMOVAL — the product
- *     is consolidating on Zernio as the sole provider]
- * 2. Zernio API V2 (https://api.zernio.com/v2, Bearer key, official SDK
- *    zernio-dev/zernio-php / Zernio\V2\ZernioV2Client via makeV2Request())
- *    -> Paid Advertising + Organic Publishing + Calendar + Tracking
+ * Zernio API V2 (https://api.zernio.com/v2, Bearer key, official SDK
+ * zernio-dev/zernio-php / Zernio\V2\ZernioV2Client via makeV2Request())
+ *    -> Sole external provider: Paid Advertising + Organic Publishing +
+ *       Calendar + Tracking + Google Business
  *    (connections POST /v2/connections, accounts GET /v2/accounts,
- *     profiles POST|GET /v2/profiles, ad create POST /v2/ad-accounts/{id}/ads
- *     [202 + job → awaitV2Job], campaign PATCH|GET|DELETE /v2/campaigns/{id},
- *     metrics GET /v2/metrics/campaigns, ad accounts GET /v2/ad-accounts,
+ *     profiles POST|GET /v2/profiles, posts POST|GET|DELETE /v2/posts,
+ *     ad create POST /v2/ad-accounts/{id}/ads [202 + job → awaitV2Job],
+ *     campaign PATCH|GET|DELETE /v2/campaigns/{id},
+ *     metrics GET /v2/metrics/campaigns and /v2/metrics/posts,
+ *     ad accounts GET /v2/ad-accounts,
  *     conversions POST /v2/tracking/conversions,
- *     calendar POST|DELETE /v2/calendars/events, posts /v2/posts)
+ *     calendar POST|DELETE /v2/calendars/events)
+ *
+ * Bundle.social was REMOVED as a provider (architecture decision, 2026):
+ * organic connect/publish/analytics/verify moved onto Zernio V2, per-user
+ * Bundle teams became per-user Zernio profiles, and the comment/DM features
+ * were dropped with it (product scope excludes comments and DMs). No
+ * Bundle.social endpoint may be reintroduced.
  *
  * SPEC SOURCES (verified against the providers' live docs):
- *  - Bundle.social: https://api.bundle.social/swagger-json + info.bundle.social
  *  - Zernio V2: https://zernio.com/openapi-v2.json (994 paths, OpenAPI 3.1)
  *    + docs.zernio.com + the bundled spec inside the official SDK package.
  *    V1 (zernio.com/api/v1) is deprecated and stops receiving features on
@@ -29,7 +32,7 @@ declare(strict_types=1);
  * NO DIRECT PLATFORM API REMNANTS: this class is the ONLY external-call
  * surface outside cron/queue_worker.php, and no segment ever contacts
  * platform endpoints (graph.facebook.com, business-api.tiktok.com, …)
- * directly — the gateways hold all platform credentials.
+ * directly — the gateway holds all platform credentials.
  */
 
 require_once __DIR__ . '/../config/site_setting_and_config.php';
@@ -37,37 +40,13 @@ require_once __DIR__ . '/../config/apikeys.php';
 
 class ThirdPartyGateway
 {
-    /** Canonical provider base URLs (real, documented endpoints). */
-    private const BUNDLE_BASE = 'https://api.bundle.social';
-    private const BUNDLE_PREFIX = 'api/v1/';
+    /** Canonical provider base URL (real, documented endpoint). */
     private const ZERNIO_BASE = 'https://zernio.com/api';
-
-    /** Bundle.social platform type enum (POST /api/v1/social-account/connect). */
-    private const BUNDLE_TYPES = [
-        'tiktok' => 'TIKTOK', 'youtube' => 'YOUTUBE', 'instagram' => 'INSTAGRAM',
-        'facebook' => 'FACEBOOK', 'twitter' => 'TWITTER', 'threads' => 'THREADS',
-        'linkedin' => 'LINKEDIN', 'pinterest' => 'PINTEREST', 'reddit' => 'REDDIT',
-        'mastodon' => 'MASTODON', 'discord' => 'DISCORD', 'slack' => 'SLACK',
-        'bluesky' => 'BLUESKY', 'snapchat' => 'SNAPCHAT',
-    ];
-
-    /** Per-request Bundle team cache for the SHARED organization team (legacy). */
-    private static ?string $bundleTeamId = null;
-
-    /**
-     * Per-request Bundle team cache keyed by Adsbooster user id.
-     * Each user owns a dedicated Bundle.social team that holds ALL of the
-     * social accounts he/she connected — one user, one team, full isolation.
-     */
-    private static array $bundleTeamIdsByUser = [];
 
     /** Human-readable reason the last connect-URL build refused (null when none). */
     private static ?string $lastConnectFailure = null;
 
-    /** Why the last bundleTeamId() lookup failed (timeout vs auth vs DNS). */
-    private static ?string $lastBundleTeamFailure = null;
-
-    /** Why did the last getBundleConnectUrl/getZernioAdConnectUrl call return ''? */
+    /** Why did the last getOrganicConnectUrl/getZernioAdConnectUrl call return ''? */
     public static function lastConnectFailure(): ?string
     {
         return self::$lastConnectFailure;
@@ -86,11 +65,11 @@ class ThirdPartyGateway
      *  • HTTP 429               → rate limited
      *  • HTTP 5xx               → provider-side outage
      *
-     * @param array<string,mixed> $res The legacy envelope from makeRequest().
+     * @param array<string,mixed> $res The gateway envelope from makeV2Request().
      */
     public static function describeFailure(string $provider, array $res): string
     {
-        $providerLabel = $provider === 'bundle_social' ? 'Bundle.social' : ucfirst(str_replace('_', ' ', $provider));
+        $providerLabel = $provider === 'zernio' ? 'Zernio' : ucfirst(str_replace('_', ' ', $provider));
         $status = (int)($res['status_code'] ?? 0);
 
         if ($status === 0) {
@@ -140,12 +119,14 @@ class ThirdPartyGateway
     }
 
     /**
-     * Health of both gateway journeys for status displays (mode = live/sandbox).
+     * Health of the Zernio gateway journey for status displays
+     * (mode = live/sandbox). Zernio is the sole provider: organic, ads,
+     * calendar and tracking all resolve through the same key.
      */
     public static function connectionHealth(): array
     {
         $health = [];
-        foreach (['bundle_social', 'zernio'] as $provider) {
+        foreach (['zernio'] as $provider) {
             try {
                 $key = (string)(self::getGatewayConfig($provider)['api_key'] ?? '');
             } catch (\Throwable $e) {
@@ -193,13 +174,6 @@ class ThirdPartyGateway
         }
 
         // 2. Fall back to site_settings or constants
-        if ($provider === 'bundle_social') {
-            if ($apiKey === '') {
-                $apiKey = api_key('BUNDLE_SOCIAL_API_KEY', 'bundle_social_api_key', 'YOUR_BUNDLE_SOCIAL_API_KEY');
-            }
-            return ['api_key' => $apiKey, 'base_url' => self::BUNDLE_BASE];
-        }
-
         if ($provider === 'zernio') {
             if ($apiKey === '') {
                 $apiKey = api_key('ZERNIO_API_KEY', 'zernio_api_key', 'YOUR_ZERNIO_API_KEY');
@@ -207,6 +181,9 @@ class ThirdPartyGateway
             return ['api_key' => $apiKey, 'base_url' => self::ZERNIO_BASE];
         }
 
+        // Bundle.social was removed as a provider (Zernio is the sole
+        // gateway) — a stale 'bundle_social' lookup must fail loudly
+        // instead of silently reviving the retired integration.
         throw new \InvalidArgumentException("Unknown gateway provider '{$provider}'.");
     }
 
@@ -229,344 +206,6 @@ class ThirdPartyGateway
     {
         $config = self::getGatewayConfig($provider);
         return self::isPlaceholderKey((string)($config['api_key'] ?? ''));
-    }
-
-    /**
-     * Execute standard JSON gateway request.
-     *
-     * $endpoint is relative to the provider's versioned root:
-     *  - bundle_social: 'post/', 'social-account/connect', 'analytics/post', …
-     *  - zernio:        'profiles', 'connect/facebook/ads', 'ads/tree', …
-     *
-     * $opts keys: headers [], query []. Returns the legacy envelope
-     * ['success','status_code','data','error','raw','simulated'].
-     */
-    public static function makeRequest(
-        string $provider,
-        string $endpoint,
-        string $method = 'POST',
-        array $body = [],
-        array $opts = []
-    ): array {
-        $provider = strtolower(trim($provider));
-        $config = self::getGatewayConfig($provider);
-        $apiKey = $config['api_key'];
-        $baseUrl = rtrim($config['base_url'], '/');
-
-        // Bundle.social and Zernio V1 endpoints carry their version prefix.
-        if ($provider === 'bundle_social' && !str_starts_with(ltrim($endpoint, '/'), self::BUNDLE_PREFIX)) {
-            $endpoint = self::BUNDLE_PREFIX . ltrim($endpoint, '/');
-        } elseif ($provider === 'zernio' && !str_starts_with(ltrim($endpoint, '/'), 'v1/')) {
-            $endpoint = 'v1/' . ltrim($endpoint, '/');
-        }
-
-        $url = $baseUrl . '/' . ltrim($endpoint, '/');
-        if (!empty($opts['query'])) {
-            $url .= (str_contains($url, '?') ? '&' : '?') . http_build_query($opts['query']);
-        }
-
-        // Sandbox / Mock simulation for offline development or placeholder keys
-        if (self::isPlaceholderKey($apiKey)) {
-            return self::simulateResponse($provider, $endpoint, $method, $body);
-        }
-
-        $methodUpper = strtoupper($method);
-
-        // Bounded retry: Windows threaded SAPIs (mod_php) can hit transient
-        // DNS/connect timeouts that a fresh cURL handle resolves. One retry
-        // keeps interactive connect flows stable; deeper failures surface as
-        // honest HTTP-0 refusals as before.
-        for ($attempt = 1; $attempt <= 2; $attempt++) {
-            $ch = curl_init($url);
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $methodUpper);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 45);
-            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-
-            if (function_exists('ca_curl_setopt')) {
-                ca_curl_setopt($ch);
-            }
-
-            $headers = [
-                'Content-Type: application/json',
-                'Accept: application/json',
-                'User-Agent: Adsbooster-Gateway/5.0',
-            ];
-
-            // Provider-specific auth: Bundle.social uses x-api-key,
-            // Zernio uses Bearer (per each provider's documented scheme).
-            if ($provider === 'bundle_social') {
-                $headers[] = 'x-api-key: ' . $apiKey;
-            } else {
-                $headers[] = 'Authorization: Bearer ' . $apiKey;
-            }
-
-            foreach (($opts['headers'] ?? []) as $h) {
-                $headers[] = (string)$h;
-            }
-
-            if (!empty($body) && in_array($methodUpper, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
-                curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_UNESCAPED_SLASHES));
-            }
-
-            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-            $response = curl_exec($ch);
-            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            $curlErr  = curl_error($ch);
-            $curlErrNo = curl_errno($ch);
-            curl_close($ch);
-
-            if ($response !== false && $httpCode > 0) {
-                break;
-            }
-            if ($attempt < 2) {
-                usleep(250000);
-            }
-        }
-
-        if ($response === false) {
-            error_log("ThirdPartyGateway [{$provider}] cURL error: " . $curlErr);
-            return [
-                'success'     => false,
-                'status_code' => 0,
-                'error'       => $curlErr ?: 'Gateway network connection failed.',
-                // cURL errno lets the caller tell a timeout (28) from a DNS
-                // failure (6) or a refused connection (7) without string
-                // matching the message.
-                'curl_errno'  => $curlErrNo,
-                'data'        => null,
-            ];
-        }
-
-        $decoded = json_decode((string)$response, true);
-
-        return [
-            'success'     => ($httpCode >= 200 && $httpCode < 300),
-            'status_code' => $httpCode,
-            'data'        => $decoded ?? $response,
-            'raw'         => (string)$response,
-        ];
-    }
-
-    /**
-     * Realistic simulated response for testing and offline environments
-     * (placeholder API keys). Every simulated payload is flagged so callers
-     * (AsyncQueue, server_tracking) can refuse to record it as real.
-     */
-    private static function simulateResponse(string $provider, string $endpoint, string $method, array $body): array
-    {
-        $id = bin2hex(random_bytes(8));
-        $m  = strtoupper($method);
-
-        // Bundle.social simulation (/api/v1/... paths)
-        if ($provider === 'bundle_social') {
-            if (str_contains($endpoint, 'social-account/connect')) {
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'url'       => (string)($body['redirectUrl'] ?? ''),
-                        'simulated' => true,
-                        'message'   => 'Bundle.social connect URL simulated (sandbox)',
-                    ],
-                ];
-            }
-            if (preg_match('~/team/?$~', $endpoint) && $m === 'GET') {
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'items'     => [['id' => 'bndl_sim_team_' . $id, 'name' => 'Adsbooster (Sandbox)']],
-                        'simulated' => true,
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, '/post') && str_starts_with($m, 'P')) {
-                return [
-                    'success'     => true,
-                    'status_code' => 201,
-                    'data'        => [
-                        'id'       => 'bndl_post_' . $id,
-                        'postDate' => $body['postDate'] ?? null,
-                        'status'   => (string)($body['status'] ?? 'SCHEDULED'),
-                        'simulated'=> true,
-                        'message'  => 'Dispatched via Bundle.social Gateway (Simulated Sandbox)',
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, 'analytics')) {
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'views'       => random_int(1200, 14000),
-                        'likes'       => random_int(80, 1400),
-                        'comments'    => random_int(12, 240),
-                        'shares'      => random_int(12, 140),
-                        'impressions' => random_int(2400, 18000),
-                        'simulated'   => true,
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, 'comment')) {
-                $simAction = (string)($body['action'] ?? '');
-                if ($simAction === '' && isset($body['status'])) {
-                    // moderation PATCH: status 'HIDDEN' | 'VISIBLE'
-                    $simAction = ((string)$body['status'] === 'HIDDEN') ? 'hide' : 'unhide';
-                }
-                if ($simAction === '' && (!empty($body['internalParentCommentId']) || !empty($body['text']))) {
-                    $simAction = 'reply_registered';
-                }
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'id'        => 'bndl_cmt_' . $id,
-                        'action'    => $simAction ?: 'acknowledged',
-                        'simulated' => true,
-                        'message'   => 'Comment action registered on Bundle.social Gateway (Simulated Sandbox)',
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, 'upload')) {
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => ['id' => 'bndl_upl_' . $id, 'simulated' => true],
-                ];
-            }
-        }
-
-        // Zernio simulation (/v1/... paths)
-        if ($provider === 'zernio') {
-            if (str_contains($endpoint, 'profiles')) {
-                return [
-                    'success'     => true,
-                    'status_code' => 201,
-                    'data'        => ['id' => 'zern_sim_prof_' . $id, 'externalId' => $body['externalId'] ?? '', 'simulated' => true],
-                ];
-            }
-            if (str_starts_with($endpoint, 'connect/') || str_contains($endpoint, '/connect/')) {
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'authUrl'   => (string)($body['redirect_url'] ?? 'https://simulated.zernio.local/oauth/authorize?state=' . $id),
-                        'state'     => 'simulated_state',
-                        'simulated' => true,
-                    ],
-                ];
-            }
-            if ((str_contains($endpoint, 'ads/create') || str_contains($endpoint, 'ads/ctwa')) && $m === 'POST') {
-                return [
-                    'success'     => true,
-                    'status_code' => 201,
-                    'data'        => [
-                        'platformCampaignId' => 'zern_cmp_' . $id,
-                        'platformAdSetId'    => 'zern_adset_' . $id,
-                        'ad'                 => ['platformAdId' => 'zern_ad_' . $id],
-                        'status'             => (string)($body['status'] ?? 'ACTIVE'),
-                        'simulated'          => true,
-                        'message'            => 'Launched via Zernio Ads Engine (Simulated Sandbox)',
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, '/status') && in_array($m, ['PUT', 'PATCH'], true)) {
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'status'    => (string)($body['status'] ?? 'active'),
-                        'updated'   => 1,
-                        'skipped'   => 0,
-                        'simulated' => true,
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, '/analytics')) {
-                $spend = round(random_int(20, 250) + (random_int(10, 99) / 100), 2);
-                $impressions = random_int(4500, 28000);
-                $clicks = (int)round($impressions * (random_int(18, 45) / 1000));
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'metrics' => [
-                            'impressions' => $impressions,
-                            'clicks'      => $clicks,
-                            'spend'       => $spend,
-                            'conversions' => (int)round($clicks * (random_int(30, 85) / 1000)),
-                            'ctr'         => $impressions > 0 ? round(($clicks / $impressions) * 100, 2) : 0,
-                            'cpc'         => $clicks > 0 ? round($spend / $clicks, 2) : 0,
-                            'roas'        => round(random_int(220, 480) / 100, 2),
-                        ],
-                        'simulated' => true,
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, '/conversions') && $m === 'POST') {
-                return [
-                    'success'     => true,
-                    'status_code' => 202,
-                    'data'        => [
-                        'id'       => 'zern_evt_' . $id,
-                        'network'  => (string)($body['network'] ?? ''),
-                        'simulated'=> true,
-                        'message'  => 'Conversion event accepted by Zernio Ads Engine (Simulated Sandbox)',
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, 'ads/accounts')) {
-                $simAccounts = [
-                    ['accountId' => 'zern_sim_act_' . $id, 'adAccountId' => 'act_zern_sim_' . $id, 'platform' => 'metaads', 'status' => 'connected', 'simulated' => true],
-                ];
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'items'      => $simAccounts,
-                        'ad_accounts'=> $simAccounts,
-                        'simulated'  => true,
-                        'message'    => 'Ad accounts listed via Zernio Ads Engine (Simulated Sandbox)',
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, 'ads/campaigns') && $m === 'PUT') {
-                // PUT /v1/ads/campaigns/{id} — budget update (AdBudget {amount, type}).
-                $simBudget = is_array($body['budget'] ?? null) ? $body['budget'] : [];
-                return [
-                    'success'     => true,
-                    'status_code' => 200,
-                    'data'        => [
-                        'budget'    => [
-                            'amount' => (float)($simBudget['amount'] ?? 0),
-                            'type'   => (string)($simBudget['type'] ?? 'daily'),
-                        ],
-                        'status'    => 'ok',
-                        'simulated' => true,
-                        'message'   => 'Campaign budget updated via Zernio Ads Engine (Simulated Sandbox)',
-                    ],
-                ];
-            }
-            if (str_contains($endpoint, 'calendar')) {
-                return [
-                    'success'     => true,
-                    'status_code' => 201,
-                    'data'        => [
-                        'id'      => 'zern_cal_' . $id,
-                        'status'  => 'confirmed',
-                        'simulated'=> true,
-                        'message' => 'Calendar event synced via Zernio (Simulated Sandbox)',
-                    ],
-                ];
-            }
-        }
-
-        return [
-            'success'     => true,
-            'status_code' => 200,
-            'data'        => ['status' => 'ok', 'id' => $id, 'simulated' => true],
-        ];
     }
 
     // =========================================================================
@@ -609,9 +248,9 @@ class ThirdPartyGateway
     }
 
     /**
-     * One Zernio V2 request answering in the SAME legacy envelope shape as
-     * makeRequest() — {success, status_code, data, error, raw} — so every
-     * existing caller (queue worker, cron, smoke suite) keeps its contract.
+     * One Zernio V2 request answering in the envelope shape every caller
+     * expects — {success, status_code, data, error, raw} — so the queue
+     * worker, cron and smoke suite keep their contract.
      * The SDK's ErrorConversion middleware turns 4xx/5xx into a typed
      * ZernioV2Error carrying the V2 error envelope (code / retryable /
      * requestId), mapped onto the envelope keys below.
@@ -742,6 +381,20 @@ class ThirdPartyGateway
         $id = bin2hex(random_bytes(8));
         $m  = strtoupper($method);
         $ep = ltrim($endpoint, '/');
+
+        // Async jobs (publish / ad create follow-ups) ---------------
+        if (str_starts_with($ep, 'jobs/') && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'id'         => basename($ep),
+                    'status'     => 'succeeded',
+                    'result'     => [],
+                    'simulated'  => true,
+                ],
+            ];
+        }
 
         // Profiles -------------------------------------------------------
         if ($ep === 'profiles' && $m === 'POST') {
@@ -945,8 +598,10 @@ class ThirdPartyGateway
                 $status = 'draft';
             }
             return [
+                // 201 (created synchronously) so no sandbox publish ever
+                // enters the 202 job-polling path against the simulator.
                 'success'     => true,
-                'status_code' => !empty($body['publishNow']) ? 202 : 201,
+                'status_code' => 201,
                 'data'        => [
                     'id'         => 'zern_post_' . $id,
                     'status'     => $status,
@@ -1012,11 +667,12 @@ class ThirdPartyGateway
     // =========================================================================
     // CONNECT AUTH — Signed, single-use, provider-bound state
     // =========================================================================
-    // The organic (Bundle.social) and paid-ads (Zernio) authentication journeys
-    // each issue their own HMAC-signed connect state. The provider name and the
-    // user id are inside the signature payload and every state is single-use,
-    // so a Bundle.social state can never be replayed against the Zernio flow
-    // (or vice versa), and connect callbacks cannot be forged via URL editing.
+    // The organic ('zernio_organic') and paid-ads ('zernio') authentication
+    // journeys each issue their own HMAC-signed connect state. The provider
+    // name and the user id are inside the signature payload and every state
+    // is single-use, so an organic state can never be replayed against the
+    // ad-account flow (or vice versa), and connect callbacks cannot be
+    // forged via URL editing.
 
     /**
      * Session-scoped HMAC secret for gateway connect states.
@@ -1132,396 +788,345 @@ class ThirdPartyGateway
     }
 
     // =========================================================================
-    // 1. BUNDLE.SOCIAL API METHODS (ORGANIC POSTING & AUTOMATION)
-    //    Real API: base https://api.bundle.social, every path under /api/v1,
-    //    authentication via the `x-api-key` header.
+    // 1. ORGANIC SOCIAL — Zernio V2 (connect, publish, analytics, verify)
+    //    Bundle.social was removed as a provider: Zernio is now the sole
+    //    gateway for organic publishing too (POST /v2/posts, GET /v2/accounts,
+    //    GET /v2/metrics/posts). Organic connections use the plain network
+    //    platform names (facebook, instagram, tiktok, twitter, linkedin,
+    //    pinterest, youtube); the per-user Bundle teams are replaced by
+    //    per-user Zernio profiles (ensureZernioProfileId). Comment
+    //    moderation/reply features were removed with Bundle.social — the
+    //    product scope deliberately excludes comments and DMs.
     // =========================================================================
 
     /**
-     * Map a platform name (dashboard key) to Bundle.social's UPPERCASE type
-     * enum, which scout aliases handled too.
+     * Map an Adsbooster platform key to the V2 organic connection platform
+     * (POST /v2/connections `platform` / POST /v2/posts destination
+     * `platform`). Organic platform names are the plain network names;
+     * 'meta' and 'x' are UI aliases. Unsupported keys answer null so the
+     * caller can refuse honestly instead of dispatching to a dead channel.
      */
-    private static function bundleType(string $platform): ?string
+    public static function organicConnectionPlatform(string $platform): ?string
     {
         $p = strtolower(trim($platform));
-        return self::BUNDLE_TYPES[$p] ?? null;
+        return match ($p) {
+            'meta', 'facebook' => 'facebook',
+            'instagram' => 'instagram',
+            'tiktok' => 'tiktok',
+            'twitter', 'x' => 'twitter',
+            'linkedin' => 'linkedin',
+            'pinterest' => 'pinterest',
+            'youtube' => 'youtube',
+            'threads' => 'threads',
+            'reddit' => 'reddit',
+            'bluesky' => 'bluesky',
+            'snapchat' => 'snapchat',
+            'google_business', 'googlebusiness' => 'googlebusiness',
+            default => null,
+        };
     }
 
     /**
-     * Resolve (or lazily create) the Bundle.social team used for all
-     * Adsbooster organic operations. The team persists server-side; resolved
-     * via GET /api/v1/team/ on each cold call, so no local state is needed.
-     */
-    private static function bundleTeamId(array $simulatedGuard = []): ?string
-    {
-        if (self::$bundleTeamId !== null) {
-            return self::$bundleTeamId;
-        }
-
-        self::$lastBundleTeamFailure = null;
-
-        $res = self::makeRequest('bundle_social', 'team/', 'GET', [], ['query' => ['limit' => 10]]);
-        if (!empty($res['success'])) {
-            $items = $res['data']['items'] ?? ($res['data'] ?? []);
-            if (is_array($items)) {
-                foreach ($items as $team) {
-                    if (!empty($team['id'])) {
-                        self::$bundleTeamId = (string)$team['id'];
-                        return self::$bundleTeamId;
-                    }
-                }
-            }
-            // The call worked but the org has no team yet — create one.
-            $create = self::makeRequest('bundle_social', 'team/', 'POST', [
-                'name' => 'Adsbooster',
-            ]);
-            if (!empty($create['success']) && !empty($create['data']['id'])) {
-                self::$bundleTeamId = (string)$create['data']['id'];
-                return self::$bundleTeamId;
-            }
-            self::$lastBundleTeamFailure = self::describeFailure('bundle_social', $create);
-            self::$bundleTeamId = null;
-            return null;
-        }
-
-        // The lookup itself failed. Keep the precise reason (timeout vs
-        // rejected key vs DNS) so the connect screen can tell the user what
-        // to actually fix.
-        self::$lastBundleTeamFailure = self::describeFailure('bundle_social', $res);
-
-        // No team yet: create one (org defaults to the key's own organization).
-        $create = self::makeRequest('bundle_social', 'team/', 'POST', [
-            'name' => 'Adsbooster',
-        ]);
-        if (!empty($create['success']) && !empty($create['data']['id'])) {
-            self::$bundleTeamId = (string)$create['data']['id'];
-            return self::$bundleTeamId;
-        }
-
-        // Total failure (bad key / network): surface honestly, no invented id.
-        self::$bundleTeamId = null;
-        return null;
-    }
-
-    /**
-     * Deterministic per-user Bundle.social team name.
+     * Generate the organic social-account connection URL (Zernio V2).
      *
-     * Bundle.social team names are 3-80 chars. The Adsbooster user id makes
-     * the name stable across email/name changes; the email keeps it
-     * recognizable on the provider side.
-     */
-    public static function bundleTeamNameForUser(int $userId): string
-    {
-        $email = '';
-        $name  = '';
-        try {
-            $u = db()->fetchOne("SELECT email, full_name FROM users WHERE id = ?", [$userId]);
-            $email = trim((string)($u['email'] ?? ''));
-            $name  = trim((string)($u['full_name'] ?? ''));
-        } catch (\Throwable $e) {
-            // DB unavailable (CLI cold context) — id-only name still works.
-        }
-        $base = $email !== '' ? $email : ($name !== '' ? $name : 'user');
-        // Collapse to one line and cap so the composed name never exceeds 80.
-        $base = preg_replace('~\s+~', ' ', $base) ?? $base;
-        $maxBase = 80 - strlen('Adsbooster – #') - strlen((string)$userId) - 1;
-        $base = mb_substr($base, 0, max(1, $maxBase));
-        return "Adsbooster – #{$userId} {$base}";
-    }
-
-    /**
-     * Resolve (or lazily create) the PER-USER Bundle.social team.
+     * Real flow (verified against the V2 OpenAPI spec):
+     *  1. Ensure a profile for the user (POST /v2/profiles with externalId
+     *     'adsbooster_user_{id}'; duplicate → GET ?externalId=…).
+     *  2. POST /v2/connections {platform, profileId, redirectUrl} →
+     *     status 'awaiting_authorization' + authUrl (send the user there),
+     *     or status 'connected' + accountIds when the network is already
+     *     authorized (no OAuth needed).
      *
-     * Every Adsbooster user owns a dedicated team that contains all social
-     * accounts he/she connected/owns — posts, media uploads and comments of
-     * that user live inside their own team, never mixed with another user's.
+     * The signed state rides inside redirectUrl so the return page's
+     * `social_connected` handler can validate it. The organic and ads
+     * journeys use DIFFERENT state provider labels ('zernio_organic' vs
+     * 'zernio') so a state issued for one journey can never be replayed on
+     * the other (the provider-bound state boundary).
      *
-     * Resolution (Bundle.social is the source of truth, no local ids stored):
-     *   1. GET /api/v1/team/ → exact name match of bundleTeamNameForUser()
-     *   2. Miss → POST /api/v1/team/ {name} → the fresh team id
-     *   3. Fresh team + pre-existing connected rows (accounts attached to the
-     *      legacy shared team before this feature) → best-effort
-     *      POST /api/v1/social-account/copy from the shared team so the
-     *      user's accounts land in their own team automatically.
-     *
-     * @param int $userId Adsbooster user id (> 0).
-     * @return string|null The Bundle.social team id, or null when the
-     *         gateway could not be reached (lastBundleTeamFailure explains).
-     */
-    public static function bundleTeamIdForUser(int $userId): ?string
-    {
-        if ($userId <= 0) {
-            return self::bundleTeamId();
-        }
-        if (isset(self::$bundleTeamIdsByUser[$userId])) {
-            return self::$bundleTeamIdsByUser[$userId];
-        }
-
-        self::$lastBundleTeamFailure = null;
-        $teamName = self::bundleTeamNameForUser($userId);
-
-        $res = self::makeRequest('bundle_social', 'team/', 'GET', [], ['query' => ['limit' => 50]]);
-        $items = [];
-        if (!empty($res['success'])) {
-            $raw = $res['data']['items'] ?? ($res['data'] ?? []);
-            if (is_array($raw)) {
-                $items = array_values(array_filter($raw, 'is_array'));
-            }
-        } else {
-            self::$lastBundleTeamFailure = self::describeFailure('bundle_social', $res);
-        }
-
-        foreach ($items as $team) {
-            if (($team['name'] ?? '') === $teamName && !empty($team['id'])) {
-                return self::$bundleTeamIdsByUser[$userId] = (string)$team['id'];
-            }
-        }
-
-        // No per-user team yet — create it.
-        $create = self::makeRequest('bundle_social', 'team/', 'POST', ['name' => $teamName]);
-        if (empty($create['success']) || empty($create['data']['id'])) {
-            self::$lastBundleTeamFailure = self::describeFailure('bundle_social', $create);
-            return self::$bundleTeamIdsByUser[$userId] = null;
-        }
-        $teamId = (string)$create['data']['id'];
-        self::$bundleTeamIdsByUser[$userId] = $teamId;
-
-        // One-time migration: accounts connected BEFORE per-user teams lived
-        // in the shared "Adsbooster" team. Copy every type this user has a
-        // connected row for into their own team (best-effort — a refusal
-        // here never blocks the connect/publish flow; the provider list is
-        // the source of truth either way).
-        $sharedTeamId = self::bundleTeamId();
-        if ($sharedTeamId !== null && $sharedTeamId !== $teamId) {
-            try {
-                $types = [];
-                foreach (db()->fetchAll(
-                    "SELECT DISTINCT platform_name FROM connected_accounts
-                     WHERE user_id = ? AND gateway_provider = 'bundle_social' AND status = 'connected'",
-                    [$userId]
-                ) as $r) {
-                    $t = self::bundleType((string)($r['platform_name'] ?? ''));
-                    if ($t !== null) {
-                        $types[] = $t;
-                    }
-                }
-                if ($types) {
-                    self::makeRequest('bundle_social', 'social-account/copy', 'POST', [
-                        'fromTeamId'         => $sharedTeamId,
-                        'toTeamId'           => $teamId,
-                        'socialAccountTypes' => $types,
-                    ]);
-                }
-            } catch (\Throwable $copyErr) {
-                error_log('Bundle.team per-user copy failed for user ' . $userId . ': ' . $copyErr->getMessage());
-            }
-        }
-
-        return $teamId;
-    }
-
-    /**
-     * Generate the social-account connection URL via Bundle.social.
-     *
-     * Real flow: POST /api/v1/social-account/connect with JSON body
-     * {type, teamId, redirectUrl} returns {url}; the user is redirected to
-     * that URL and Bundle.social runs the platform OAuth, then lands the
-     * browser back on `redirectUrl` as-is (or with ?error= appended).
-     *
-     * @param string $returnPath Optional page basename the provider lands back
-     *        on ('dashboard.php' (default) | 'social-connect.php' | 'onboarding.php').
-     *        The signed state rides in the redirect query; the return page's
-     *        own `bundle_connected` handler validates it.
+     * @param string $returnPath Optional page basename the provider lands back on.
      * @return string The OAuth URL (or '' when the gateway refused).
      */
-    public static function getBundleConnectUrl(int $userId, string $platform, string $returnPath = 'dashboard.php'): string
+    public static function getOrganicConnectUrl(int $userId, string $platform, string $returnPath = 'dashboard.php'): string
     {
         $safeReturn = preg_replace('~[^\w\-]~', '', pathinfo($returnPath, PATHINFO_FILENAME)) ?: 'dashboard';
         self::$lastConnectFailure = null;
 
-        $type = self::bundleType($platform);
-        if ($type === null) {
+        $network = self::organicConnectionPlatform($platform);
+        if ($network === null) {
             self::recordConnectFailure("unsupported organic platform \"{$platform}\"");
             return '';
         }
 
-        $teamId = self::bundleTeamIdForUser($userId);
-        if ($teamId === null) {
-            $reason = self::$lastBundleTeamFailure
-                ?: 'Bundle.social team could not be resolved and no further detail was returned by the gateway.';
-            self::recordConnectFailure($reason);
+        $profileId = self::ensureZernioProfileId($userId, 'organic');
+        if ($profileId === '') {
             return '';
         }
 
-        $state = self::issueGatewayState('bundle_social', $userId, $platform);
+        $state = self::issueGatewayState('zernio_organic', $userId, $platform);
         // Clean URL (no .php): with a literal `?` query the provider lands
         // directly on the canonical route — no explicit-.php 301 hop.
-        $redirectUrl = BASE_URL . "/" . $safeReturn . "?action=bundle_connected&state=" . urlencode($state);
+        $redirectUrl = BASE_URL . "/" . $safeReturn . "?action=social_connected&state=" . urlencode($state);
 
-        $res = self::makeRequest('bundle_social', 'social-account/connect', 'POST', [
-            'type'        => $type,
-            'teamId'      => $teamId,
+        $res = self::makeV2Request('connections', 'POST', [
+            'platform'    => $network,
+            'profileId'   => $profileId,
             'redirectUrl' => $redirectUrl,
         ]);
 
-        if (!empty($res['success']) && !empty($res['data']['url'])) {
-            return (string)$res['data']['url'];
+        if (!empty($res['success']) && is_array($res['data'])) {
+            $status = (string)($res['data']['status'] ?? '');
+            if (!empty($res['data']['authUrl']) && $status !== 'connected') {
+                return (string)$res['data']['authUrl'];
+            }
+            if ($status === 'connected' || !empty($res['data']['accountIds'])) {
+                // Already authorized — send the user straight to the
+                // (state-validated) connection confirmation.
+                return $redirectUrl . '&already=1';
+            }
         }
 
-        self::recordConnectFailure(self::describeFailure('bundle_social', $res));
+        self::recordConnectFailure(self::describeFailure('zernio', $res));
         return '';
     }
 
     /**
-     * Publish or schedule an organic post across connected channels.
+     * Publish or schedule an organic post across connected channels
+     * (Zernio V2).
      *
-     * Real API: POST /api/v1/post/ with body
-     * {teamId, title, postDate, status: DRAFT|SCHEDULED, socialAccountTypes: […],
-     *  data: {PLATFORM: {text, uploadIds}}} (all fields required).
-     * Media attachments are uploaded first via POST /api/v1/upload/from-url
-     * {teamId, url} and referenced by upload id.
+     * Real API: POST /v2/posts with body {content, platforms:[{platform,
+     * accountId}], mediaItems:[{type,url}], scheduledFor | publishNow,
+     * isDraft, profileId} — 201 = created, 202 = accepted (Location job).
      *
-     * $postPayload keys: account_ids[] | social_account_types[],
-     * caption, media_urls[], scheduled_at (ISO8601|null), team_id (optional).
+     * $postPayload keys: account_ids[] | social_account_types[] |
+     * platforms[], caption, media_urls[], scheduled_at (ISO8601|null),
+     * user_id, is_draft, first_comment.
+     *
+     * Honesty rules:
+     *  - placeholder key → the sandbox answer, flagged simulated:true;
+     *  - live mode resolves every destination accountId from GET /v2/accounts
+     *    (the provider is the source of truth); platforms without a connected
+     *    account are dropped with a warning, and when NO destination has an
+     *    account the post is REFUSED — never dispatched to a fabricated one;
+     *  - first_comment has no V2 equivalent and is reported as dropped
+     *    instead of silently ignored.
      */
     public static function createOrganicPost(array $postPayload): array
     {
-        // Team resolution order: explicit team_id → PER-USER team (the owning
-        // user's own Bundle team, where his/her connected accounts live) →
-        // legacy shared team (payloads that predate per-user teams).
-        $userId = (int)($postPayload['user_id'] ?? 0);
-        $teamId = (string)($postPayload['team_id'] ?? '');
-        if ($teamId === '' && $userId > 0) {
-            $teamId = (string)(self::bundleTeamIdForUser($userId) ?? '');
-        }
-        if ($teamId === '') {
-            $teamId = (string)(self::bundleTeamId() ?? '');
-        }
-        if ($teamId === '') {
-            return [
-                'success'     => false,
-                'status_code' => 0,
-                'error'       => 'Bundle.social team could not be resolved — post not dispatched.',
-                'data'        => null,
-            ];
-        }
-
-        $caption   = (string)($postPayload['caption'] ?? ($postPayload['text'] ?? ''));
-        $mediaUrls = (array)($postPayload['media_urls'] ?? ($postPayload['media'] ?? []));
+        $caption    = (string)($postPayload['caption'] ?? ($postPayload['text'] ?? ''));
+        $mediaUrls  = (array)($postPayload['media_urls'] ?? ($postPayload['media'] ?? []));
         $scheduledAt = $postPayload['scheduled_at'] ?? null;
+        $userId     = (int)($postPayload['user_id'] ?? 0);
+        $sandbox    = self::isSandboxMode('zernio');
+        $warnings   = [];
 
-        // --- socialAccountTypes: explicit list, else mapped from account ids,
-        // else fall back to the connected platforms on the team.
-        $types = [];
+        // --- Target platforms: explicit list → account-id hints (gateway-
+        // shaped ids like 'zern_facebook_123' carry the network name) →
+        // the user's connected organic rows as the last resort.
+        $platforms = [];
+        $addPlatform = static function (string $candidate) use (&$platforms): void {
+            $net = self::organicConnectionPlatform($candidate);
+            if ($net !== null && !in_array($net, $platforms, true)) {
+                $platforms[] = $net;
+            }
+        };
+        foreach ((array)($postPayload['platforms'] ?? []) as $p) {
+            $addPlatform((string)$p);
+        }
         foreach ((array)($postPayload['social_account_types'] ?? []) as $t) {
-            $type = self::bundleType((string)$t);
-            if ($type !== null && !in_array($type, $types, true)) {
-                $types[] = $type;
-            }
+            $addPlatform((string)$t);
         }
-        if (!$types) {
-            foreach ((array)($postPayload['account_ids'] ?? []) as $id) {
-                $type = self::bundleType((string)$id);
-                if ($type !== null && !in_array($type, $types, true)) {
-                    $types[] = $type;
-                }
-            }
-        }
-        if (!$types) {
-            // Legacy gateway-shaped account ids (e.g. 'bndl_facebook_test',
-            // local external_account_id values) — lift the platform name out
-            // of the string itself.
+        if (!$platforms) {
             foreach ((array)($postPayload['account_ids'] ?? []) as $id) {
                 $haystack = strtolower((string)$id);
-                foreach (self::BUNDLE_TYPES as $name => $type) {
-                    if (str_contains($haystack, str_replace('_', '', $name)) || str_contains($haystack, $name)) {
-                        if (!in_array($type, $types, true)) {
-                            $types[] = $type;
-                        }
+                foreach (['facebook', 'instagram', 'tiktok', 'twitter', 'linkedin', 'pinterest', 'youtube', 'threads', 'reddit', 'bluesky'] as $name) {
+                    if (str_contains($haystack, $name)) {
+                        $addPlatform($name);
                         break;
                     }
                 }
             }
         }
-        if (!$types) {
-            // Derive from the connected accounts table (organic rows are
-            // gateway-shaped connected_accounts with platform_name keys).
+        if (!$platforms) {
             try {
-                $rows = db()->fetchAll(
-                    "SELECT DISTINCT platform_name FROM connected_accounts
-                     WHERE gateway_provider = 'bundle_social' AND status = 'connected'"
-                );
-                foreach ($rows as $r) {
-                    $type = self::bundleType((string)($r['platform_name'] ?? ''));
-                    if ($type !== null) {
-                        $types[] = $type;
-                    }
+                $sql = "SELECT DISTINCT platform_name FROM connected_accounts
+                        WHERE gateway_provider = 'zernio' AND account_type = 'organic_profile'
+                          AND status = 'connected'";
+                $params = [];
+                if ($userId > 0) {
+                    $sql .= " AND user_id = ?";
+                    $params[] = $userId;
+                }
+                foreach (db()->fetchAll($sql, $params) as $r) {
+                    $addPlatform((string)($r['platform_name'] ?? ''));
                 }
             } catch (\Throwable $e) {
-                // fall through — the API answers 400 on an empty list
+                // fall through — the refusal below explains the outcome
             }
         }
-        if (!$types) {
+        if (!$platforms && !$sandbox) {
             return [
                 'success'     => false,
                 'status_code' => 422,
-                'error'       => 'No Bundle.social platform types could be derived from the payload or connected accounts.',
+                'error'       => 'No organic platform could be derived from the payload or your connected accounts.',
                 'data'        => null,
             ];
         }
 
-        // --- postDate / status: everything is handed over as SCHEDULED;
-        // a null scheduled_at schedules the dispatch for "now" (Bundle
-        // publishes it immediately at that timestamp).
-        $postDate = $scheduledAt !== null
-            ? date('Y-m-d\TH:i:s\Z', strtotime((string)$scheduledAt) ?: time())
-            : gmdate('Y-m-d\TH:i:s\Z');
-
-        // --- data payload: upload media per platform, then text + uploadIds.
-        $data = [];
-        foreach ($types as $type) {
-            $uploadIds = [];
-            foreach ($mediaUrls as $mu) {
-                $mu = (string)$mu;
-                if ($mu === '') {
-                    continue;
-                }
-                $url = str_starts_with($mu, 'http') ? $mu : (BASE_URL . '/' . ltrim($mu, '/'));
-                $up = self::makeRequest('bundle_social', 'upload/from-url', 'POST', [
-                    'teamId' => $teamId,
-                    'url'    => $url,
-                ]);
-                if (!empty($up['success']) && !empty($up['data']['id'])) {
-                    $uploadIds[] = (string)$up['data']['id'];
-                } elseif (!empty($up['data']['simulated'])) {
-                    $uploadIds[] = 'sim_upload_' . count($uploadIds);
+        // --- Destinations: the caller's stored gateway account ids are
+        // honoured 1:1 when they line up with the resolved platforms; the
+        // remaining cases resolve the accountId from GET /v2/accounts in
+        // live mode. The sandbox skips the lookup (the simulated answer
+        // never leaves the request scope and is flagged simulated).
+        $destinations = [];
+        if ($sandbox) {
+            foreach ($platforms as $net) {
+                $destinations[] = ['platform' => $net, 'accountId' => ''];
+            }
+        } else {
+            $explicit = [];
+            foreach ((array)($postPayload['account_ids'] ?? []) as $aid) {
+                $aid = trim((string)$aid);
+                if ($aid !== '') {
+                    $explicit[] = $aid;
                 }
             }
-            $data[$type] = array_filter([
-                'text'      => $caption !== '' ? $caption : null,
-                'uploadIds' => $uploadIds ?: null,
-            ]);
+            if ($explicit !== [] && count($explicit) === count($platforms)) {
+                foreach ($platforms as $i => $net) {
+                    $destinations[] = ['platform' => $net, 'accountId' => $explicit[$i]];
+                }
+            } else {
+            $query = ['status' => 'connected', 'limit' => 100];
+            if ($userId > 0) {
+                $profileId = self::ensureZernioProfileId($userId, 'organic');
+                if ($profileId !== '' && $profileId !== 'sim_profile') {
+                    $query['profileId'] = $profileId;
+                }
+            }
+            $remote = self::makeV2Request('accounts', 'GET', [], ['query' => $query]);
+            if (empty($remote['success']) || !is_array($remote['data'] ?? null)) {
+                $reason = trim((string)($remote['error'] ?? ''));
+                return [
+                    'success'     => false,
+                    'status_code' => (int)($remote['status_code'] ?? 0),
+                    'error'       => 'Could not list your connected Zernio accounts — post not dispatched'
+                        . ($reason !== '' ? ': ' . $reason : '.'),
+                    'data'        => null,
+                ];
+            }
+            $byPlatform = [];
+            foreach ((array)($remote['data']['data'] ?? []) as $acc) {
+                if (is_array($acc) && !empty($acc['id']) && !empty($acc['platform'])) {
+                    $net = (string)$acc['platform'];
+                    if (!isset($byPlatform[$net])) {
+                        $byPlatform[$net] = (string)$acc['id'];
+                    }
+                }
+            }
+            $missing = [];
+            foreach ($platforms as $net) {
+                if (isset($byPlatform[$net])) {
+                    $destinations[] = ['platform' => $net, 'accountId' => $byPlatform[$net]];
+                } else {
+                    $missing[] = $net;
+                }
+            }
+            if ($missing !== []) {
+                $warnings[] = 'No connected Zernio account for: ' . implode(', ', $missing) . ' — those channels were skipped.';
+            }
+            if ($destinations === []) {
+                return [
+                    'success'     => false,
+                    'status_code' => 422,
+                    'error'       => 'None of the selected channels has a connected Zernio account — connect the channel first, then retry.',
+                    'data'        => ['warnings' => $warnings],
+                ];
+            }
+            }
+        }
+
+        // --- Media: absolute URLs with an image/video type per V2 item.
+        $mediaItems = [];
+        foreach ($mediaUrls as $mu) {
+            $mu = trim((string)$mu);
+            if ($mu === '') {
+                continue;
+            }
+            $url = str_starts_with($mu, 'http') ? $mu : (BASE_URL . '/' . ltrim($mu, '/'));
+            $path = (string)parse_url($url, PHP_URL_PATH);
+            $ext  = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+            $type = in_array($ext, ['mp4', 'mov', 'webm', 'm4v'], true) ? 'video' : 'image';
+            $mediaItems[] = ['type' => $type, 'url' => $url];
         }
 
         $body = [
-            'teamId'             => $teamId,
-            'title'              => mb_strlen($caption) > 90 ? mb_substr($caption, 0, 87) . '…' : ($caption !== '' ? $caption : 'Adsbooster Post'),
-            'postDate'           => $postDate,
-            'status'             => 'SCHEDULED',
-            'socialAccountTypes' => $types,
-            'data'               => $data ?: new \stdClass(),
+            'content'    => $caption,
+            'platforms'  => $destinations,
         ];
+        if ($mediaItems !== []) {
+            $body['mediaItems'] = $mediaItems;
+        }
+        if ($userId > 0) {
+            $profileId = self::ensureZernioProfileId($userId, 'organic');
+            if ($profileId !== '' && $profileId !== 'sim_profile') {
+                $body['profileId'] = $profileId;
+            }
+        }
+        $ts = $scheduledAt !== null ? (int)(strtotime((string)$scheduledAt) ?: 0) : 0;
+        if ($ts > time() + 5) {
+            $body['scheduledFor'] = gmdate('Y-m-d\TH:i:s\Z', $ts);
+        } else {
+            $body['publishNow'] = true;
+        }
+        if (!empty($postPayload['is_draft'])) {
+            $body['isDraft'] = true;
+        }
         if (!empty($postPayload['first_comment'])) {
-            $body['firstComment'] = (string)$postPayload['first_comment'];
+            // V2 has no first-comment field — report it instead of dropping
+            // the operator's intent on the floor.
+            $warnings[] = 'first_comment is not supported by the Zernio V2 API and was not applied.';
         }
 
-        $result = self::makeRequest('bundle_social', 'post/', 'POST', $body);
+        $result = self::makeV2Request('posts', 'POST', $body);
+
+        // 202 + Location job → follow it (bounded) so the queue worker gets
+        // a settled post id instead of a ticket.
+        if (!empty($result['success']) && (int)($result['status_code'] ?? 0) === 202 && is_array($result['data'] ?? null)) {
+            $job = $result['data'];
+            $jobId = (string)($job['id'] ?? '');
+            if ($jobId === '' && !empty($result['location'])) {
+                $jobId = basename((string)$result['location']);
+            }
+            if (!in_array((string)($job['status'] ?? ''), ['succeeded', 'failed'], true) && $jobId !== '') {
+                $job = self::awaitV2Job($jobId);
+            }
+            if ((string)($job['status'] ?? '') === 'failed') {
+                $messages = [];
+                foreach ((array)($job['errors'] ?? []) as $err) {
+                    if (is_array($err) && !empty($err['message'])) {
+                        $messages[] = (string)$err['message'];
+                    }
+                }
+                $message = $messages !== [] ? implode('; ', $messages) : 'Zernio reported the publish job as failed.';
+                return [
+                    'success'     => false,
+                    'status_code' => 502,
+                    'error'       => $message,
+                    'data'        => ['error' => $message, 'job' => $job, 'warnings' => $warnings],
+                ];
+            }
+            $merged = array_merge((array)($job['result'] ?? []), is_array($result['data']) ? $result['data'] : []);
+            $merged['job'] = $job;
+            $result['data'] = $merged;
+        }
 
         // Legacy compatibility: carry the returned post id under 'post_id'.
         if (!empty($result['success']) && is_array($result['data'])) {
             $postData = $result['data'];
-            if (isset($postData['id']) && !isset($postData['post_id'])) {
-                $postData['post_id'] = (string)$postData['id'];
+            if (empty($postData['post_id'])) {
+                $postData['post_id'] = (string)($postData['id'] ?? ($postData['postId'] ?? ''));
+            }
+            if ($warnings !== []) {
+                $postData['warnings'] = $warnings;
             }
             $result['data'] = $postData;
         }
@@ -1530,21 +1135,31 @@ class ThirdPartyGateway
     }
 
     /**
-     * Retrieve Post Analytics via Bundle.social
-     * (real endpoint: GET /api/v1/analytics/post?postId=…).
+     * Retrieve post analytics (Zernio V2).
+     * GET /v2/metrics/posts?postId=…&granularity=total → cursor rows whose
+     * `metrics` object carries the per-post counters (likes, comments,
+     * shares, impressions, …); the first row is flattened onto the top-level
+     * envelope keys the dashboard reads.
      */
-    public static function getOrganicPostAnalytics(string $bundlePostId): array
+    public static function getOrganicPostAnalytics(string $postId): array
     {
-        $res = self::makeRequest('bundle_social', 'analytics/post', 'GET', [], [
-            'query' => ['postId' => $bundlePostId],
+        $res = self::makeV2Request('metrics/posts', 'GET', [], [
+            'query' => ['postId' => $postId, 'granularity' => 'total'],
         ]);
 
-        // Normalize the documented metric names into the legacy envelope keys.
-        if (!empty($res['success']) && is_array($res['data'])) {
+        // Simulated answers stay untouched (their simulated flag is the
+        // contract callers assert on).
+        if (!empty($res['success']) && is_array($res['data']) && empty($res['data']['simulated'])) {
             $d = $res['data'];
-            foreach (['likes', 'comments', 'shares', 'views', 'impressions'] as $k) {
-                if (isset($d[$k]) && !isset($d[strtolower($k)])) {
-                    $d[$k] = (int)$d[$k];
+            foreach ((array)($d['data'] ?? []) as $row) {
+                if (is_array($row) && is_array($row['metrics'] ?? null)) {
+                    foreach ($row['metrics'] as $k => $v) {
+                        if (!isset($d[$k])) {
+                            $d[$k] = is_numeric($v) ? $v + 0 : $v;
+                        }
+                    }
+                    $d['row'] = $row;
+                    break;
                 }
             }
             $res['data'] = $d;
@@ -1553,12 +1168,13 @@ class ThirdPartyGateway
     }
 
     /**
-     * Delete / Cancel Scheduled Post via Bundle.social
-     * (real endpoint: DELETE /api/v1/post/{id}).
+     * Delete / cancel a scheduled organic post (Zernio V2).
+     * DELETE /v2/posts/{postId} — 200 when deleted, 202 when the platform
+     * deletion is staged.
      */
-    public static function deleteOrganicPost(string $bundlePostId): array
+    public static function deleteOrganicPost(string $postId): array
     {
-        return self::makeRequest('bundle_social', 'post/' . urlencode($bundlePostId), 'DELETE');
+        return self::makeV2Request('posts/' . rawurlencode($postId), 'DELETE');
     }
 
     /**
@@ -1617,41 +1233,34 @@ class ThirdPartyGateway
     }
 
     /**
-     * List the team's connected organic accounts (Bundle.social managed
-     * connections) — read from the real team social-account surface:
-     * GET /api/v1/social-account/by-type per connected platform type.
+     * Verify an organic connection is REAL: GET /v2/accounts must hold a
+     * connected account of this network (server-side, provider-truth).
+     * OAuth callback query params are never trusted — earlier code
+     * fabricated ids like 'bndl_facebook_…' and marked accounts connected
+     * that did not exist on the gateway.
      *
-     * @return array Legacy envelope; data.accounts carries a flattened
-     *         per-platform account list (empty list when none connected).
-     */
-    /** Public wrapper: map a local platform key to its Bundle.social type (FACEBOOK, INSTAGRAM, …). */
-    public static function bundlePlatformType(string $platform): ?string
-    {
-        return self::bundleType($platform);
-    }
-
-    /**
-     * Verify a Bundle.social connection is REAL: the team must actually hold
-     * an account of the given type (verified server-side via
-     * GET /v1/social-account/by-type). OAuth callback query params are never
-     * trusted — earlier code fabricated ids like 'bndl_facebook_…' and marked
-     * accounts connected that did not exist on the gateway.
-     *
-     * @param string $type   Bundle.social UPPERCASE platform type.
-     * @param int    $userId Owning Adsbooster user — the account is verified
-     *         inside the user's OWN per-user team (0 = legacy shared team).
+     * @param string $platform Adsbooster platform key (or its uppercase
+     *        legacy type — 'FACEBOOK' maps like 'facebook').
+     * @param int    $userId   Owning Adsbooster user — verified inside the
+     *        user's OWN Zernio profile (0 = key-level scope).
      * @return array{success:bool, error?:string, account?:array{id:string,name:string,avatar:string}}
      */
-    public static function verifyBundleAccount(string $type, int $userId = 0): array
+    public static function verifyOrganicAccount(string $platform, int $userId = 0): array
     {
-        $teamId = $userId > 0 ? self::bundleTeamIdForUser($userId) : self::bundleTeamId();
-        if ($teamId === null) {
-            return ['success' => false, 'error' => 'the Bundle.social team could not be resolved (API key or connectivity issue)'];
+        $network = self::organicConnectionPlatform($platform);
+        if ($network === null) {
+            return ['success' => false, 'error' => "platform \"{$platform}\" is not a supported organic channel"];
         }
 
-        $res = self::makeRequest('bundle_social', 'social-account/by-type', 'GET', [], [
-            'query' => ['type' => $type, 'teamId' => $teamId],
-        ]);
+        $query = ['platform' => $network, 'status' => 'connected', 'limit' => 50];
+        if ($userId > 0) {
+            $profileId = self::ensureZernioProfileId($userId, 'organic');
+            if ($profileId !== '' && $profileId !== 'sim_profile') {
+                $query['profileId'] = $profileId;
+            }
+        }
+
+        $res = self::makeV2Request('accounts', 'GET', [], ['query' => $query]);
         if (empty($res['success'])) {
             $err = $res['error'] ?? '';
             if (is_array($err)) {
@@ -1675,15 +1284,15 @@ class ThirdPartyGateway
         }
 
         $data = $res['data'] ?? [];
-        $candidates = is_array($data) ? ($data['items'] ?? ($data['accounts'] ?? (isset($data['id']) ? [$data] : []))) : [];
+        $candidates = is_array($data) ? ($data['data'] ?? ($data['accounts'] ?? (isset($data['id']) ? [$data] : []))) : [];
         foreach ((array)$candidates as $acc) {
             if (is_array($acc) && !empty($acc['id'])) {
                 return [
                     'success' => true,
                     'account' => [
                         'id'     => (string)$acc['id'],
-                        'name'   => (string)($acc['name'] ?? ($acc['displayName'] ?? ($acc['username'] ?? ($acc['accountName'] ?? '')))),
-                        'avatar' => (string)($acc['avatarUrl'] ?? ($acc['avatar'] ?? '')),
+                        'name'   => (string)($acc['displayName'] ?? ($acc['username'] ?? ($acc['name'] ?? ''))),
+                        'avatar' => (string)($acc['profilePicture'] ?? ($acc['avatarUrl'] ?? ($acc['avatar'] ?? ''))),
                     ],
                 ];
             }
@@ -1691,154 +1300,47 @@ class ThirdPartyGateway
         return ['success' => false, 'error' => 'the gateway returned no usable account for this platform'];
     }
 
-    public static function getBundleConnectedAccounts(): array
+    /**
+     * List the connected organic accounts (Zernio social-category accounts)
+     * — GET /v2/accounts?category=social&status=connected, one provider call
+     * instead of the old per-type team lookups.
+     *
+     * @return array Legacy envelope; data.accounts carries the flattened
+     *         account list (empty in sandbox — simulated rows are never
+     *         presented as connected channels).
+     */
+    public static function getOrganicConnectedAccounts(): array
     {
-        $types = [];
-        try {
-            $rows = db()->fetchAll(
-                "SELECT DISTINCT platform_name FROM connected_accounts
-                 WHERE gateway_provider = 'bundle_social' AND status = 'connected'"
-            );
-            foreach ($rows as $r) {
-                $type = self::bundleType((string)($r['platform_name'] ?? ''));
-                if ($type !== null) {
-                    $types[] = $type;
-                }
-            }
-        } catch (\Throwable $e) {
-            $types = [];
+        $res = self::makeV2Request('accounts', 'GET', [], [
+            'query' => ['category' => 'social', 'status' => 'connected', 'limit' => 100],
+        ]);
+        if (empty($res['success']) || !is_array($res['data'] ?? null)) {
+            return $res;
         }
-
-        if (!$types) {
+        if (!empty($res['data']['simulated'])) {
             return [
                 'success'     => true,
                 'status_code' => 200,
-                'data'        => [
-                    'accounts'  => [],
-                    'simulated' => self::isPlaceholderKey((string)self::getGatewayConfig('bundle_social')['api_key']),
-                ],
-            ];
-        }
-
-        $teamId = self::bundleTeamId();
-        if ($teamId === null) {
-            return [
-                'success'     => false,
-                'status_code' => 0,
-                'error'       => 'Bundle.social team could not be resolved.',
-                'data'        => null,
+                'data'        => ['accounts' => [], 'simulated' => true],
             ];
         }
 
         $accounts = [];
-        foreach ($types as $type) {
-            $res = self::makeRequest('bundle_social', 'social-account/by-type', 'GET', [], [
-                'query' => ['type' => $type, 'teamId' => $teamId],
-            ]);
-            $items = is_array($res['data'] ?? null) ? $res['data'] : [];
-            if (isset($items['id']) || (isset($res['data']['id']))) {
-                $items = [$res['data']];
-            }
-            foreach ((array)$items as $item) {
-                if (is_array($item) && !empty($item['id'])) {
-                    $item['platform'] = strtolower((string)$type);
-                    $accounts[] = $item;
-                }
+        foreach ((array)($res['data']['data'] ?? []) as $acc) {
+            if (is_array($acc) && !empty($acc['id'])) {
+                $accounts[] = $acc;
             }
         }
-
-        $placeholderKey = self::isPlaceholderKey((string)self::getGatewayConfig('bundle_social')['api_key']);
-
         return [
             'success'     => true,
             'status_code' => 200,
-            'data'        => [
-                'accounts'  => $accounts,
-                'simulated' => $placeholderKey,
-            ],
+            'data'        => ['accounts' => $accounts, 'simulated' => false],
         ];
-    }
-
-    // ---------------------------------------------------------------------
-    //  COMMENT MODERATION (organic community management via Bundle.social)
-    // ---------------------------------------------------------------------
-
-    /**
-     * List the comments on one published organic post
-     * (real endpoint: GET /api/v1/comment/?postId=…).
-     */
-    public static function getPostComments(string $bundlePostId): array
-    {
-        $res = self::makeRequest('bundle_social', 'comment/', 'GET', [], [
-            'query' => ['postId' => $bundlePostId],
-        ]);
-
-        if (!empty($res['success']) && is_array($res['data'])) {
-            $items = $res['data']['items'] ?? ($res['data']['comments'] ?? []);
-            if (!isset($res['data']['comments'])) {
-                $res['data']['comments'] = is_array($items) ? $items : [];
-            }
-        }
-        return $res;
-    }
-
-    /**
-     * Reply to a comment from the connected account (async via the queue)
-     * (real endpoint: POST /api/v1/comment/ — a reply is a new comment whose
-     * internalParentCommentId references the parent comment).
-     *
-     * @param int $userId Owning user — resolves the comment's team inside the
-     *        user's own per-user team (0 = legacy shared team).
-     */
-    public static function replyToComment(string $commentId, string $replyText, int $userId = 0): array
-    {
-        $teamId = $userId > 0
-            ? (string)(self::bundleTeamIdForUser($userId) ?? '')
-            : (string)(self::bundleTeamId() ?? '');
-        if ($teamId === '') {
-            return [
-                'success'     => false,
-                'status_code' => 0,
-                'error'       => 'Bundle.social team could not be resolved — reply not dispatched.',
-                'data'        => null,
-            ];
-        }
-
-        return self::makeRequest('bundle_social', 'comment/', 'POST', [
-            'teamId'                => $teamId,
-            'text'                  => trim($replyText),
-            'internalParentCommentId' => $commentId,
-            'status'                => 'PENDING',
-        ]);
-    }
-
-    /**
-     * Moderate a comment: 'hide' | 'unhide' | 'delete' (performed by the
-     * Bundle.social Gateway, which holds the platform credentials).
-     *
-     * Real API: PATCH /api/v1/comment/{id} (status change) for hide/unhide,
-     * DELETE /api/v1/comment/{id} for delete.
-     */
-    public static function moderateComment(string $commentId, string $action): array
-    {
-        $action = strtolower(trim($action));
-        if (!in_array($action, ['hide', 'unhide', 'delete'], true)) {
-            throw new \InvalidArgumentException("Unsupported moderation action '{$action}' (allowed: hide, unhide, delete).");
-        }
-
-        if ($action === 'delete') {
-            return self::makeRequest('bundle_social', 'comment/' . urlencode($commentId), 'DELETE');
-        }
-
-        // hide / unhide — status PATCH (Bundle accepts PATCH on comment status).
-        return self::makeRequest('bundle_social', 'comment/' . urlencode($commentId), 'PATCH', [
-            'status' => $action === 'hide' ? 'HIDDEN' : 'VISIBLE',
-        ]);
     }
 
     // =========================================================================
     // 2. ZERNIO API METHODS (PAID ADVERTISING MANAGEMENT)
-    //    Real API: base https://zernio.com/api/v1, Bearer key.
+    //    Real API: base https://api.zernio.com/v2 (makeV2Request), Bearer key.
     // =========================================================================
 
     /** Zernio posting-platform alias → /v1/connect/{platform} segment name. */
@@ -2790,7 +2292,7 @@ class ThirdPartyGateway
         $config = self::getGatewayConfig('zernio');
         $apiKey = (string)($config['api_key'] ?? '');
         if (self::isPlaceholderKey($apiKey)) {
-            return self::simulateResponse('zernio', 'tracking/conversions', 'POST', [
+            return self::simulateV2Response('tracking/conversions', 'POST', [
                 'accountId' => $accountId,
                 'destinationId' => $destinationId,
                 'events' => [['eventName' => (string)($eventPayload['event'] ?? 'PageView')]],

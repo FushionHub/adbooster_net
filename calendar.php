@@ -85,7 +85,7 @@ $endDate   = date('Y-m-t', strtotime($startDate));
 
 // Fetch events
 $posts = db()->fetchAll(
-    "SELECT id, caption, media_type, scheduled_time, status, platform, bundle_post_id, reminder_count
+    "SELECT id, caption, media_type, scheduled_time, status, platform, gateway_post_id, reminder_count
      FROM scheduled_posts WHERE user_id = ? AND scheduled_time BETWEEN ? AND ? ORDER BY scheduled_time ASC",
     [$userId, $startDate . ' 00:00:00', $endDate . ' 23:59:59']
 );
@@ -131,7 +131,7 @@ foreach ($posts as $p) {
         'platform' => (string)$p['platform'],
         'status'   => (string)$p['status'],
         'media'    => (string)($p['media_type'] ?? 'text'),
-        'bundle_post_id' => (string)($p['bundle_post_id'] ?? ''),
+        'gateway_post_id' => (string)($p['gateway_post_id'] ?? ''),
         'reminders' => (int)($p['reminder_count'] ?? 3),
     ];
 }
@@ -344,7 +344,7 @@ foreach ($notes as $n) {
                 <form id="calPublishForm" class="cal-pane" style="display:none" enctype="multipart/form-data">
                     <div class="cal-publishnote">
                         <i class="ph ph-info"></i>
-                        <span>This queues your post for <b>immediate</b> dispatch through Bundle.social — the worker sends it out of band and emails you when the network confirms.</span>
+                        <span>This queues your post for <b>immediate</b> dispatch through Zernio — the worker sends it out of band and emails you when the network confirms.</span>
                     </div>
                     <div class="mb-3">
                         <label class="cal-lbl">Channel</label>
@@ -628,7 +628,7 @@ document.getElementById('calScheduleForm').addEventListener('submit', async e =>
       platform: document.getElementById('calPlatform').value,
       status: 'scheduled',
       media: 'text',
-      bundle_post_id: '',
+      gateway_post_id: '',
       reminders: parseInt(document.getElementById('calReminders').value, 10) || 0,
     });
     renderStacks();
@@ -654,7 +654,7 @@ document.getElementById('calPublishForm').addEventListener('submit', async e => 
       id: data.post_id, date: dateStr, time: new Date().toTimeString().slice(0,5),
       caption: truncate(document.getElementById('calPubCaption').value, 60),
       platform: document.getElementById('calPubPlatform').value,
-      status: 'scheduled', media: 'text', bundle_post_id: '', reminders: 0,
+      status: 'scheduled', media: 'text', gateway_post_id: '', reminders: 0,
     });
     renderStacks();
     calToast(data.message || 'Publish queued.');
@@ -738,7 +738,7 @@ function openPostModal(p) {
   let html = '<h6><i class="ph ph-' + (m.icon || 'broadcast') + '" style="color:' + (m.color || '#fff') + '"></i> ' +
       (m.label || p.platform) + ' · <span style="text-transform:capitalize">' + p.status + '</span></h6>' +
     '<div class="cap">' + escapeHtml(p.caption) + '</div>' +
-    (p.bundle_post_id ? '<div style="font-size:.72rem;color:#94a3b8;margin-bottom:12px"><i class="ph ph-link-simple"></i> Network ref: ' + escapeHtml(p.bundle_post_id) + '</div>' : '');
+    (p.gateway_post_id ? '<div style="font-size:.72rem;color:#94a3b8;margin-bottom:12px"><i class="ph ph-link-simple"></i> Network ref: ' + escapeHtml(p.gateway_post_id) + '</div>' : '');
 
   if (!done) {
     html += '<div class="mb-3"><label class="cal-lbl">Reminders before this goes out</label>' +

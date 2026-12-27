@@ -15,9 +15,9 @@ if (PHP_SAPI !== 'cli') {
  *
  * ASYNCHRONOUS ROLE: this job no longer performs any gateway call itself.
  * It scans scheduled_posts rows that are due, and enqueues one
- * `bundle_publish_post` job per row into the async queue
+ * `organic_publish_post` job per row into the async queue
  * (subject key 'post:{id}' prevents duplicate dispatches). The actual
- * Bundle.social dispatch — with retries/backoff and gateway-confirmed
+ * Zernio dispatch — with retries/backoff and gateway-confirmed
  * row updates — is executed exclusively by cron/queue_worker.php.
  *
  * It is a SAFETY NET for rows that were created before the queue existed
@@ -51,7 +51,7 @@ try {
 
     foreach ($posts as $post) {
         $postId = (int)$post['id'];
-        $jobId = AsyncQueue::push((int)$post['user_id'], 'bundle_publish_post', ['post_id' => $postId], null, 'post:' . $postId);
+        $jobId = AsyncQueue::push((int)$post['user_id'], 'organic_publish_post', ['post_id' => $postId], null, 'post:' . $postId);
         if ($jobId > 0) {
             $queued++;
             $rows[] = $jobId;
@@ -62,7 +62,7 @@ try {
     }
 
     $note = sprintf(
-        'Found %d due post(s). Queued %d bundle_publish_post job(s) (%d queue insert(s) failed) (worker executes them: %s).',
+        'Found %d due post(s). Queued %d organic_publish_post job(s) (%d queue insert(s) failed) (worker executes them: %s).',
         count($posts),
         $queued,
         $failed,

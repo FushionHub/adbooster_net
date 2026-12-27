@@ -140,7 +140,7 @@ class ContentCalendar
                     if (!class_exists('AsyncQueue')) {
                         require_once __DIR__ . '/AsyncQueue.php';
                     }
-                    AsyncQueue::rescheduleSubject('bundle_publish_post', 'post:' . (int)$postId, $newTime);
+                    AsyncQueue::rescheduleSubject('organic_publish_post', 'post:' . (int)$postId, $newTime);
                 }
 
                 $db->commit();

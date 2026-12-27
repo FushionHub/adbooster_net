@@ -82,6 +82,11 @@ class SchemaGuard
         'scheduled_posts' => [
             'reminder_count'  => 'INT NULL DEFAULT 3',
             'reminders_sent'  => 'INT NULL DEFAULT 0',
+            // External provider id of the published post. Renamed from the
+            // retired `bundle_post_id` (Bundle.social removal) by
+            // migrateBundleRemoval(); declared here so a schema that never
+            // carried the legacy name still gets the column.
+            'gateway_post_id' => 'VARCHAR(191) NULL',
         ],
         // NGN-native pricing for products that must never drift with the
         // admin-tunable USD exchange rate (e.g. the '1,000 Leads — ₦3,500'
@@ -251,7 +256,7 @@ class SchemaGuard
      * Bumped whenever a hand-written data migration below changes, so the
      * on-disk probe cache is invalidated and the migration runs again.
      */
-    private const MIGRATIONS_VERSION = 3;
+    private const MIGRATIONS_VERSION = 4;
 
     private static bool $done = false;
 
@@ -354,8 +359,10 @@ class SchemaGuard
             // Indexes (created after the tables/columns exist).
             self::ensureIndexes($pdo);
 
-            // Hand-written data migrations (NGN pricing, product catalogue).
+            // Hand-written data migrations (NGN pricing, product catalogue,
+            // Bundle.social → Zernio removal renames).
             self::migratePricingPlans($pdo);
+            self::migrateBundleRemoval($pdo);
         } catch (\Throwable $e) {
             error_log('SchemaGuard: ' . $e->getMessage());
             return ['added' => $added, 'skipped' => false, 'error' => $e->getMessage()];
@@ -371,6 +378,88 @@ class SchemaGuard
         }
 
         return ['added' => $added, 'skipped' => false, 'error' => null];
+    }
+
+    /**
+     * Bundle.social removal migration (provider retired in favour of
+     * Zernio). Runs from ensure() — once per deployment, invalidated by
+     * MIGRATIONS_VERSION — and is fully idempotent:
+     *
+     *  1. `scheduled_posts.bundle_post_id` → `gateway_post_id`, carrying the
+     *     stored external ids across (customer data is never dropped);
+     *  2. queued job types renamed (bundle_publish_post → organic_publish_post,
+     *     bundle_cancel_post → organic_cancel_post, bundle_promote_ad →
+     *     organic_promote_ad) and the retired comment jobs purged — they have
+     *     no handler anymore and would only burn retries;
+     *  3. legacy Bundle.social connections are marked `expired` (the provider
+     *     is gone, so they can never be refreshed — the row is preserved as
+     *     history and the user simply reconnects through Zernio);
+     *  4. the retired `third_party_gateways` provider row is removed.
+     */
+    private static function migrateBundleRemoval(\PDO $pdo): void
+    {
+        // 1. scheduled_posts external-id column rename (data-preserving).
+        if (self::columnExists($pdo, 'scheduled_posts', 'bundle_post_id')) {
+            if (!self::columnExists($pdo, 'scheduled_posts', 'gateway_post_id')) {
+                $pdo->exec(
+                    "ALTER TABLE `scheduled_posts`
+                     CHANGE COLUMN `bundle_post_id` `gateway_post_id`
+                     VARCHAR(191) NULL AFTER `status`"
+                );
+                error_log('SchemaGuard: renamed scheduled_posts.bundle_post_id → gateway_post_id');
+            } else {
+                // Both columns exist (the new one was added empty first):
+                // carry the values across, then drop the retired column.
+                $pdo->exec(
+                    "UPDATE `scheduled_posts`
+                        SET `gateway_post_id` = `bundle_post_id`
+                      WHERE (`gateway_post_id` IS NULL OR `gateway_post_id` = '')
+                        AND `bundle_post_id` IS NOT NULL AND `bundle_post_id` <> ''"
+                );
+                $pdo->exec("ALTER TABLE `scheduled_posts` DROP COLUMN `bundle_post_id`");
+                error_log('SchemaGuard: migrated scheduled_posts.bundle_post_id data into gateway_post_id');
+            }
+        }
+
+        // 2. Queue job-type renames + retired comment-job purge.
+        if (self::tableExists($pdo, 'async_job_queue')) {
+            $renames = [
+                'bundle_publish_post'  => 'organic_publish_post',
+                'bundle_cancel_post'   => 'organic_cancel_post',
+                'bundle_promote_ad'    => 'organic_promote_ad',
+            ];
+            foreach ($renames as $old => $new) {
+                $stmt = $pdo->prepare(
+                    "UPDATE `async_job_queue` SET `job_type` = ? WHERE `job_type` = ?"
+                );
+                $stmt->execute([$new, $old]);
+                if ($stmt->rowCount() > 0) {
+                    error_log("SchemaGuard: renamed {$stmt->rowCount()} queued {$old} job(s) → {$new}");
+                }
+            }
+            $pdo->exec(
+                "DELETE FROM `async_job_queue`
+                  WHERE `job_type` IN ('bundle_reply_comment', 'bundle_moderate_comment')"
+            );
+        }
+
+        // 3. Legacy Bundle.social connections can never work again.
+        if (self::tableExists($pdo, 'connected_accounts')) {
+            $stmt = $pdo->prepare(
+                "UPDATE `connected_accounts`
+                    SET `status` = 'expired'
+                  WHERE `gateway_provider` = 'bundle_social' AND `status` = 'connected'"
+            );
+            $stmt->execute();
+            if ($stmt->rowCount() > 0) {
+                error_log("SchemaGuard: expired {$stmt->rowCount()} legacy Bundle.social connection(s) — reconnect through Zernio");
+            }
+        }
+
+        // 4. Retired provider configuration row.
+        if (self::tableExists($pdo, 'third_party_gateways')) {
+            $pdo->exec("DELETE FROM `third_party_gateways` WHERE `provider_key` = 'bundle_social'");
+        }
     }
 
     private static function tableExists(\PDO $pdo, string $table): bool

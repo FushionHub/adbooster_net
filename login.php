@@ -97,7 +97,7 @@ require_once __DIR__ . '/includes/header.php';
         <div class="auth-storyline">One dashboard to run ads, publish posts, and see what every campaign actually earned.</div>
         <ul class="auth-points">
             <li><i class="ph ph-megaphone"></i><span>Campaigns launch through the Zernio ad engine and cross-post to your social channels when they go live.</span></li>
-            <li><i class="ph ph-share-network"></i><span>Every connected account lives in its own Bundle.social team — one per user, fully isolated.</span></li>
+            <li><i class="ph ph-share-network"></i><span>Every connected account lives in your own Zernio profile — one per user, fully isolated.</span></li>
             <li><i class="ph ph-shield-warning"></i><span>The AI Media Buyer watches spend with hard rules and an automatic kill-switch.</span></li>
         </ul>
     </div>

@@ -240,8 +240,7 @@ require_once __DIR__ . '/sidebar.php';
                     // ever rendered here (only a masked preview and the mode).
                     $gatewayHealth = class_exists('ThirdPartyGateway') ? ThirdPartyGateway::connectionHealth() : [];
                     $gwMeta = [
-                        'bundle_social' => ['icon' => 'ph-share-network',   'name' => 'Bundle.social', 'role' => 'Organic publishing, scheduled queue, comment moderation, calendar'],
-                        'zernio'        => ['icon' => 'ph-megaphone',       'name' => 'Zernio',        'role' => 'Paid ad launches, live metrics, pause/resume, anti-burn sync'],
+                        'zernio' => ['icon' => 'ph-share-network', 'name' => 'Zernio', 'role' => 'Organic publishing + scheduled queue + calendar + paid ad launches, live metrics, pause/resume, anti-burn sync'],
                     ];
                     ?>
                     <?php foreach ($gwMeta as $provKey => $meta): ?>

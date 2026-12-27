@@ -8,12 +8,12 @@ require_once __DIR__ . '/modules/notification_service.php';
 $userId = current_user_id();
 $tab = $_GET['tab'] ?? 'all'; // 'all', 'organic', 'ads'
 
-// Start Bundle.social connect ON CLICK (server dispatch → OAuth redirect).
+// Start organic connect ON CLICK (server dispatch → OAuth redirect).
 // Connect requests are dispatched here so clicking a platform card always
 // starts the real gateway flow — no live gateway calls at render time.
-if (isset($_GET['action']) && $_GET['action'] === 'connect_bundle') {
+if (isset($_GET['action']) && $_GET['action'] === 'connect_organic') {
     $platform = strtolower(trim((string)($_GET['platform'] ?? '')));
-    $authUrl  = ThirdPartyGateway::getBundleConnectUrl($userId, $platform, 'social-connect.php');
+    $authUrl  = ThirdPartyGateway::getOrganicConnectUrl($userId, $platform, 'social-connect.php');
     if ($authUrl === '') {
         // The gateway explains WHY it refused (invalid key / paused account /
         // DNS failure / timeout). Show that verbatim — a generic "try again"
@@ -57,8 +57,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'connect_zernio_business') {
     exit;
 }
 
-// Handle Bundle.social OAuth callback (organic journey — signed, single-use state)
-if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
+// Handle organic OAuth callback (organic journey — signed, single-use state)
+if (isset($_GET['action']) && $_GET['action'] === 'social_connected') {
     // Provider landed back with ?error= (cancelled / refused authorization):
     // report it plainly instead of the misleading "invalid auth state".
     $cbError = trim((string)($_GET['error'] ?? ''));
@@ -66,27 +66,25 @@ if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
         set_flash('error', 'The social connection was not completed: ' . $cbError . '. Please start the connect flow again.');
         redirect(url('social-connect'));
     }
-    $validatedPlatform = ThirdPartyGateway::validateGatewayState($_GET['state'] ?? null, 'bundle_social', $userId);
+    // Journey-bound state: organic connects are issued with the
+    // 'zernio_organic' label, so an ad-account state can never be replayed
+    // here (and vice versa).
+    $validatedPlatform = ThirdPartyGateway::validateGatewayState($_GET['state'] ?? null, 'zernio_organic', $userId);
     if ($validatedPlatform === null) {
-        set_flash('error', 'Bundle.social connection could not be verified (invalid, expired or already-used auth state). Please start the connect flow again.');
+        set_flash('error', 'The organic connection could not be verified (invalid, expired or already-used auth state). Please start the connect flow again.');
         redirect(url('social-connect'));
     }
     $platform = $validatedPlatform;
 
-    // Verify the connection is REAL before recording it: Bundle.social's
-    // team must actually hold an account of this type (checked server-side
-    // via GET /v1/social-account/by-type). Callback query params are never
+    // Verify the connection is REAL before recording it: Zernio's account
+    // list must actually hold a connected account of this network (checked
+    // server-side via GET /v2/accounts). Callback query params are never
     // trusted — earlier code fabricated ids like 'bndl_facebook_…' and
     // marked accounts connected that did not exist, which made every later
     // publish fail with "No social accounts selected".
-    $bundleType = ThirdPartyGateway::bundlePlatformType($platform);
-    if ($bundleType === null) {
-        set_flash('error', "Platform '{$platform}' is not supported by the Bundle.social gateway.");
-        redirect(url('social-connect'));
-    }
-    $verified = ThirdPartyGateway::verifyBundleAccount($bundleType, $userId);
+    $verified = ThirdPartyGateway::verifyOrganicAccount($platform, $userId);
     if (empty($verified['success'])) {
-        set_flash('error', 'The ' . ucfirst((string)$platform) . ' connection could not be verified with Bundle.social (' . ($verified['error'] ?? 'no connected account found') . '). Complete the authorization on the provider site and try again.');
+        set_flash('error', 'The ' . ucfirst((string)$platform) . ' connection could not be verified with Zernio (' . ($verified['error'] ?? 'no connected account found') . '). Complete the authorization on the provider site and try again.');
         redirect(url('social-connect'));
     }
     $extId  = (string)$verified['account']['id'];
@@ -96,7 +94,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
     try {
         db()->query(
             "INSERT INTO connected_accounts (user_id, gateway_provider, account_type, platform_name, external_account_id, display_name, avatar_url, status)
-             VALUES (?, 'bundle_social', 'organic_profile', ?, ?, ?, ?, 'connected')
+             VALUES (?, 'zernio', 'organic_profile', ?, ?, ?, ?, 'connected')
              ON DUPLICATE KEY UPDATE external_account_id = VALUES(external_account_id), display_name = VALUES(display_name), avatar_url = VALUES(avatar_url), status = 'connected'",
             [$userId, $platform, $extId, $name, $avatar]
         );
@@ -105,7 +103,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
                 $userId,
                 'social_connected',
                 'Organic Profile Connected',
-                "{$name} was successfully linked via Bundle.social.",
+                "{$name} was successfully linked via Zernio.",
                 '/social-connect.php'
             );
         } catch (\Throwable $e) {}
@@ -114,14 +112,14 @@ if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
             Notifier::user($userId, 'account_connected', [
                 'platform'     => ucfirst((string)$platform),
                 'account_name' => $name,
-                'account_type' => 'Organic profile (Bundle.social)',
+                'account_type' => 'Organic profile (Zernio)',
                 'connected_at' => date('c'),
                 'link'         => BASE_URL . '/post-creator',
             ]);
         } catch (\Throwable $e) {
             error_log('Account-connected email failed: ' . $e->getMessage());
         }
-        set_flash('success', "Organic social profile ({$name}) connected successfully via Bundle.social!");
+        set_flash('success', "Organic social profile ({$name}) connected successfully via Zernio!");
     } catch (\Throwable $e) {
         error_log('social-connect organic link failed: ' . $e->getMessage());
         set_flash('error', 'Could not link account. Please try again from Channel Connections.');
@@ -144,8 +142,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'zernio_connected') {
     }
     $network = $validatedNetwork;
 
-    // Verify the connection is REAL: GET /v1/accounts must hold a
-    // connection on this platform segment, and its REAL `_id` is stored
+    // Verify the connection is REAL: GET /v2/accounts must hold a
+    // connection on this platform, and its REAL id is stored
     // (earlier code invented ids like 'act_google_…' which made every
     // ad-account lookup and campaign launch fail).
     $isGoogleBusiness = $network === 'google_business';
@@ -226,9 +224,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
 // Fetch user's connected accounts
 $allConnected = db()->fetchAll("SELECT * FROM connected_accounts WHERE user_id = ? ORDER BY created_at DESC", [$userId]);
-$organicAccounts = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'bundle_social');
+// Zernio is the sole gateway now: organic profiles, ad accounts and Google
+// Business profiles share gateway_provider='zernio' and are told apart by
+// account_type + platform_name.
+$organicAccounts = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'zernio'
+    && ($a['account_type'] ?? '') === 'organic_profile'
+    && !in_array($a['platform_name'] ?? '', ['google_business', 'googlebusiness'], true));
 $adAccounts      = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'zernio' && ($a['account_type'] ?? '') === 'ad_account');
-$businessAccounts = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'zernio' && ($a['account_type'] ?? '') === 'organic_profile');
+$businessAccounts = array_filter($allConnected, fn($a) => ($a['gateway_provider'] ?? '') === 'zernio'
+    && ($a['account_type'] ?? '') === 'organic_profile'
+    && in_array($a['platform_name'] ?? '', ['google_business', 'googlebusiness'], true));
 
 $connectedOrganicPlatforms = array_column($organicAccounts, 'platform_name');
 $connectedAdPlatforms      = array_column($adAccounts, 'platform_name');
@@ -266,17 +271,14 @@ require_once __DIR__ . '/includes/app_header.php';
         </div>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
             <span class="badge-status badge-active" style="font-size:12px;padding:6px 14px">
-                <i class="ph ph-share-network"></i> <?= count($organicAccounts) ?> Organic (Bundle.social)
+                <i class="ph ph-share-network"></i> <?= count($organicAccounts) ?> Organic (Zernio)
             </span>
             <span class="badge-status badge-info" style="font-size:12px;padding:6px 14px">
                 <i class="ph ph-megaphone"></i> <?= count($adAccounts) ?> Ad Accounts (Zernio)
             </span>
             <?php $gwHealth = ThirdPartyGateway::connectionHealth(); ?>
-            <span class="badge-status <?= $gwHealth['bundle_social']['mode'] === 'live' ? 'badge-active' : 'badge-inactive' ?>" title="Gateway key <?= e($gwHealth['bundle_social']['key_masked']) ?>" style="font-size:12px;padding:6px 14px">
-                <i class="ph ph-pulse"></i> Organic gateway: <?= $gwHealth['bundle_social']['mode'] === 'live' ? 'live' : 'sandbox (placeholder key)' ?>
-            </span>
-            <span class="badge-status <?= $gwHealth['zernio']['mode'] === 'live' ? 'badge-info' : 'badge-inactive' ?>" title="Gateway key <?= e($gwHealth['zernio']['key_masked']) ?>" style="font-size:12px;padding:6px 14px">
-                <i class="ph ph-pulse"></i> Ads gateway: <?= $gwHealth['zernio']['mode'] === 'live' ? 'live' : 'sandbox (placeholder key)' ?>
+            <span class="badge-status <?= ($gwHealth['zernio']['mode'] ?? 'sandbox') === 'live' ? 'badge-active' : 'badge-inactive' ?>" title="Gateway key <?= e($gwHealth['zernio']['key_masked'] ?? '') ?>" style="font-size:12px;padding:6px 14px">
+                <i class="ph ph-pulse"></i> Zernio gateway (organic + ads): <?= ($gwHealth['zernio']['mode'] ?? 'sandbox') === 'live' ? 'live' : 'sandbox (placeholder key)' ?>
             </span>
         </div>
     </div>
@@ -288,26 +290,25 @@ require_once __DIR__ . '/includes/app_header.php';
                 <i class="ph ph-plugs-connected"></i>
             </div>
             <div style="flex:1;min-width:260px">
-                <h5 style="color:#fff;font-size:15px;font-weight:700;margin:0 0 4px">Dual Third-Party Integration Architecture</h5>
+                <h5 style="color:#fff;font-size:15px;font-weight:700;margin:0 0 4px">Unified Gateway Architecture</h5>
                 <p style="color:var(--fg2);font-size:13px;line-height:1.5;margin:0">
-                    Legacy direct social API tokens have been replaced with two dedicated gateways. 
-                    <strong style="color:var(--accent)">Bundle.social API</strong> handles organic post scheduling, video publishing, and calendar sync. 
-                    <strong style="color:var(--blue)">Zernio API</strong> manages multi-network ad launches, budget scaling, and real-time pause/resume.
+                    Legacy direct social API tokens have been replaced by a single dedicated gateway.
+                    <strong style="color:var(--blue)">Zernio API</strong> handles organic post scheduling, video publishing, and calendar sync, and manages multi-network ad launches, budget scaling, and real-time pause/resume.
                 </p>
             </div>
         </div>
     </div>
 
-    <!-- Gateway 1: Bundle.social Organic Hub -->
+    <!-- Gateway 1: Zernio Organic Hub -->
     <div class="card-dark" style="margin-bottom:32px;padding:24px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:12px">
             <div style="display:flex;align-items:center;gap:12px">
-                <div style="width:40px;height:40px;border-radius:10px;background:rgba(200,255,0,0.12);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:20px">
+                <div style="width:40px;height:40px;border-radius:10px;background:rgba(56,189,248,0.12);display:flex;align-items:center;justify-content:center;color:var(--blue);font-size:20px">
                     <i class="ph ph-share-network"></i>
                 </div>
                 <div>
-                    <h4 style="margin:0;font-size:16px;font-weight:700;color:#fff">Bundle.social — Organic Media Gateway</h4>
-                    <p style="margin:2px 0 0;font-size:12.5px;color:var(--fg3)">Multi-account organic post scheduling, UGC video distribution, and automation.</p>
+                    <h4 style="margin:0;font-size:16px;font-weight:700;color:#fff">Zernio — Organic Publishing Gateway</h4>
+                    <p style="margin:2px 0 0;font-size:12.5px;color:var(--fg3)">Multi-account organic post scheduling, UGC video distribution, and calendar sync.</p>
                 </div>
             </div>
             <a href="<?= url('post-creator') ?>" class="btn-accent btn-sm">
@@ -327,7 +328,7 @@ require_once __DIR__ . '/includes/app_header.php';
                 }
                 // Connect happens ON CLICK via the server-dispatch route — the
                 // gateway OAuth URL is only resolved when the user initiates it.
-                $connectUrl = url('social-connect') . '?action=connect_bundle&platform=' . rawurlencode($opKey);
+                $connectUrl = url('social-connect') . '?action=connect_organic&platform=' . rawurlencode($opKey);
             ?>
                 <div style="background:var(--bg);border:1px solid <?= $isLinked ? 'rgba(200,255,0,0.3)' : 'var(--border)' ?>;border-radius:14px;padding:16px;display:flex;flex-direction:column;justify-content:space-between">
                     <div>
@@ -354,7 +355,7 @@ require_once __DIR__ . '/includes/app_header.php';
                     </div>
                     <div>
                         <?php if ($isLinked && $linkedAccount): ?>
-                            <form method="POST" onsubmit="return confirm('Disconnect this account from Bundle.social?')">
+                            <form method="POST" onsubmit="return confirm('Disconnect this account from Zernio?')">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="action" value="disconnect">
                                 <input type="hidden" name="account_id" value="<?= (int)$linkedAccount['id'] ?>">
@@ -363,8 +364,8 @@ require_once __DIR__ . '/includes/app_header.php';
                                 </button>
                             </form>
                         <?php else: ?>
-                            <a href="<?= e($connectUrl) ?>" class="btn-accent btn-sm w-100" style="justify-content:center" onclick="return confirm('You will now be taken to the network sign-in page via Bundle.social. Sign in and approve there — you will return here automatically and the connection will be verified. Continue?')">
-                                <i class="ph ph-plug"></i> Connect via Bundle.social
+                            <a href="<?= e($connectUrl) ?>" class="btn-accent btn-sm w-100" style="justify-content:center" onclick="return confirm('You will now be taken to the network sign-in page via Zernio. Sign in and approve there — you will return here automatically and the connection will be verified. Continue?')">
+                                <i class="ph ph-plug"></i> Connect via Zernio
                             </a>
                         <?php endif; ?>
                     </div>

@@ -5,14 +5,14 @@ declare(strict_types=1);
  * CLI-only smoke test: SIMULATED-DATA GUARDS on gateway verification paths.
  *
  * Companion to smoke_gateways.php. Forces placeholder gateway keys so every
- * gateway answer is a sandbox simulation, then asserts that the two functions
+ * gateway answer is a sandbox simulation, then asserts that the functions
  * the OAuth callbacks rely on for persistence REFUSE simulated payloads
  * (fail-closed) instead of returning fabricated account ids:
  *
- *   1. verifyBundleAccount()  — used by all FOUR callback handlers
- *      (social-connect.php + onboarding.php, bundle_social + zernio … for the
- *      Bundle.social journeys). Pre-guard this returned success=true with a
- *      sandbox id, which the callbacks stored as a REAL connected account.
+ *   1. verifyOrganicAccount() — used by the organic callback handlers
+ *      (social-connect.php + onboarding.php, 'zernio_organic' journey).
+ *      Pre-guard this returned success=true with a sandbox id, which the
+ *      callbacks stored as a REAL connected account.
  *   2. zernioListAccounts()   — used by the Zernio ad-account callbacks; a
  *      simulated answer must surface as "no verified accounts".
  *
@@ -28,7 +28,6 @@ if (PHP_SAPI !== 'cli') {
 // with `defined(...) or define(...)`, so these pre-defined values win and
 // the gateway is guaranteed to run in sandbox mode regardless of what live
 // keys exist in site_settings / keys.local.php.
-define('BUNDLE_SOCIAL_API_KEY', 'YOUR_EXAMPLE_BUNDLE_KEY');
 define('ZERNIO_API_KEY', 'YOUR_EXAMPLE_ZERNIO_KEY');
 
 require_once __DIR__ . '/../config/site_setting_and_config.php';
@@ -51,13 +50,20 @@ function check(string $name, bool $ok, string $extra = ''): void
 
 echo '== Simulated-data guards (placeholder-key sandbox) ==' . PHP_EOL;
 
-check('Gateway in sandbox mode (bundle_social)', ThirdPartyGateway::isSandboxMode('bundle_social'));
 check('Gateway in sandbox mode (zernio)', ThirdPartyGateway::isSandboxMode('zernio'));
+check('Unknown gateway provider fails loudly', (static function (): bool {
+    try {
+        ThirdPartyGateway::isSandboxMode('bundle_social');
+        return false;
+    } catch (\Throwable $e) {
+        return true;
+    }
+})(), 'a removed provider must never silently resolve again');
 
-// 1. Persistence-verification path for the Bundle.social OAuth callbacks.
-$v = ThirdPartyGateway::verifyBundleAccount('FACEBOOK');
+// 1. Persistence-verification path for the organic OAuth callbacks.
+$v = ThirdPartyGateway::verifyOrganicAccount('FACEBOOK');
 check(
-    'verifyBundleAccount refuses simulated payload (fail-closed)',
+    'verifyOrganicAccount refuses simulated payload (fail-closed)',
     empty($v['success']) && str_contains((string)($v['error'] ?? ''), 'sandbox'),
     json_encode($v, JSON_UNESCAPED_SLASHES)
 );
@@ -70,8 +76,8 @@ check('zernioListAccounts returns no simulated accounts', $accounts === [], json
 // 3. The raw sandbox envelope must carry the simulated flag (the guard's
 //    premise — if the envelope ever stops being flagged, guard #1 breaks
 //    silently, so pin the contract here).
-$res = ThirdPartyGateway::makeRequest('bundle_social', 'social-account/by-type', 'GET', [], [
-    'query' => ['type' => 'FACEBOOK', 'teamId' => 'sim'],
+$res = ThirdPartyGateway::makeV2Request('accounts', 'GET', [], [
+    'query' => ['platform' => 'facebook', 'status' => 'connected'],
 ]);
 check(
     'Sandbox envelope is flagged simulated => true',

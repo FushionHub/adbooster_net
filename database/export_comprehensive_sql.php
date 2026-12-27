@@ -46,11 +46,11 @@ $seedTables = [
 $sqlHeader = <<<SQL
 -- =====================================================================
 -- ADSBOOSTER.NET — COMPREHENSIVE MASTER DATABASE SCHEMA & INITIAL DATA
--- Version: 6.1 (Asynchronous Dual Third-Party Gateway Edition)
---          Bundle.social (organic engine) + Zernio (ads engine)
+-- Version: 6.2 (Asynchronous Zernio Gateway Edition)
+--          Zernio V2 (organic engine + ads engine + calendar + tracking)
 --          + the high-throughput `async_job_queue` processed by
 --          `cron/queue_worker.php`. 100% of external platform traffic
---          routes through the two gateways; no direct platform tokens.
+--          routes through Zernio; no direct platform tokens.
 -- Engine: InnoDB | Charset: utf8mb4 / utf8mb4_general_ci
 -- Compatible with: MySQL 8.0+, MySQL 5.7+, MariaDB 10.3+
 -- Regenerated: 2026-11-13 with corrected reference data:
@@ -179,7 +179,7 @@ $harmonize = [
         ['destination_url',      "`destination_url` VARCHAR(255) NULL"],
     ],
     'scheduled_posts' => [
-        ['bundle_post_id', "`bundle_post_id` VARCHAR(191) NULL"],
+        ['gateway_post_id', "`gateway_post_id` VARCHAR(191) NULL"],
         ['publish_error',  "`publish_error` TEXT NULL"],
         ['media_url',      "`media_url` VARCHAR(255) NULL"],
     ],
@@ -237,8 +237,7 @@ $sqlHarmonize .= <<<'SQL'
 -- gateways in documented simulation mode until real keys are set)
 -- ---------------------------------------------------------------------
 INSERT IGNORE INTO `third_party_gateways` (`provider_key`, `api_key`, `base_url`, `is_active`) VALUES
-('bundle_social', 'YOUR_BUNDLE_SOCIAL_API_KEY', 'https://api.bundle.social',  1),
-('zernio',        'YOUR_ZERNIO_API_KEY',        'https://zernio.com/api/v1', 1);
+('zernio', 'YOUR_ZERNIO_API_KEY', 'https://zernio.com/api/v2', 1);
 
 -- =====================================================================
 -- RE-ENABLE FOREIGN KEY CHECKS & COMMIT

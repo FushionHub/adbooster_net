@@ -332,7 +332,7 @@ require_once __DIR__ . '/includes/header.php';
                 </div>
 
                 <!-- Q4 -->
-                <div class="faq-card-item" data-category="ads" data-keywords="social connect gateway bundle zernio meta tiktok google snapchat handshake signed state">
+                <div class="faq-card-item" data-category="ads" data-keywords="social connect gateway zernio meta tiktok google snapchat handshake signed state">
                     <div class="faq-card-header">
                         <button class="faq-btn collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#faqCol4" aria-expanded="false">
                             <span>
@@ -344,7 +344,7 @@ require_once __DIR__ . '/includes/header.php';
                     </div>
                     <div id="faqCol4" class="accordion-collapse collapse" data-bs-parent="#faqAccordionContainer">
                         <div class="faq-body-content">
-                            Adsbooster routes <strong class="text-info">100% of external traffic through two third-party gateways</strong> — nothing connects directly to platform APIs. In <strong>Social Connect</strong>, organic channels authorize through the <strong>Bundle.social</strong> engine and ad accounts through the <strong>Zernio</strong> Ads Engine with signed, single-use connect states. The gateway holds every platform credential server-side; Conversion/Events delivery runs asynchronously through Zernio with per-destination outcome logging, and no platform access token is ever stored on your Adsbooster account.
+                            Adsbooster routes <strong class="text-info">100% of external traffic through a single third-party gateway</strong> — nothing connects directly to platform APIs. In <strong>Social Connect</strong>, organic channels and ad accounts both authorize through the <strong>Zernio</strong> engine with signed, single-use, journey-bound connect states. The gateway holds every platform credential server-side; Conversion/Events delivery runs asynchronously through Zernio with per-destination outcome logging, and no platform access token is ever stored on your Adsbooster account.
                         </div>
                     </div>
                 </div>

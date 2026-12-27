@@ -38,7 +38,7 @@ function handleListPosts(int $userId, ?int $postId): void
     if ($postId !== null) {
         $post = db()->fetchOne(
             "SELECT id, platform, post_type, caption, media_url, media_type,
-                    scheduled_time, status, bundle_post_id, created_at, updated_at
+                    scheduled_time, status, gateway_post_id, created_at, updated_at
              FROM scheduled_posts
              WHERE id = ? AND user_id = ?",
             [$postId, $userId]
@@ -57,7 +57,7 @@ function handleListPosts(int $userId, ?int $postId): void
     $status = $_GET['status'] ?? null;
 
     $sql = "SELECT id, platform, post_type, caption, media_url, media_type,
-                   scheduled_time, status, bundle_post_id, created_at, updated_at
+                   scheduled_time, status, gateway_post_id, created_at, updated_at
             FROM scheduled_posts
             WHERE user_id = ?";
     $params = [$userId];
@@ -122,15 +122,15 @@ function handleCreatePost(int $userId): void
         $liveRes = SocialPostEngine::publishLive($userId, $platform, trim($body['caption']), $mediaUrl, $mediaType);
         if (!empty($liveRes['success'])) {
             // Asynchronous path (202-style): 201 Created on the local row; the
-            // Bundle.social dispatch happens out-of-band via the queue worker.
+            // Zernio dispatch happens out-of-band via the queue worker.
             jsonResponse(201, [
                 'success'     => true,
                 'status'      => 'queued',
-                'message'     => 'Post queued for immediate dispatch — the Bundle.social worker is broadcasting it now.',
+                'message'     => 'Post queued for immediate dispatch — the Zernio worker is broadcasting it now.',
                 'post_id'     => $liveRes['post_id'] ?? null,
                 'platform'    => $platform,
                 'external_id' => null,
-                'note'        => 'Fetch /api/v1/posts.php?id={post_id} for the confirmed bundle_post_id when the worker reports it.',
+                'note'        => 'Fetch /api/v1/posts.php?id={post_id} for the confirmed gateway_post_id when the worker reports it.',
             ]);
         } else {
             jsonResponse(400, [
@@ -162,15 +162,15 @@ function handleCreatePost(int $userId): void
         jsonResponse(500, ['success' => false, 'error' => $e->getMessage()]);
     }
 
-    $savedPost = db()->fetchOne("SELECT bundle_post_id FROM scheduled_posts WHERE id = ?", [$postId]);
+    $savedPost = db()->fetchOne("SELECT gateway_post_id FROM scheduled_posts WHERE id = ?", [$postId]);
 
     jsonResponse(201, [
         'success'        => true,
-        'message'        => 'Post scheduled — queued for dispatch via the Bundle.social worker at the requested time.',
+        'message'        => 'Post scheduled — queued for dispatch via the Zernio worker at the requested time.',
         'post_id'        => $postId,
         // Always null at scheduling time under the async architecture: the
         // worker records the REAL provider id only from the confirmed answer.
-        'bundle_post_id' => $savedPost['bundle_post_id'] ?? null,
+        'gateway_post_id' => $savedPost['gateway_post_id'] ?? null,
         'scheduled_time' => date('Y-m-d H:i:s', $scheduledTimestamp),
         'platform'       => $platform
     ]);

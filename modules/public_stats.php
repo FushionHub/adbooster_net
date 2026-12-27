@@ -63,8 +63,9 @@ final class PublicStats
               (SELECT COALESCE(SUM(spend),0) FROM campaign_metrics_daily)                    AS spend
         ") ?: [];
 
-        // Supported platforms = directly connected + the two gateway routes
-        // (Bundle.social organic & Zernio ads count as always-available routes).
+        // Supported platforms = directly connected + the gateway routes
+        // (Zernio organic publishing and Zernio paid ads both count as
+        // always-available routes).
         $gatewayRoutes = 2;
         $platforms = max((int)($counts['connected_platforms'] ?? 0), 0) + $gatewayRoutes;
 

@@ -310,19 +310,19 @@ app.listen(3000);
                     <span class="badge bg-main-600 bg-opacity-15 text-main-600 border border-main-600 border-opacity-30 rounded-pill px-2 py-0 font-size-11 fw-bold">Dual Gateway · Live</span>
                 </div>
                 <p class="text-white-50 font-size-14 mb-3" style="color:#cbd5e1 !important;">
-                    Adsbooster routes <strong class="text-white">100% of external platform traffic through two unified gateways</strong>. No direct platform authorization codes are exchanged and <strong class="text-white">no direct platform access tokens are stored</strong>. Organic channels (Facebook, Instagram, TikTok, X, LinkedIn, Pinterest, YouTube, Google Calendar/Business) connect through the <code class="text-accent">Bundle.social</code> API; paid ad accounts (Meta Ads, TikTok Ads, Google Ads &amp; PMax, Snapchat) connect through the <code class="text-accent">Zernio</code> Ads API. Connection journeys start from <code class="text-accent"><?= BASE_URL ?>/social-connect.php</code> (or <code><?= BASE_URL ?>/oauth-callback.php?platform=X</code>, which transparently redirects to the correct gateway).
+                    Adsbooster routes <strong class="text-white">100% of external platform traffic through a single unified gateway</strong>. No direct platform authorization codes are exchanged and <strong class="text-white">no direct platform access tokens are stored</strong>. Organic channels (Facebook, Instagram, TikTok, X, LinkedIn, Pinterest, YouTube, Google Calendar/Business) and paid ad accounts (Meta Ads, TikTok Ads, Google Ads &amp; PMax, Snapchat) both connect through the <code class="text-accent">Zernio</code> API (V2). Connection journeys start from <code class="text-accent"><?= BASE_URL ?>/social-connect.php</code> (or <code><?= BASE_URL ?>/oauth-callback.php?platform=X</code>, which transparently redirects to the correct gateway).
                 </p>
 
                 <!-- Gateway Callback Landing URIs -->
                 <div class="d-flex align-items-center justify-content-between p-3 rounded-3 flex-wrap gap-2 mb-4" style="background:#060910;border:1px solid rgba(255,255,255,0.08);">
                     <div>
                         <div class="text-white-50 font-size-11 fw-bold text-uppercase">Gateway Callback Landing URIs</div>
-                        <code class="text-accent fw-bold font-size-14"><?= BASE_URL ?>/dashboard.php?action=bundle_connected</code>
+                        <code class="text-accent fw-bold font-size-14"><?= BASE_URL ?>/dashboard.php?action=social_connected</code>
                         <span class="text-white-50 font-size-11 mx-2">·</span>
                         <code class="text-accent fw-bold font-size-14"><?= BASE_URL ?>/dashboard.php?action=zernio_connected</code>
                     </div>
-                    <button class="btn btn-outline-light btn-sm rounded-pill font-size-12 px-3" onclick="navigator.clipboard.writeText('<?= BASE_URL ?>/dashboard.php?action=bundle_connected')">
-                        <i class="ph ph-copy me-1"></i> Copy Bundle.social Callback
+                    <button class="btn btn-outline-light btn-sm rounded-pill font-size-12 px-3" onclick="navigator.clipboard.writeText('<?= BASE_URL ?>/dashboard.php?action=social_connected')">
+                        <i class="ph ph-copy me-1"></i> Copy Organic Callback
                     </button>
                 </div>
 
@@ -338,7 +338,7 @@ app.listen(3000);
                             </tr>
                         </thead>
                         <tbody>
-                            <!-- Bundle.social (Organic Engine): Meta / Facebook / Instagram -->
+                            <!-- Organic Engine (Zernio): Meta / Facebook / Instagram -->
                             <tr>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
@@ -347,30 +347,30 @@ app.listen(3000);
                                         </div>
                                         <div>
                                             <div class="text-white fw-bold font-size-13">Meta (Facebook &amp; Instagram) — Organic</div>
-                                            <div class="text-white-50 font-size-11">via Bundle.social Gateway</div>
+                                            <div class="text-white-50 font-size-11">via Zernio Gateway</div>
                                         </div>
                                     </div>
                                 </td>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
-                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ThirdPartyGateway::getBundleConnectUrl($userId, 'facebook')</code>
+                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ThirdPartyGateway::getOrganicConnectUrl($userId, 'facebook')</code>
                                         <button class="btn btn-outline-light btn-sm p-1 px-2 font-size-11" onclick="navigator.clipboard.writeText('<?= BASE_URL ?>/social-connect.php')" title="Copy URI"><i class="ph ph-copy"></i></button>
                                     </div>
-                                    <div class="text-white-50 font-size-11 mt-1">Callback landing: <code><?= BASE_URL ?>/dashboard.php?action=bundle_connected</code></div>
+                                    <div class="text-white-50 font-size-11 mt-1">Callback landing: <code><?= BASE_URL ?>/dashboard.php?action=social_connected</code></div>
                                     <div class="text-white-50 font-size-11 mt-1">Instagram key: <code>instagram</code> · Legacy URI <code><?= BASE_URL ?>/oauth-callback.php?platform=instagram</code> auto-redirects here.</div>
                                 </td>
                                 <td>
                                     <a href="<?= BASE_URL ?>/social-connect.php" class="text-white font-size-12 text-decoration-none hover-underline d-inline-flex align-items-center gap-1">
                                         Channel Connections <i class="ph ph-arrow-square-out font-size-10"></i>
                                     </a>
-                                    <div class="text-white-50 font-size-11">No per-platform developer app required — Bundle.social provisions profiles, tokens &amp; token refresh.</div>
+                                    <div class="text-white-50 font-size-11">No per-platform developer app required — Zernio provisions profiles, tokens &amp; token refresh.</div>
                                 </td>
                                 <td>
-                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">bundle_social · organic_profile — no direct platform tokens stored</span>
+                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">zernio · organic_profile — no direct platform tokens stored</span>
                                 </td>
                             </tr>
 
-                            <!-- TikTok: organic via Bundle.social (ads via Zernio) -->
+                            <!-- TikTok: organic via Zernio (ads via Zernio) -->
                             <tr>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
@@ -379,16 +379,16 @@ app.listen(3000);
                                         </div>
                                         <div>
                                             <div class="text-white fw-bold font-size-13">TikTok for Business</div>
-                                            <div class="text-white-50 font-size-11">Organic publishing · via Bundle.social</div>
+                                            <div class="text-white-50 font-size-11">Organic publishing · via Zernio</div>
                                         </div>
                                     </div>
                                 </td>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
-                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ThirdPartyGateway::getBundleConnectUrl($userId, 'tiktok')</code>
+                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ThirdPartyGateway::getOrganicConnectUrl($userId, 'tiktok')</code>
                                         <button class="btn btn-outline-light btn-sm p-1 px-2 font-size-11" onclick="navigator.clipboard.writeText('<?= BASE_URL ?>/social-connect.php')" title="Copy URI"><i class="ph ph-copy"></i></button>
                                     </div>
-                                    <div class="text-white-50 font-size-11 mt-1">Callback landing: <code><?= BASE_URL ?>/dashboard.php?action=bundle_connected</code></div>
+                                    <div class="text-white-50 font-size-11 mt-1">Callback landing: <code><?= BASE_URL ?>/dashboard.php?action=social_connected</code></div>
                                     <div class="text-white-50 font-size-11 mt-1">TikTok <em>Ads</em> accounts route through the Zernio gateway instead — see Zernio rows below.</div>
                                 </td>
                                 <td>
@@ -398,11 +398,11 @@ app.listen(3000);
                                     <div class="text-white-50 font-size-11">Scheduled organic posts dispatch via <code>createOrganicPost()</code>.</div>
                                 </td>
                                 <td>
-                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">bundle_social · organic_profile</span>
+                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">zernio · organic_profile</span>
                                 </td>
                             </tr>
 
-                            <!-- Twitter / X: organic via Bundle.social -->
+                            <!-- Twitter / X: organic via Zernio -->
                             <tr>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
@@ -411,30 +411,30 @@ app.listen(3000);
                                         </div>
                                         <div>
                                             <div class="text-white fw-bold font-size-13">Twitter / X</div>
-                                            <div class="text-white-50 font-size-11">Organic publishing · via Bundle.social</div>
+                                            <div class="text-white-50 font-size-11">Organic publishing · via Zernio</div>
                                         </div>
                                     </div>
                                 </td>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
-                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ThirdPartyGateway::getBundleConnectUrl($userId, 'twitter')</code>
+                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ThirdPartyGateway::getOrganicConnectUrl($userId, 'twitter')</code>
                                         <button class="btn btn-outline-light btn-sm p-1 px-2 font-size-11" onclick="navigator.clipboard.writeText('<?= BASE_URL ?>/social-connect.php')" title="Copy URI"><i class="ph ph-copy"></i></button>
                                     </div>
-                                    <div class="text-white-50 font-size-11 mt-1">Callback landing: <code><?= BASE_URL ?>/dashboard.php?action=bundle_connected</code></div>
+                                    <div class="text-white-50 font-size-11 mt-1">Callback landing: <code><?= BASE_URL ?>/dashboard.php?action=social_connected</code></div>
                                     <div class="text-white-50 font-size-11 mt-1">Legacy key <code>?platform=x</code> is accepted by the <code>oauth-callback.php</code> shim.</div>
                                 </td>
                                 <td>
                                     <a href="<?= BASE_URL ?>/social-connect.php" target="_blank" class="text-white font-size-12 text-decoration-none hover-underline d-inline-flex align-items-center gap-1">
                                         Channel Connections <i class="ph ph-arrow-square-out font-size-10"></i>
                                     </a>
-                                    <div class="text-white-50 font-size-11">Posts schedule through <code>SocialPostEngine</code> &rarr; Bundle.social.</div>
+                                    <div class="text-white-50 font-size-11">Posts schedule through <code>SocialPostEngine</code> &rarr; Zernio.</div>
                                 </td>
                                 <td>
-                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">bundle_social · organic_profile</span>
+                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">zernio · organic_profile</span>
                                 </td>
                             </tr>
 
-                            <!-- LinkedIn: organic via Bundle.social -->
+                            <!-- LinkedIn: organic via Zernio -->
                             <tr>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
@@ -443,16 +443,16 @@ app.listen(3000);
                                         </div>
                                         <div>
                                             <div class="text-white fw-bold font-size-13">LinkedIn</div>
-                                            <div class="text-white-50 font-size-11">Organic publishing · via Bundle.social</div>
+                                            <div class="text-white-50 font-size-11">Organic publishing · via Zernio</div>
                                         </div>
                                     </div>
                                 </td>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
-                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ThirdPartyGateway::getBundleConnectUrl($userId, 'linkedin')</code>
+                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">ThirdPartyGateway::getOrganicConnectUrl($userId, 'linkedin')</code>
                                         <button class="btn btn-outline-light btn-sm p-1 px-2 font-size-11" onclick="navigator.clipboard.writeText('<?= BASE_URL ?>/social-connect.php')" title="Copy URI"><i class="ph ph-copy"></i></button>
                                     </div>
-                                    <div class="text-white-50 font-size-11 mt-1">Callback landing: <code><?= BASE_URL ?>/dashboard.php?action=bundle_connected</code></div>
+                                    <div class="text-white-50 font-size-11 mt-1">Callback landing: <code><?= BASE_URL ?>/dashboard.php?action=social_connected</code></div>
                                     <div class="text-white-50 font-size-11 mt-1">Pinterest &amp; YouTube follow the same pattern (<code>'pinterest'</code>, <code>'youtube'</code> platform keys).</div>
                                 </td>
                                 <td>
@@ -462,11 +462,11 @@ app.listen(3000);
                                     <div class="text-white-50 font-size-11">Unlimited connected profiles — managed entirely by the gateway.</div>
                                 </td>
                                 <td>
-                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">bundle_social · organic_profile</span>
+                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">zernio · organic_profile</span>
                                 </td>
                             </tr>
 
-                            <!-- Google: Calendar/Business via Bundle.social · Ads via Zernio · Sign-in identity direct -->
+                            <!-- Google: Calendar/Business via Zernio · Ads via Zernio · Sign-in identity direct -->
                             <tr>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
@@ -475,16 +475,16 @@ app.listen(3000);
                                         </div>
                                         <div>
                                             <div class="text-white fw-bold font-size-13">Google Cloud &amp; Ads</div>
-                                            <div class="text-white-50 font-size-11">Calendar/Business · Bundle.social — Ads · Zernio</div>
+                                            <div class="text-white-50 font-size-11">Calendar/Business + Ads · Zernio</div>
                                         </div>
                                     </div>
                                 </td>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
-                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">getBundleConnectUrl($userId, 'google_calendar') / getZernioAdConnectUrl($userId, 'google')</code>
+                                        <code class="text-accent font-size-12" style="background:#060910;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">getOrganicConnectUrl($userId, 'google_calendar') / getZernioAdConnectUrl($userId, 'google')</code>
                                         <button class="btn btn-outline-light btn-sm p-1 px-2 font-size-11" onclick="navigator.clipboard.writeText('<?= BASE_URL ?>/social-connect.php')" title="Copy URI"><i class="ph ph-copy"></i></button>
                                     </div>
-                                    <div class="text-white-50 font-size-11 mt-1">Calendar events sync via <code>createCalendarEvent()</code> / <code>deleteCalendarEvent()</code> (Bundle.social).</div>
+                                    <div class="text-white-50 font-size-11 mt-1">Calendar events sync via <code>createCalendarEvent()</code> / <code>deleteCalendarEvent()</code> (Zernio).</div>
                                     <div class="text-white-50 font-size-11 mt-1">Google Ads campaign launch &amp; PMax config flow through <code>launchPaidCampaign()</code> (Zernio).</div>
                                 </td>
                                 <td>
@@ -494,7 +494,7 @@ app.listen(3000);
                                     <div class="text-white-50 font-size-11">Direct Google OAuth is retained only for "Sign in with Google" identity (<code>users.google_id</code>) via <code>modules/google_auth.php</code>.</div>
                                 </td>
                                 <td>
-                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">bundle_social (calendar/business) · zernio (google_ads)</span>
+                                    <span class="badge bg-secondary font-size-10" style="white-space:normal;line-height:1.4;">zernio (calendar/business + google_ads)</span>
                                 </td>
                             </tr>
 
@@ -535,7 +535,7 @@ app.listen(3000);
 
                 <div class="p-3 rounded-3 mt-3" style="background:rgba(56,189,248,0.05);border:1px solid rgba(56,189,248,0.2);">
                     <span class="text-info fw-bold font-size-13"><i class="ph-bold ph-info me-1"></i> Developer Tip:</span>
-                    <span class="text-white-50 font-size-13">All account connections are initiated from <code><?= BASE_URL ?>/social-connect.php</code> (organic via Bundle.social, ad accounts via Zernio) — no developer-portal app registration is needed on any social platform. The legacy <code><?= BASE_URL ?>/oauth-callback.php?platform=X</code> URI still works as a compatibility shim: it transparently redirects to the correct gateway connect URL. Direct developer-app keys (Meta/TikTok/Snapchat/Twitter/LinkedIn) are deprecated in <code>config/apikeys.php</code>; only <code>BUNDLE_SOCIAL_API_KEY</code> and <code>ZERNIO_API_KEY</code> are consumed. Note: Snapchat is not offered by either gateway — organic channels come from Bundle.social's <code>/api/v1/social-account/connect</code> enum, ad networks from Zernio's <code>/v1/connect/{platform}/ads</code> (facebook, instagram, linkedin, tiktok, twitter, pinterest, googleads, redditads).</span>
+                    <span class="text-white-50 font-size-13">All account connections are initiated from <code><?= BASE_URL ?>/social-connect.php</code> (organic and ad accounts alike via Zernio) — no developer-portal app registration is needed on any social platform. The legacy <code><?= BASE_URL ?>/oauth-callback.php?platform=X</code> URI still works as a compatibility shim: it transparently redirects to the correct gateway connect URL. Direct developer-app keys (Meta/TikTok/Snapchat/Twitter/LinkedIn) are deprecated in <code>config/apikeys.php</code>; only <code>ZERNIO_API_KEY</code> is consumed. Organic channels come from Zernio's <code>POST /v2/connections</code> platform enum, ad networks from Zernio's <code>/v1/connect/{platform}/ads</code> (facebook, instagram, linkedin, tiktok, twitter, pinterest, googleads, redditads).</span>
                 </div>
             </div>
 
@@ -653,9 +653,9 @@ curl -X GET "<?= BASE_URL ?>/api/v1/credits.php" \
                     <span class="method-pill method-get">GET</span>
                     <span class="method-pill method-delete">DELETE</span>
                     <code class="text-white fw-bold font-size-15">/api/v1/posts.php</code>
-                    <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 rounded-pill px-2 py-0 font-size-11 ms-auto">Bundle.social Gateway</span>
+                    <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 rounded-pill px-2 py-0 font-size-11 ms-auto">Zernio Gateway</span>
                 </div>
-                <p class="text-white-50 font-size-13 mb-3">Publish content live across connected channels (Meta, TikTok, Twitter/X, LinkedIn) or queue into the scheduling pipeline via Bundle.social.</p>
+                <p class="text-white-50 font-size-13 mb-3">Publish content live across connected channels (Meta, TikTok, Twitter/X, LinkedIn) or queue into the scheduling pipeline via Zernio.</p>
 
                 <div class="row g-3">
                     <div class="col-md-6">
@@ -675,9 +675,9 @@ curl -X GET "<?= BASE_URL ?>/api/v1/credits.php" \
                         <div class="code-block">
 {
   "success": true,
-  "message": "Post scheduled successfully via Bundle.social.",
+  "message": "Post scheduled successfully via Zernio.",
   "post_id": 85,
-  "bundle_post_id": "bndl_post_b7a0e45b954644fc",
+  "gateway_post_id": "bndl_post_b7a0e45b954644fc",
   "scheduled_time": "<?= date('Y-m-d H:i:s', strtotime('+2 hours')) ?>",
   "platform": "instagram"
 }
@@ -716,7 +716,7 @@ curl -X GET "<?= BASE_URL ?>/api/v1/directory.php?category=Retail&limit=5" \
 {
   "rating": 5,
   "title": "Unmatched ROAS Acceleration",
-  "review_text": "One-click multi-network publishing through the Bundle.social gateway has eliminated creative fatigue for our agency.",
+  "review_text": "One-click multi-network publishing through the Zernio gateway has eliminated creative fatigue for our agency.",
   "user_role": "Performance Agency Owner"
 }
                         </div>
@@ -786,7 +786,7 @@ curl -X GET "<?= BASE_URL ?>/api/v1/directory.php?category=Retail&limit=5" \
                     <span class="badge bg-warning bg-opacity-25 text-warning font-size-10">Session + CSRF</span>
                 </div>
                 <p class="text-white-50 font-size-13 mb-3">
-                    AI content pipeline: Groq writes the caption and <code>publish_now</code> dispatches it live to every connected organic account (Facebook, Instagram, TikTok, Twitter/X, LinkedIn, Pinterest, YouTube) in a single request — all via the Bundle.social gateway. Snapchat and Google Ads are paid-only channels routed through the Zernio Ads engine.
+                    AI content pipeline: Groq writes the caption and <code>publish_now</code> dispatches it live to every connected organic account (Facebook, Instagram, TikTok, Twitter/X, LinkedIn, Pinterest, YouTube) in a single request — all via the Zernio gateway. Snapchat and Google Ads are paid-only channels routed through the Zernio Ads engine.
                 </p>
 
                 <div class="row g-3 mb-3">
@@ -821,7 +821,7 @@ media_type=video
                         <tbody>
                             <tr><td><code>generate_ai</code></td><td><code>ai_prompt</code>, <code>ai_platform</code></td><td>Groq writes a platform-tuned caption (1 credit).</td></tr>
                             
-                            <tr><td><code>publish_now</code></td><td><code>caption</code>, <code>platforms[]</code> (organic channels only), optional <code>existing_media_url</code> + <code>media_type</code> or a <code>media_upload</code> file</td><td><strong>Asynchronous</strong> multi-network dispatch through the Bundle.social Gateway: the request creates scheduled rows + <code>bundle_publish_post</code> queue jobs (<code>AsyncQueue::push()</code>) and returns instantly; <code>cron/queue_worker.php</code> performs the actual dispatch (<code>ThirdPartyGateway::createOrganicPost</code>) with retries. Paid channels (all ad networks) are rejected here — they belong to the Zernio Ads API.</td></tr>
+                            <tr><td><code>publish_now</code></td><td><code>caption</code>, <code>platforms[]</code> (organic channels only), optional <code>existing_media_url</code> + <code>media_type</code> or a <code>media_upload</code> file</td><td><strong>Asynchronous</strong> multi-network dispatch through the Zernio Gateway: the request creates scheduled rows + <code>organic_publish_post</code> queue jobs (<code>AsyncQueue::push()</code>) and returns instantly; <code>cron/queue_worker.php</code> performs the actual dispatch (<code>ThirdPartyGateway::createOrganicPost</code>) with retries. Paid channels (all ad networks) are rejected here — they belong to the Zernio Ads API.</td></tr>
                             <tr><td><code>schedule</code></td><td><code>scheduled_at</code> + same media fields</td><td>Queues into <code>scheduled_posts</code> for the automation worker.</td></tr>
                         </tbody>
                     </table>
@@ -854,7 +854,7 @@ media_type=video
                     <h4 class="text-white fw-bold h6 mb-2">Guide 2 — Publish a post with your own creative</h4>
                     <ol class="text-white-50 font-size-13 ps-3" style="color:#cbd5e1 !important; line-height:1.9;">
                         <li><strong>Host your image or video</strong> on any public URL (or upload it through the Post Composer).</li>
-                        <li><strong>Publish:</strong> <code>POST /api/v1/posts.php</code> with <code>platform</code>, <code>caption</code> and <code>media_url</code>. The job is queued to Bundle.social asynchronously — the post dispatches from the owning user's own Bundle.social team.</li>
+                        <li><strong>Publish:</strong> <code>POST /api/v1/posts.php</code> with <code>platform</code>, <code>caption</code> and <code>media_url</code>. The job is queued to Zernio asynchronously — the post dispatches from the owning user's own Zernio profile.</li>
                         <li><strong>Listen for the result:</strong> register a webhook via <code>GET /webhooks.php?ping=&lt;your https url&gt;</code> and handle <code>post.published</code> — fire-and-remain-informed, no polling loop needed.</li>
                     </ol>
                 </div>
@@ -1039,14 +1039,14 @@ console.log('Zernio Campaign Ref:', campaign.campaign.zernio_campaign_id);
 // 1-Click Pause / Resume synced with Zernio
 await client.campaigns.pause(campaign.campaign_id);
 
-// Schedule organic post across Instagram & TikTok (routed via Bundle.social)
+// Schedule organic post across Instagram & TikTok (routed via Zernio)
 const post = await client.posts.create({
   platform: 'instagram',
   caption: 'Catch our latest collection live on the feed! #SustainableFashion',
   media_url: 'https://example.com/asset.png',
   media_type: 'image'
 });
-console.log('Bundle.social Post Ref:', post.bundle_post_id);
+console.log('Zernio Post Ref:', post.gateway_post_id);
                         </div>
                     </div>
                     <div class="tab-pane fade" id="sdk-py">
@@ -1072,7 +1072,7 @@ class AdsboosterClient:
         return r.json()
 
     def schedule_post(self, payload: dict) -> dict:
-        """Schedule or publish organic post via Bundle.social."""
+        """Schedule or publish organic post via Zernio."""
         r = requests.post(f"{self.base_url}/posts.php", json=payload, headers=self.headers)
         return r.json()
 
@@ -1138,7 +1138,7 @@ $post = $client->schedulePost([
     'caption'  => 'Viral creator hook #fyp',
     'media_url'=> 'https://example.com/reel.mp4'
 ]);
-echo "Bundle Post ID: " . ($post['bundle_post_id'] ?? 'N/A');
+echo "Gateway Post ID: " . ($post['gateway_post_id'] ?? 'N/A');
                         </div>
                     </div>
                     <div class="tab-pane fade" id="sdk-curl">
@@ -1161,7 +1161,7 @@ curl -X PUT "<?= BASE_URL ?>/api/v1/campaigns.php?id=42" \
   -H "Content-Type: application/json" \
   -d '{"status": "paused"}'
 
-# 3. Schedule Organic Post via Bundle.social
+# 3. Schedule Organic Post via Zernio
 curl -X POST "<?= BASE_URL ?>/api/v1/posts.php" \
   -H "X-API-Key: adsb_live_your_api_key" \
   -H "Content-Type: application/json" \

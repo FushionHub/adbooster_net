@@ -101,7 +101,7 @@ try {
     if (!class_exists('AsyncQueue')) {
         require_once __DIR__ . '/../modules/AsyncQueue.php';
     }
-    AsyncQueue::rescheduleSubject('bundle_publish_post', 'post:' . $postId, date('Y-m-d H:i:s', $newTimestamp));
+    AsyncQueue::rescheduleSubject('organic_publish_post', 'post:' . $postId, date('Y-m-d H:i:s', $newTimestamp));
 
     db()->commit();
 } catch (\Throwable $txErr) {

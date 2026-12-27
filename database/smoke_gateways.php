@@ -1,11 +1,11 @@
 <?php
 declare(strict_types=1);
 
-// CLI-only smoke test for the dual gateway integration.
+// CLI-only smoke test for the Zernio gateway integration.
 // Run with the project PHP binary:  database/smoke_gateways.php
 // Verifies, against the real MySQL + gateway configuration:
-//   1. Gateway config resolution for both providers
-//   2. Bundle.social simulation payloads (placeholder key -> simulated: true)
+//   1. Gateway connect-URL resolution (organic + ad journeys)
+//   2. Organic simulation payloads (placeholder key -> simulated: true)
 //   3. Zernio dispatch, status toggle, and metrics payloads
 //   4. Signed, single-use, provider-bound connect-state auth (journey separation)
 
@@ -22,7 +22,7 @@ $pass = 0; $fail = 0;
 // Mode-aware expectations: with placeholder keys every gateway answer is a
 // SIMULATED: sandbox hold; with live real keys the calls hit the real
 // provider APIs — honest attempts/refusals, never fabricated results.
-$sandbox = ThirdPartyGateway::isSandboxMode('bundle_social') && ThirdPartyGateway::isSandboxMode('zernio');
+$sandbox = ThirdPartyGateway::isSandboxMode('zernio');
 echo 'Gateway key mode: ' . ($sandbox ? 'SANDBOX (placeholder keys)' : 'LIVE (real keys)') . "\n";
 
 function check(string $name, bool $ok, string $extra = ''): void
@@ -32,12 +32,14 @@ function check(string $name, bool $ok, string $extra = ''): void
     else     { $fail++; echo "  [FAIL] {$name}" . ($extra !== '' ? " — {$extra}" : '') . "\n"; }
 }
 
-echo "== 1. Gateway config resolution ==\n";
-foreach (['bundle_social', 'zernio'] as $provider) {
+echo "== 1. Gateway connect-URL resolution ==\n";
+// Zernio is the sole provider: the organic journey and the ad-account
+// journey issue DIFFERENT signed states ('zernio_organic' vs 'zernio').
+foreach (['organic (zernio_organic)' => 'organic', 'ads (zernio)' => 'ads'] as $label => $journey) {
+    $provider = $label;
     try {
-        // getGatewayConfig is private; go through a public method instead.
-        $url = $provider === 'bundle_social'
-            ? ThirdPartyGateway::getBundleConnectUrl(1, 'facebook')
+        $url = $journey === 'organic'
+            ? ThirdPartyGateway::getOrganicConnectUrl(1, 'facebook')
             : ThirdPartyGateway::getZernioAdConnectUrl(1, 'meta');
         if (filter_var($url, FILTER_VALIDATE_URL) !== false) {
             check("Resolve gateway URL ({$provider})", true, mb_substr((string)preg_replace('~&state=.*~', '&state=…', $url), 0, 120));
@@ -57,10 +59,10 @@ foreach (['bundle_social', 'zernio'] as $provider) {
     }
 }
 
-echo "== 2. Bundle.social organic payloads ==\n";
+echo "== 2. Organic (Zernio V2) payloads ==\n";
 try {
     $res = ThirdPartyGateway::createOrganicPost([
-        'account_ids'  => ['bndl_facebook_test'],
+        'account_ids'  => ['zern_facebook_test'],
         'caption'      => 'Smoke test post',
         'media_urls'   => [],
         'scheduled_at' => date(DATE_ATOM, time() + 3600),
@@ -76,7 +78,7 @@ try {
 } catch (\Throwable $e) { check('createOrganicPost', false, $e->getMessage()); }
 
 try {
-    $res = ThirdPartyGateway::getOrganicPostAnalytics('bndl_smoke_1');
+    $res = ThirdPartyGateway::getOrganicPostAnalytics('zern_post_smoke_1');
     if ($sandbox) {
         check('getOrganicPostAnalytics simulated flag', (!empty($res['data']['simulated'])));
     } else {
@@ -144,19 +146,19 @@ if ($sandbox) {
 echo "== 4. Signed connect-state auth (journey separation) ==\n";try {
     if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
 
-    // Journey: Bundle.social organic — issue, then consume.
-    $sdkState  = ThirdPartyGateway::issueGatewayState('bundle_social', 1, 'facebook');
-    $validated = ThirdPartyGateway::validateGatewayState($sdkState, 'bundle_social', 1);
+    // Journey: organic ('zernio_organic') — issue, then consume.
+    $sdkState  = ThirdPartyGateway::issueGatewayState('zernio_organic', 1, 'facebook');
+    $validated = ThirdPartyGateway::validateGatewayState($sdkState, 'zernio_organic', 1);
     check('Valid organic state validates', $validated === 'facebook', 'state=' . mb_substr($sdkState, 0, 40) . '…');
 
     // Replay of the same state must be rejected (single-use).
-    $replay = ThirdPartyGateway::validateGatewayState($sdkState, 'bundle_social', 1);
+    $replay = ThirdPartyGateway::validateGatewayState($sdkState, 'zernio_organic', 1);
     check('State replay rejected (single-use)', $replay === null);
 
-    // Cross-provider: a fresh Zernio state cannot be accepted by the organic journey.
+    // Cross-journey: a fresh ad-account state cannot be accepted by the organic journey.
     $zState = ThirdPartyGateway::issueGatewayState('zernio', 1, 'meta');
-    $cross  = ThirdPartyGateway::validateGatewayState($zState, 'bundle_social', 1);
-    check('Zernio state rejected as organic', $cross === null);
+    $cross  = ThirdPartyGateway::validateGatewayState($zState, 'zernio_organic', 1);
+    check('Ad-account state rejected as organic', $cross === null);
     $zValid = ThirdPartyGateway::validateGatewayState($zState, 'zernio', 1);
     check('Zernio state accepted under its own journey', $zValid === 'meta');
 
@@ -165,11 +167,11 @@ echo "== 4. Signed connect-state auth (journey separation) ==\n";try {
     check('Forged state rejected', ThirdPartyGateway::validateGatewayState($forged, 'zernio', 1) === null);
 
     // Wrong user binding.
-    $uState = ThirdPartyGateway::issueGatewayState('bundle_social', 1, 'instagram');
-    check('Foreign user state rejected', ThirdPartyGateway::validateGatewayState($uState, 'bundle_social', 999) === null);
+    $uState = ThirdPartyGateway::issueGatewayState('zernio_organic', 1, 'instagram');
+    check('Foreign user state rejected', ThirdPartyGateway::validateGatewayState($uState, 'zernio_organic', 999) === null);
 } catch (\Throwable $e) { check('Connect-state auth', false, $e->getMessage()); }
 
-echo "== 5. Asynchronous dual-gateway job queue ==\n";
+echo "== 5. Asynchronous gateway job queue ==\n";
 try {
     require_once __DIR__ . '/../modules/AsyncQueue.php';
 
@@ -215,29 +217,29 @@ try {
     }
 
     // 5d. Organic publish path: scheduled row + job; simulated dispatch must
-    //     NEVER fabricate a bundle_post_id or a 'published' status.
+    //     NEVER fabricate a gateway_post_id or a 'published' status.
     require_once __DIR__ . '/../modules/social_post_engine.php';
     $postId = SocialPostEngine::createPost(1, 'facebook', 'Async smoke post', null, 'text', date('Y-m-d H:i:s', time() + 2));
     check('SocialPostEngine::createPost queues async', $postId > 0);
-    $row = db()->fetchOne("SELECT status, bundle_post_id FROM scheduled_posts WHERE id = ?", [$postId]);
-    check('No bundle_post_id until gateway confirms', ($row['status'] ?? '') === 'scheduled' && ($row['bundle_post_id'] ?? null) === null);
+    $row = db()->fetchOne("SELECT status, gateway_post_id FROM scheduled_posts WHERE id = ?", [$postId]);
+    check('No gateway_post_id until gateway confirms', ($row['status'] ?? '') === 'scheduled' && ($row['gateway_post_id'] ?? null) === null);
 
     // Make the job due now (it was scheduled at +2s) so this batch claims it.
-    db()->update('async_job_queue', ['scheduled_at' => date('Y-m-d H:i:s')], "job_type = 'bundle_publish_post' AND subject_key = ?", ['post:' . $postId]);
+    db()->update('async_job_queue', ['scheduled_at' => date('Y-m-d H:i:s')], "job_type = 'organic_publish_post' AND subject_key = ?", ['post:' . $postId]);
 
     AsyncQueue::processBatch(10, static function (string $l): void { echo '      ' . mb_substr($l, 0, 160) . "\n"; });
-    $row = db()->fetchOne("SELECT status, bundle_post_id FROM scheduled_posts WHERE id = ?", [$postId]);
-    $pubJob = db()->fetchOne("SELECT status, error_log FROM async_job_queue WHERE job_type = 'bundle_publish_post' AND subject_key = ?", ['post:' . $postId]);
+    $row = db()->fetchOne("SELECT status, gateway_post_id FROM scheduled_posts WHERE id = ?", [$postId]);
+    $pubJob = db()->fetchOne("SELECT status, error_log FROM async_job_queue WHERE job_type = 'organic_publish_post' AND subject_key = ?", ['post:' . $postId]);
     if ($sandbox) {
-        check('Simulated publish holds honestly', (string)($row['bundle_post_id'] ?? '') === '' && ($pubJob['status'] ?? '') === 'failed', 'row not marked published, no fabricated id');
+        check('Simulated publish holds honestly', (string)($row['gateway_post_id'] ?? '') === '' && ($pubJob['status'] ?? '') === 'failed', 'row not marked published, no fabricated id');
     } else {
-        check('Live publish refused honestly (no fabricated id)', (string)($row['bundle_post_id'] ?? '') === '' && in_array(($pubJob['status'] ?? ''), ['failed', 'pending'], true), 'pubJob=' . (string)($pubJob['status'] ?? '?') . ' err=' . mb_substr((string)($pubJob['error_log'] ?? ''), 0, 60));
+        check('Live publish refused honestly (no fabricated id)', (string)($row['gateway_post_id'] ?? '') === '' && in_array(($pubJob['status'] ?? ''), ['failed', 'pending'], true), 'pubJob=' . (string)($pubJob['status'] ?? '?') . ' err=' . mb_substr((string)($pubJob['error_log'] ?? ''), 0, 60));
     }
 
     // 5e. Cancel flow withdraws a queued job.
     $cancelPostId = SocialPostEngine::createPost(1, 'twitter', 'Cancel-me smoke', null, 'text', date('Y-m-d H:i:s', time() + 600));
     SocialPostEngine::cancelPost($cancelPostId);
-    $cancelled = db()->fetchOne("SELECT status FROM async_job_queue WHERE job_type = 'bundle_publish_post' AND subject_key = ?", ['post:' . $cancelPostId]);
+    $cancelled = db()->fetchOne("SELECT status FROM async_job_queue WHERE job_type = 'organic_publish_post' AND subject_key = ?", ['post:' . $cancelPostId]);
     $row = db()->fetchOne("SELECT status FROM scheduled_posts WHERE id = ?", [$cancelPostId]);
     check('cancelPost withdraws queued job', ($row['status'] ?? '') === 'cancelled' && in_array(($cancelled['status'] ?? ''), ['cancelled', ''], true), "queue status: " . (string)($cancelled['status'] ?? 'none'));
 
@@ -254,37 +256,18 @@ echo "== 6. Comprehensive gateway methods (direct-API purge surface) ==\n";
 try {
     require_once __DIR__ . '/../modules/server_tracking.php';
 
-    // 6a. Bundle.social comment-moderation methods (mode-aware).
-    $cmts = ThirdPartyGateway::getPostComments('bndl_smoke_post');
+    // 6a. Organic verify/accounts methods (mode-aware).
+    $ver = ThirdPartyGateway::verifyOrganicAccount('FACEBOOK');
     if ($sandbox) {
-        check('getPostComments sandbox-flagged', !empty($cmts['data']['simulated']) && isset($cmts['data']['comments']));
+        check('verifyOrganicAccount refuses simulated payload (fail-closed)', empty($ver['success']) && str_contains((string)($ver['error'] ?? ''), 'sandbox'), (string)($ver['error'] ?? ''));
     } else {
-        check('getPostComments live attempt recorded', !empty($cmts['success']) || isset($cmts['status_code']), 'status=' . (string)($cmts['status_code'] ?? '200'));
+        check('verifyOrganicAccount live attempt recorded', is_array($ver), 'success=' . var_export($ver['success'] ?? null, true));
     }
-    $testCommentId = (string)($cmts['data']['comments'][0]['id'] ?? 'bndl_cmt_smoke');
-    $reply = ThirdPartyGateway::replyToComment($testCommentId, 'Check our latest drop!');
+    $accs = ThirdPartyGateway::getOrganicConnectedAccounts();
     if ($sandbox) {
-        check('replyToComment sandbox-flagged', !empty($reply['data']['simulated']) && $reply['success']);
+        check('getOrganicConnectedAccounts sandbox-flagged', !empty($accs['data']['simulated']) && isset($accs['data']['accounts']) && $accs['data']['accounts'] === []);
     } else {
-        check('replyToComment live attempt recorded', !empty($reply['success']) || isset($reply['status_code']), 'status=' . (string)($reply['status_code'] ?? '200'));
-    }
-    $hid = ThirdPartyGateway::moderateComment($testCommentId, 'hide');
-    if ($sandbox) {
-        check('moderateComment (hide) sandbox-flagged', !empty($hid['data']['simulated']) && ($hid['data']['action'] ?? '') === 'hide');
-    } else {
-        check('moderateComment (hide) live attempt recorded', !empty($hid['success']) || isset($hid['status_code']), 'status=' . (string)($hid['status_code'] ?? '200'));
-    }
-    try {
-        ThirdPartyGateway::moderateComment($testCommentId, 'boost');
-        check('moderateComment rejects unknown action', false, 'no exception thrown');
-    } catch (\InvalidArgumentException $iae) {
-        check('moderateComment rejects unknown action', true);
-    }
-    $accs = ThirdPartyGateway::getBundleConnectedAccounts();
-    if ($sandbox) {
-        check('getBundleConnectedAccounts sandbox-flagged', !empty($accs['data']['simulated']) && isset($accs['data']['accounts']));
-    } else {
-        check('getBundleConnectedAccounts live attempt recorded', !empty($accs['success']) || isset($accs['status_code']), 'status=' . (string)($accs['status_code'] ?? '200'));
+        check('getOrganicConnectedAccounts live attempt recorded', !empty($accs['success']) || isset($accs['status_code']), 'status=' . (string)($accs['status_code'] ?? '200'));
     }
 
     // 6b. Zernio comprehensive methods.

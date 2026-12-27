@@ -37,12 +37,13 @@ $specToDb = static function (string $spec): string {
     };
 };
 
-// Organic platform options (Bundle.social)
+// Organic platform options (Zernio organic profiles)
 $platformOptions = ['meta', 'facebook', 'instagram', 'tiktok', 'twitter', 'linkedin'];
 try {
     $connected = db()->fetchAll(
         "SELECT DISTINCT platform_name FROM connected_accounts 
-         WHERE user_id = ? AND gateway_provider = 'bundle_social'", 
+         WHERE user_id = ? AND gateway_provider = 'zernio' AND account_type = 'organic_profile'
+           AND platform_name NOT IN ('google_calendar', 'google_business', 'googlebusiness')", 
         [$userId]
     );
     foreach ($connected as $c) {
@@ -109,9 +110,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ], 'id = ? AND user_id = ?', [$postId, $userId]);
 
                 if ($status === 'cancelled') {
-                    AsyncQueue::cancelSubject('bundle_publish_post', 'post:' . $postId);
+                    AsyncQueue::cancelSubject('organic_publish_post', 'post:' . $postId);
                 } else {
-                    AsyncQueue::rescheduleSubject('bundle_publish_post', 'post:' . $postId, $dbTime);
+                    AsyncQueue::rescheduleSubject('organic_publish_post', 'post:' . $postId, $dbTime);
                 }
                 db()->commit();
 

@@ -14,7 +14,7 @@ declare(strict_types=1);
  *                        Dismissed users get a small floating "Finish setup"
  *                        chip to reopen it.
  *   2. obConnectorModal — the social connector: every platform starts the REAL
- *                        gateway OAuth flow (Bundle.social for organic, Zernio
+ *                        gateway OAuth flow (Zernio for organic publishing and
  *                        for ads), exactly like onboarding.php / social-connect.
  *
  * Both popups are mobile/tablet friendly: fluid width, scrollable body,
@@ -136,13 +136,14 @@ if (!$obSkip && !$obDone && !$obDismissed):
     <div class="ob-conngrid">
       <?php foreach ($obPlatforms as $p):
           $isConn   = in_array($p['id'], $obConnected, true);
-          $connHref = $obBase . '?action=connect_bundle&platform=' . rawurlencode($p['connect']);
+          $connAction = $p['id'] === 'google_ads' ? 'connect_zernio' : 'connect_organic';
+          $connHref = $obBase . '?action=' . $connAction . '&platform=' . rawurlencode($p['connect']);
       ?>
         <a href="<?= e($connHref) ?>" class="ob-plat <?= $isConn ? 'done' : '' ?>">
           <i class="ph-bold <?= $p['icon'] ?>" style="color:<?= $p['color'] ?>"></i>
           <div class="min-w-0 flex-grow-1">
             <b><?= e($p['label']) ?></b>
-            <small><?= $isConn ? 'Connected' : 'Bundle.social OAuth' ?></small>
+            <small><?= $isConn ? 'Connected' : 'Zernio OAuth' ?></small>
           </div>
           <?php if ($isConn): ?>
             <i class="ph-bold ph-check-circle" style="color:#4ade80"></i>

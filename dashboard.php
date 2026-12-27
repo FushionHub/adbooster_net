@@ -6,12 +6,12 @@ require_once __DIR__ . '/modules/rate_sheet.php';
 $userId   = current_user_id();
 $userData = current_user();
 
-// Start Bundle.social connect (server dispatch → OAuth URL redirect). The
+// Start organic connect (server dispatch → OAuth URL redirect). The
 // gateway call is done HERE, not at render time, so the dashboard never
 // makes live upstream calls while painting the page.
-if (isset($_GET['action']) && $_GET['action'] === 'connect_bundle') {
+if (isset($_GET['action']) && $_GET['action'] === 'connect_organic') {
     $platform = strtolower(trim((string)($_GET['platform'] ?? '')));
-    $authUrl  = ThirdPartyGateway::getBundleConnectUrl($userId, $platform);
+    $authUrl  = ThirdPartyGateway::getOrganicConnectUrl($userId, $platform);
     if ($authUrl === '') {
         set_flash('error', 'The organic connection could not start — ' . (ThirdPartyGateway::lastConnectFailure() ?? 'gateway key or connectivity issue') . '. Check the gateway settings and try again.');
         redirect(url('dashboard'));
@@ -35,12 +35,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'connect_zernio') {
 // Gateway OAuth callbacks land here (the connect links default to this page).
 // They are FORWARDED to the Channel Connections hub, which owns the verified
 // persistence flow: the connection is re-checked server-side with the gateway
-// (Bundle social-account/by-type / Zernio accounts list) and the REAL id is
-// stored. This page previously invented ids like 'bndl_facebook_…' and
-// 'act_google_…' from callback query params, marking accounts connected that
-// did not exist — every later publish then failed with "No social accounts
-// selected".
-if (isset($_GET['action']) && in_array($_GET['action'], ['bundle_connected', 'zernio_connected'], true)) {
+// (Zernio GET /v2/accounts) and the REAL id is stored. This page previously
+// invented ids like 'bndl_facebook_…' and 'act_google_…' from callback query
+// params, marking accounts connected that did not exist — every later publish
+// then failed with "No social accounts selected".
+if (isset($_GET['action']) && in_array($_GET['action'], ['social_connected', 'zernio_connected'], true)) {
     $cbKind  = $_GET['action'] === 'zernio_connected' ? 'ad-account' : 'social';
     $cbError = trim((string)($_GET['error'] ?? ''));
     if ($cbError !== '') {
@@ -104,13 +103,14 @@ try {
 } catch (\Throwable $e) {}
 $planName = $planRow['plan_name'] ?? 'Free Tier';
 
-// Gateway-specific account lookups
+// Gateway-specific account lookups (Zernio is the sole gateway: organic
+// profiles and ad accounts are distinguished by account_type).
 $organicAccounts = db()->fetchAll(
-    "SELECT * FROM connected_accounts WHERE user_id = ? AND gateway_provider = 'bundle_social' AND status = 'connected'",
+    "SELECT * FROM connected_accounts WHERE user_id = ? AND gateway_provider = 'zernio' AND account_type = 'organic_profile' AND status = 'connected'",
     [$userId]
 );
 $adAccounts = db()->fetchAll(
-    "SELECT * FROM connected_accounts WHERE user_id = ? AND gateway_provider = 'zernio' AND status = 'connected'",
+    "SELECT * FROM connected_accounts WHERE user_id = ? AND gateway_provider = 'zernio' AND account_type = 'ad_account' AND status = 'connected'",
     [$userId]
 );
 $connectedOrganicPlatforms = array_column($organicAccounts, 'platform_name');
@@ -140,7 +140,7 @@ $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
             <h1 class="page-title" style="margin:0"><?= $timeGreeting ?>, <?= $_appName ?></h1>
             <p class="page-subtitle" style="margin-top:6px">
                 <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase"><?= e($planName) ?></span>
-                <span style="color:var(--fg3)">— campaigns run on Zernio, posts dispatch through your own Bundle.social team</span>
+                <span style="color:var(--fg3)">— campaigns and posts both run through your connected Zernio accounts</span>
             </p>
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:relative">
@@ -287,9 +287,9 @@ if (time() > $promptDismissed) {
     </div>
 </div>
 
-<!-- Third-Party Unified Gateways Hub: Bundle.social (Organic) & Zernio (Paid Ads) -->
+<!-- Third-Party Unified Gateway Hub: Zernio (Organic Publishing + Paid Ads) -->
 <div class="grid-2" style="margin-bottom:28px">
-    <!-- 1. Organic Profiles Gateway (Bundle.social) -->
+    <!-- 1. Organic Profiles Gateway (Zernio) -->
     <div class="card-dark" style="display:flex;flex-direction:column;justify-content:space-between;padding:20px 22px">
         <div>
             <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:8px">
@@ -312,7 +312,7 @@ if (time() > $promptDismissed) {
                 foreach ($organicPlatformList as $opKey => $op):
                     $isConnected = in_array($opKey, $connectedOrganicPlatforms, true);
                 ?>
-                    <a href="<?= e(url('dashboard')) ?>?action=connect_bundle&platform=<?= e($opKey) ?>" class="platform-card <?= $isConnected ? 'selected' : '' ?>" style="flex:0 0 auto;padding:6px 12px;gap:8px;border-radius:99px;font-size:12px" title="<?= $isConnected ? 'Connected' : 'Click to connect via Bundle.social' ?>" <?= $isConnected ? '' : 'onclick="return confirm(\'You will now be taken to the network sign-in page via Bundle.social. Sign in and approve there — you will return here automatically and the connection will be verified. Continue?\')"' ?>>
+                    <a href="<?= e(url('dashboard')) ?>?action=connect_organic&platform=<?= e($opKey) ?>" class="platform-card <?= $isConnected ? 'selected' : '' ?>" style="flex:0 0 auto;padding:6px 12px;gap:8px;border-radius:99px;font-size:12px" title="<?= $isConnected ? 'Connected' : 'Click to connect via Zernio' ?>" <?= $isConnected ? '' : 'onclick="return confirm(\'You will now be taken to the network sign-in page via Zernio. Sign in and approve there — you will return here automatically and the connection will be verified. Continue?\')"' ?>>
                         <i class="ph <?= $op['icon'] ?>" style="font-size:15px;color:<?= $isConnected ? 'var(--accent)' : 'var(--fg3)' ?>"></i>
                         <span><?= $op['label'] ?></span>
                         <span style="width:7px;height:7px;border-radius:50%;background:<?= $isConnected ? 'var(--green)' : 'var(--fg3)' ?>;flex-shrink:0"></span>

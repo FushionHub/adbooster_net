@@ -118,7 +118,7 @@ $remainingThisMin = max(0, 60 - $usedThisMin);
     <div class="page-header" style="margin-bottom:28px">
         <div>
             <h1 class="page-title">Developer Console &amp; Master API Keys</h1>
-            <p class="page-subtitle">Unified programmatic access to launch paid ads via Zernio, publish to connected social networks via Bundle.social, use text-based AI tools, and subscribe to signed webhooks.</p>
+            <p class="page-subtitle">Unified programmatic access to launch paid ads, publish to connected social networks, use text-based AI tools, and subscribe to signed webhooks — all through the Zernio gateway.</p>
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
             <a href="<?= url('developer-docs') ?>" class="btn-outline-dark" style="display:inline-flex;align-items:center;gap:8px;">

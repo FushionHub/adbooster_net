@@ -285,7 +285,7 @@ require_once ROOT_PATH . '/includes/security.php';
 // ============================================================
 require_once ROOT_PATH . '/modules/money.php';
 
-// Auto-check and migrate third-party gateway tables (Bundle.social & Zernio)
+// Auto-check and migrate third-party gateway tables (Zernio)
 function maybe_migrate_gateways(): void
 {
     static $done = false;

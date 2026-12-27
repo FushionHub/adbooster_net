@@ -159,7 +159,7 @@ try {
                     }
                     $jobId = AsyncQueue::push(
                         $userId,
-                        'bundle_publish_post',
+                        'organic_publish_post',
                         ['post_id' => $postId],
                         $now,
                         'post:' . $postId
@@ -167,7 +167,7 @@ try {
                     if ($jobId <= 0) {
                         throw new \RuntimeException('The publish job could not be queued.');
                     }
-                    AsyncQueue::rescheduleSubject('bundle_publish_post', 'post:' . $postId, $now);
+                    AsyncQueue::rescheduleSubject('organic_publish_post', 'post:' . $postId, $now);
                     db()->commit();
                 } catch (\Throwable $e) {
                     if (db()->inTransaction()) {

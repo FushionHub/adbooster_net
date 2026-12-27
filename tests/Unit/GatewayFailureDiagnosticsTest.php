@@ -11,7 +11,7 @@ require_once __DIR__ . '/../../modules/ThirdPartyGateway.php';
  * Unit tests: actionable gateway failure diagnostics.
  *
  * The connect screen used to collapse EVERY failure into one sentence:
- * "Bundle.social team could not be resolved (invalid gateway key or network
+ * "Zernio gateway could not be reached (invalid gateway key or network
  * failure)". That sends the operator to the wrong place — a DNS outage is not
  * a key problem, and an HTTP 401 is not a network problem.
  *
@@ -23,10 +23,10 @@ final class GatewayFailureDiagnosticsTest extends TestCase
 {
     public function testDnsFailureIsNamedAsDns(): void
     {
-        $message = ThirdPartyGateway::describeFailure('bundle_social', [
+        $message = ThirdPartyGateway::describeFailure('zernio', [
             'success'     => false,
             'status_code' => 0,
-            'error'       => 'Could not resolve host: api.bundle.social',
+            'error'       => 'Could not resolve host: api.zernio.com',
             'curl_errno'  => CURLE_COULDNT_RESOLVE_HOST,
         ]);
 
@@ -36,7 +36,7 @@ final class GatewayFailureDiagnosticsTest extends TestCase
 
     public function testTimeoutIsNamedAsTimeout(): void
     {
-        $message = ThirdPartyGateway::describeFailure('bundle_social', [
+        $message = ThirdPartyGateway::describeFailure('zernio', [
             'success'     => false,
             'status_code' => 0,
             'error'       => 'Operation timed out after 45001 milliseconds',
@@ -63,7 +63,7 @@ final class GatewayFailureDiagnosticsTest extends TestCase
 
     public function testTlsFailureIsNamed(): void
     {
-        $message = ThirdPartyGateway::describeFailure('bundle_social', [
+        $message = ThirdPartyGateway::describeFailure('zernio', [
             'success'     => false,
             'status_code' => 0,
             'error'       => 'SSL: certificate subject name does not match',
@@ -76,7 +76,7 @@ final class GatewayFailureDiagnosticsTest extends TestCase
 
     public function testRejectedKeyIsNamed(): void
     {
-        $message = ThirdPartyGateway::describeFailure('bundle_social', [
+        $message = ThirdPartyGateway::describeFailure('zernio', [
             'success'     => false,
             'status_code' => 401,
             'raw'         => '{"error":"Invalid API key"}',
@@ -126,7 +126,7 @@ final class GatewayFailureDiagnosticsTest extends TestCase
 
     public function testRateLimitIsNamed(): void
     {
-        $message = ThirdPartyGateway::describeFailure('bundle_social', [
+        $message = ThirdPartyGateway::describeFailure('zernio', [
             'success'     => false,
             'status_code' => 429,
         ]);
@@ -136,7 +136,7 @@ final class GatewayFailureDiagnosticsTest extends TestCase
 
     public function testProviderOutageIsNamed(): void
     {
-        $message = ThirdPartyGateway::describeFailure('bundle_social', [
+        $message = ThirdPartyGateway::describeFailure('zernio', [
             'success'     => false,
             'status_code' => 503,
         ]);
@@ -147,13 +147,13 @@ final class GatewayFailureDiagnosticsTest extends TestCase
 
     public function testUnknownNetworkErrorStillNamesTheProvider(): void
     {
-        $message = ThirdPartyGateway::describeFailure('bundle_social', [
+        $message = ThirdPartyGateway::describeFailure('zernio', [
             'success'     => false,
             'status_code' => 0,
             'error'       => 'something odd happened',
         ]);
 
-        $this->assertStringContainsString('Bundle.social', $message);
+        $this->assertStringContainsString('Zernio', $message);
         $this->assertStringContainsString('something odd happened', $message);
     }
 }

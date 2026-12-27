@@ -14,8 +14,8 @@ class GoogleAuth
 {
     /**
      * Identity-only scopes. Adsbooster signs users in and reads name/email/avatar;
-     * every calendar / mail / drive / platform capability is routed through the
-     * Bundle.social + Zernio gateways, so no extra Google scopes are requested.
+     * every calendar / mail / drive / platform capability is routed through
+     * the Zernio gateway, so no extra Google scopes are requested.
      */
     private const SCOPES = [
         'https://www.googleapis.com/auth/userinfo.email',
@@ -286,8 +286,7 @@ switch ($action) {
             auth_login($newUser);
 
             // Register the Google Calendar surface via the Zernio gateway on
-            // signup (calendar lives on Zernio — Bundle.social's API has no
-            // calendar surface; gateway-shaped row, no direct tokens stored).
+            // signup (gateway-shaped row, no direct tokens stored).
             try {
                 db()->query(
                     "INSERT INTO connected_accounts

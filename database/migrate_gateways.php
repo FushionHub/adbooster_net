@@ -2,8 +2,14 @@
 declare(strict_types=1);
 
 /**
- * Migration Script: Bundle.social & Zernio Third-Party Gateway Integration
+ * Migration Script: Zernio Third-Party Gateway Integration (fresh installs)
  * Adsbooster.net
+ *
+ * Bundle.social was removed as a provider — Zernio V2 is the sole gateway
+ * for organic publishing, paid ads, calendar and tracking. This script only
+ * bootstraps NEW databases (the bootstrap runs it when
+ * `third_party_gateways` is missing); upgrades of existing databases are
+ * handled by config/schema_guard.php (rename + legacy-row cleanup).
  */
 
 require_once __DIR__ . '/../config/site_setting_and_config.php';
@@ -17,7 +23,7 @@ try {
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `third_party_gateways` (
             `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            `provider_key` ENUM('bundle_social', 'zernio') UNIQUE NOT NULL,
+            `provider_key` VARCHAR(40) UNIQUE NOT NULL,
             `api_key` VARCHAR(255) NOT NULL,
             `base_url` VARCHAR(255) NOT NULL,
             `is_active` TINYINT(1) DEFAULT 1,
@@ -29,7 +35,6 @@ try {
     // Seed default endpoints
     $pdo->exec("
         INSERT INTO `third_party_gateways` (`provider_key`, `api_key`, `base_url`, `is_active`) VALUES
-        ('bundle_social', 'YOUR_BUNDLE_SOCIAL_API_KEY', 'https://api.bundle.social', 1),
         ('zernio', 'YOUR_ZERNIO_API_KEY', 'https://zernio.com/api/v2', 1)
         ON DUPLICATE KEY UPDATE `updated_at` = NOW();
     ");
@@ -45,7 +50,7 @@ try {
         CREATE TABLE `connected_accounts` (
             `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             `user_id` INT NOT NULL,
-            `gateway_provider` ENUM('bundle_social', 'zernio') NOT NULL,
+            `gateway_provider` VARCHAR(40) NOT NULL,
             `account_type` ENUM('organic_profile', 'ad_account') NOT NULL,
             `platform_name` VARCHAR(50) NOT NULL,
             `external_account_id` VARCHAR(191) NOT NULL,
@@ -77,20 +82,18 @@ try {
     // (site_settings seeding) must still run.
     if ($pdo->query("SHOW TABLES LIKE 'scheduled_posts'")->fetch()) {
         $colsPosts = $pdo->query("SHOW COLUMNS FROM `scheduled_posts`")->fetchAll(PDO::FETCH_COLUMN);
-        if (!in_array('bundle_post_id', $colsPosts, true)) {
-            $pdo->exec("ALTER TABLE `scheduled_posts` ADD COLUMN `bundle_post_id` VARCHAR(191) NULL AFTER `status`;");
-            echo " [x] Added `bundle_post_id` to `scheduled_posts`.\n";
+        if (!in_array('gateway_post_id', $colsPosts, true)) {
+            $pdo->exec("ALTER TABLE `scheduled_posts` ADD COLUMN `gateway_post_id` VARCHAR(191) NULL AFTER `status`;");
+            echo " [x] Added `gateway_post_id` to `scheduled_posts`.\n";
         }
     } else {
-        echo " [~] `scheduled_posts` absent — skipped bundle_post_id column check.\n";
+        echo " [~] `scheduled_posts` absent — skipped gateway_post_id column check.\n";
     }
 
-    // 5. Seed site_settings for third-party gateways if missing
+    // 5. Seed site_settings for the gateway if missing
     $settingKeys = [
-        'bundle_social_api_key'  => 'YOUR_BUNDLE_SOCIAL_API_KEY',
-        'bundle_social_base_url' => 'https://api.bundle.social',
-        'zernio_api_key'         => 'YOUR_ZERNIO_API_KEY',
-        'zernio_base_url'        => 'https://zernio.com/api/v2',
+        'zernio_api_key'  => 'YOUR_ZERNIO_API_KEY',
+        'zernio_base_url' => 'https://zernio.com/api/v2',
     ];
     foreach ($settingKeys as $k => $v) {
         $exists = $pdo->query("SELECT 1 FROM `site_settings` WHERE `setting_key` = " . $pdo->quote($k))->fetch();
