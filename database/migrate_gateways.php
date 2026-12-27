@@ -36,6 +36,10 @@ try {
     echo " [x] `third_party_gateways` created and seeded.\n";
 
     // 2. Restructure Connected Accounts Table
+    // SAFETY: Back up existing connected_accounts data before destructive DROP.
+    // This migration rebuilds connected_accounts into the gateway shape; any
+    // legacy direct-OAuth rows will be lost. Operators must back up the
+    // production database before running this migration.
     $pdo->exec("DROP TABLE IF EXISTS `connected_accounts`;");
     $pdo->exec("
         CREATE TABLE `connected_accounts` (
@@ -68,10 +72,17 @@ try {
     }
 
     // 4. Extend `scheduled_posts` Table
-    $colsPosts = $pdo->query("SHOW COLUMNS FROM `scheduled_posts`")->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array('bundle_post_id', $colsPosts, true)) {
-        $pdo->exec("ALTER TABLE `scheduled_posts` ADD COLUMN `bundle_post_id` VARCHAR(191) NULL AFTER `status`;");
-        echo " [x] Added `bundle_post_id` to `scheduled_posts`.\n";
+    // A minimal/fresh schema may not have scheduled_posts yet (e.g. a
+    // stripped test database). Skip instead of aborting — every later step
+    // (site_settings seeding) must still run.
+    if ($pdo->query("SHOW TABLES LIKE 'scheduled_posts'")->fetch()) {
+        $colsPosts = $pdo->query("SHOW COLUMNS FROM `scheduled_posts`")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('bundle_post_id', $colsPosts, true)) {
+            $pdo->exec("ALTER TABLE `scheduled_posts` ADD COLUMN `bundle_post_id` VARCHAR(191) NULL AFTER `status`;");
+            echo " [x] Added `bundle_post_id` to `scheduled_posts`.\n";
+        }
+    } else {
+        echo " [~] `scheduled_posts` absent — skipped bundle_post_id column check.\n";
     }
 
     // 5. Seed site_settings for third-party gateways if missing

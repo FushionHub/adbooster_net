@@ -97,6 +97,10 @@ echo "== 3. Zernio paid-ads payloads ==\n";
 if ($sandbox) {
     try {
         $res = ThirdPartyGateway::launchPaidCampaign([
+        // launchPaidCampaign verifies the Zernio account against THIS
+        // owner's profile (anti-impersonation guard) — a campaign without
+        // an owner is refused before dispatch.
+        'user_id'            => 1,
         'ad_account_id'      => 'zern_act_smoke',
         'platforms'          => ['meta', 'tiktok'],
         'title'              => 'Smoke Campaign',

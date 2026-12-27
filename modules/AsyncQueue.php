@@ -1409,9 +1409,16 @@ class AsyncQueue
         $maxAttempts = (int)$job['max_attempts'];
         $message = mb_substr($e->getMessage(), 0, 900);
 
-        if ($attempts >= $maxAttempts || str_starts_with($message, 'SIMULATED:')) {
-            // Terminal failure (retries exhausted, or a sandbox hold that
-            // only a live key / retryFailed() can clear).
+        if ($attempts >= $maxAttempts
+            || str_starts_with($message, 'SIMULATED:')
+            || self::isPermanentFailure($message)) {
+            // Terminal failure: retries exhausted, a sandbox hold that only a
+            // live key / retryFailed() can clear, or a condition retrying can
+            // never fix (missing/removed connected account, ownership and
+            // payload validation refusals). Permanent failures stay visibly
+            // actionable and remain re-queueable via --retry-failed once the
+            // user reconnects the account — but they must not burn five
+            // pointless backoff cycles first.
             db()->update('async_job_queue', [
                 'status'       => 'failed',
                 'attempts'     => $attempts,
@@ -1433,6 +1440,35 @@ class AsyncQueue
         ], 'id = ?', [$jobId]);
         $log("[Worker] Job #{$jobId} retry scheduled in {$delay}s (attempt {$attempts}/{$maxAttempts}): {$message}");
         return 1;
+    }
+
+    /**
+     * Failures that retrying can never fix (missing/removed connected
+     * account, wrong channel, ownership or payload validation refusals).
+     * They are recorded as terminal `failed` — still re-queueable with
+     * --retry-failed once the user reconnects — instead of burning the
+     * full exponential-backoff budget on an error that will never change.
+     *
+     * Deliberately conservative: transient conditions (network, rate limit,
+     * 5xx, sandbox holds) are NOT listed and keep retrying normally.
+     */
+    private static function isPermanentFailure(string $message): bool
+    {
+        $markers = [
+            'No connected Bundle.social account was found',
+            'is not an organic Bundle.social channel',
+            'is no longer connected to this user',
+            'The stored Zernio account is no longer available',
+            'No verified Zernio account is assigned',
+            'A campaign owner is required',
+            'Invalid scheduled time format.',
+        ];
+        foreach ($markers as $marker) {
+            if ($marker !== '' && str_contains($message, $marker)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function notifyFailure(int $userId, string $jobType, string $message): void
