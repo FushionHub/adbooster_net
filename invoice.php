@@ -33,7 +33,7 @@ $tx = db()->fetchOne(
     "SELECT id, user_id, status, invoice_path, invoice_number FROM transactions WHERE id = ? AND user_id = ?",
     [$txId, $userId]
 );
-if ($tx === null && (($user['role'] ?? '') === 'admin')) {
+if ($tx === null && in_array(($user['role'] ?? ''), ['admin', 'superadmin'], true)) {
     $tx = db()->fetchOne(
         "SELECT id, user_id, status, invoice_path, invoice_number FROM transactions WHERE id = ?",
         [$txId]

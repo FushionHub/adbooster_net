@@ -14,14 +14,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ticketId = (int)($_POST['ticket_id'] ?? 0);
             $message  = trim($_POST['message'] ?? '');
             $attachmentPath = '';
-            if (!empty($_FILES['attachment']['tmp_name'])) {
+            if (!empty($_FILES['attachment']['tmp_name']) && $_FILES['attachment']['error'] === UPLOAD_ERR_OK) {
                 $ext = strtolower(pathinfo($_FILES['attachment']['name'], PATHINFO_EXTENSION));
-                if (in_array($ext, ['jpg','jpeg','png','gif','pdf','zip'])) {
-                    $filename = 'ticket_' . $ticketId . '_' . time() . '.' . $ext;
-                    $uploadDir = __DIR__ . '/../uploads/tickets/';
-                    if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-                    move_uploaded_file($_FILES['attachment']['tmp_name'], $uploadDir . $filename);
-                    $attachmentPath = '/uploads/tickets/' . $filename;
+                $allowedExt = ['jpg','jpeg','png','gif','pdf','zip'];
+                $allowedMime = ['image/jpeg','image/png','image/gif','application/pdf','application/zip','application/x-zip-compressed'];
+                $uploadError = validate_upload($_FILES['attachment'], $allowedExt, $allowedMime, 5 * 1024 * 1024);
+                if ($uploadError !== null) {
+                    set_flash('error', $uploadError);
+                } else {
+                    $stored = store_upload($_FILES['attachment'], 'uploads/tickets', $ext, 'ticket_' . $ticketId . '_' . time());
+                    if ($stored === null) {
+                        set_flash('error', 'Could not store the attachment. Please try again.');
+                    } else {
+                        $attachmentPath = $stored;
+                    }
                 }
             }
             if ($ticketId > 0 && $message !== '') {
@@ -50,7 +56,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     }
-    redirect(BASE_URL . '/admin/tickets.php' . (isset($_POST['ticket_id']) ? '?view=' . $_POST['ticket_id'] : ''));
+    $viewTicketId = (int)($_POST['ticket_id'] ?? 0);
+    redirect(BASE_URL . '/admin/tickets.php' . ($viewTicketId > 0 ? '?view=' . $viewTicketId : ''));
 }
 
 $filterStatus = $_GET['status'] ?? '';

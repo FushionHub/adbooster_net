@@ -8,7 +8,7 @@ require_once __DIR__ . '/../config/site_setting_and_config.php';
 if (!empty($_SESSION['impersonator']['id'])) {
     $adminId = (int)$_SESSION['impersonator']['id'];
     $admin   = db()->fetchOne(
-        "SELECT * FROM users WHERE id = ? AND role = 'admin' AND status = 'active'",
+        "SELECT * FROM users WHERE id = ? AND role IN ('admin', 'superadmin') AND status = 'active'",
         [$adminId]
     );
 

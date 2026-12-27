@@ -48,7 +48,7 @@ $categories = db()->fetchAll(
 );
 
 $currentUserId = is_logged_in() ? current_user_id() : 0;
-$isAdmin = is_logged_in() && (current_user()['role'] ?? '') === 'admin';
+$isAdmin = is_logged_in() && in_array((current_user()['role'] ?? ''), ['admin', 'superadmin'], true);
 $canEdit = is_logged_in() && ($isAdmin || (int)$post['author_id'] === $currentUserId);
 
 $img = !empty($post['featured_image']) ? $post['featured_image'] : 'images/thumbs/blog-page-img1.png';

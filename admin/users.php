@@ -24,7 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('error', 'User not found.');
         } elseif ((int)$target['id'] === (int)current_user_id()) {
             set_flash('error', 'You cannot delete your own admin account.');
-        } elseif ($target['role'] === 'admin') {
+        } elseif (in_array($target['role'], ['admin', 'superadmin'], true)) {
             set_flash('error', 'Admin accounts cannot be deleted from here.');
         } elseif (!hash_equals($target['email'], $confirmEmail)) {
             set_flash('error', 'Confirmation email did not match — deletion cancelled.');

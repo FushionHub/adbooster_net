@@ -93,7 +93,7 @@ $adCredits    = (float)($userData['ad_credits'] ?? 0);
 $aiCredits    = (int)($userData['ai_credits'] ?? 0);
 $referralCode = $userData['referral_code'] ?? '';
 $referralCount = 0;
-try { $referralCount = db()->count('users', 'referred_by = ?', [$referralCode]); } catch (Throwable $e) {}
+try { $referralCount = db()->count('users', 'referred_by = ?', [$referralCode]); } catch (\Throwable $e) {}
 
 $planRow = null;
 try {
@@ -101,7 +101,7 @@ try {
         "SELECT p.name as plan_name, t.created_at as expires_at FROM transactions t JOIN pricing_plans p ON p.id = CAST(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.plan_id')) AS UNSIGNED) WHERE t.user_id = ? AND t.type = 'plan_subscription' AND t.status = 'successful' ORDER BY t.created_at DESC LIMIT 1",
         [$userId]
     );
-} catch (Throwable $e) {}
+} catch (\Throwable $e) {}
 $planName = $planRow['plan_name'] ?? 'Free Tier';
 
 // Gateway-specific account lookups

@@ -30,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Please enter both email and password.';
         } else {
             $admin = db()->fetch(
-                "SELECT * FROM users WHERE email = ? AND role = 'admin'",
+                "SELECT * FROM users WHERE email = ? AND role IN ('admin', 'superadmin')",
                 [$email]
             );
 

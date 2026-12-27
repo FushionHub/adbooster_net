@@ -5,7 +5,7 @@ require_once __DIR__ . '/includes/auth_guard.php';
 
 $userId = current_user_id();
 $user = current_user();
-$isAdmin = ($user['role'] ?? 'user') === 'admin';
+$isAdmin = in_array(($user['role'] ?? 'user'), ['admin', 'superadmin'], true);
 
 // Handle Delete Action
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && csrf_verify()) {

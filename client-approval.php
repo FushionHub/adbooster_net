@@ -9,7 +9,12 @@ if (empty($token)) {
     die("Access token missing or invalid.");
 }
 
-$client = db()->fetch("SELECT * FROM agency_client_accounts WHERE access_token = ?", [$token]);
+// Only an ACTIVE client account may use its portal token — a paused or
+// pending account's magic link must stop working immediately.
+$client = db()->fetch(
+    "SELECT * FROM agency_client_accounts WHERE access_token = ? AND status = 'active'",
+    [$token]
+);
 if (!$client) {
     die("Invalid or expired client portal access token.");
 }
@@ -222,5 +227,6 @@ $primaryColor = $portal['brand_primary_color'] ?? '#c8ff00';
   </footer>
 </div>
 
+<?php require_once __DIR__ . '/includes/cookie_consent.php'; ?>
 </body>
 </html>
