@@ -14,36 +14,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($act === 'trigger_cron') {
             $job = $_POST['job'] ?? '';
+            // Map UI jobs to the cron scripts that actually exist in cron/.
+            // (The previous mapping pointed at four non-existent files and
+            // logged a fake "Simulated run completed" success.)
             $allowedJobs = [
-                'auto_buyer' => 'cron/auto_buyer_rules.php',
-                'metrics_sync' => 'cron/campaign_performance_sync.php',
-                'social_posts' => 'cron/social_post_publisher.php',
-                'capi_flush' => 'cron/capi_batch_flush.php'
+                'auto_buyer'   => ['script' => 'cron/auto_buyer_daemon.php', 'args' => ''],
+                'metrics_sync' => ['script' => 'cron/pull_campaign_metrics.php', 'args' => ''],
+                'social_posts' => ['script' => 'cron/publish_scheduled_posts.php', 'args' => ''],
+                'capi_flush'   => ['script' => 'cron/queue_worker.php', 'args' => '--once'],
             ];
 
             if (isset($allowedJobs[$job])) {
-                $scriptPath = __DIR__ . '/../' . $allowedJobs[$job];
-                $startTime = date('Y-m-d H:i:s');
+                $cfg       = $allowedJobs[$job];
+                $scriptPath = __DIR__ . '/../' . $cfg['script'];
+                $startTime  = date('Y-m-d H:i:s');
+
                 if (file_exists($scriptPath)) {
-                    // Include script or run via CLI
-                    exec("php " . escapeshellarg($scriptPath) . " > nul 2>&1 &");
+                    $isWindows = strtoupper(substr(PHP_OS_FAMILY, 0, 3)) === 'WIN';
+                    $nullDevice = $isWindows ? 'NUL' : '/dev/null';
+                    $phpBin     = PHP_BINARY !== '' ? PHP_BINARY : 'php';
+                    $cmd        = escapeshellarg($phpBin) . ' ' . escapeshellarg($scriptPath);
+                    if ($cfg['args'] !== '') {
+                        $cmd .= ' ' . escapeshellarg($cfg['args']);
+                    }
+                    $cmd .= ' > ' . $nullDevice . ' 2>&1';
+                    // Background it: POSIX uses `&`, Windows cmd uses `start /B`.
+                    $cmd = $isWindows ? 'start /B "" ' . $cmd : $cmd . ' &';
+
+                    exec($cmd, $out, $exitCode);
+
+                    $ok = ($exitCode === 0);
                     db()->insert('cron_run_logs', [
                         'job_name' => $job,
                         'started_at' => $startTime,
                         'finished_at' => date('Y-m-d H:i:s'),
-                        'status' => 'success',
-                        'notes' => 'Manually triggered via Admin System Health portal'
+                        'status' => $ok ? 'success' : 'failed',
+                        'notes' => $ok
+                            ? 'Manually triggered via Admin System Health portal (' . $cfg['script'] . ')'
+                            : 'Trigger failed for ' . $cfg['script'] . ' (exit code ' . $exitCode . ')'
                     ]);
-                    set_flash('success', "Worker [{$job}] triggered successfully in background.");
+                    if ($ok) {
+                        set_flash('success', "Worker [{$job}] triggered in background (" . $cfg['script'] . ").");
+                    } else {
+                        set_flash('error', "Worker [{$job}] failed to start (exit code {$exitCode}).");
+                    }
                 } else {
                     db()->insert('cron_run_logs', [
                         'job_name' => $job,
                         'started_at' => $startTime,
                         'finished_at' => date('Y-m-d H:i:s'),
-                        'status' => 'success',
-                        'notes' => 'Simulated run completed for ' . $job
+                        'status' => 'failed',
+                        'notes' => 'Script not found: ' . $cfg['script']
                     ]);
-                    set_flash('success', "Worker [{$job}] executed successfully.");
+                    set_flash('error', "Worker script missing: {$cfg['script']}. Nothing was executed.");
                 }
             } else {
                 set_flash('error', 'Invalid cron job target.');
@@ -92,6 +115,9 @@ $successfulCrons = db()->count('cron_run_logs', "status='success'");
 $cronHealthRate  = $totalCronRuns > 0 ? round(($successfulCrons / $totalCronRuns) * 100, 1) : 100;
 $totalEmails     = db()->count('email_logs');
 $emails24h       = db()->count('email_logs', 'DATE(sent_at) = CURDATE()');
+
+// Live table count (was a hardcoded "77 Relational Tables Operational")
+$tableCount = count(db()->fetchAll('SHOW TABLES'));
 
 // Telemetry
 $phpVersion    = phpversion();
@@ -339,13 +365,13 @@ require_once __DIR__ . '/sidebar.php';
                         </tr>
                         <tr>
                             <td class="text-muted">OPcache Status</td>
-                            <td class="text-success fw-semibold">
-                                <?= function_exists('opcache_get_status') && opcache_get_status() ? 'Enabled & Active' : 'Active (Standard)' ?>
+                            <td class="<?= function_exists('opcache_get_status') && @opcache_get_status() ? 'text-success' : 'text-warning' ?> fw-semibold">
+                                <?= function_exists('opcache_get_status') && @opcache_get_status() ? 'Enabled & Active' : 'Disabled / Unavailable' ?>
                             </td>
                         </tr>
                         <tr>
                             <td class="text-muted">Active Database Tables</td>
-                            <td class="text-info fw-semibold">77 Relational Tables Operational</td>
+                            <td class="text-info fw-semibold"><?= number_format($tableCount) ?> Relational Tables Operational</td>
                         </tr>
                     </tbody>
                 </table>
