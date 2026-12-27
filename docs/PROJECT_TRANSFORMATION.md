@@ -22,8 +22,8 @@ Last updated: 2026-12-27
 
 - **Zernio is used V1-ONLY today.** `ThirdPartyGateway::ZERNIO_BASE = 'https://zernio.com/api'`, every call auto-prefixed `v1/`. **Zero `/v2/` endpoints are called** (grep-verified).
 - Installed SDK `zernio-dev/zernio-php ^0.1.279` targets **V1** (`Base URL: https://zernio.com/api`, `current version: /v1` in its package description) — exactly the trap writing-block (1).md §3.1 warns about. SDK V2 support verdict: pending research agent (docs claim a v2 namespace exists — verify against installed source).
-- **Bundle.social: 59 files / 98 references** (`BUNDLE_SOCIAL_API_KEY`, `api.bundle.social`, `bundle_social` gateway provider, per-user teams, organic publish path, comment feed, calendar, ads cross-post). Removal is a full workstream (Phase 3).
-- Gateway simulation mode (placeholder keys → `simulated: true` payloads) is fail-closed and covered by `database/smoke_simulated_guards.php` (5/5) and `database/smoke_gateways.php` (43/43).
+- **Bundle.social (removed 2026-12):** was 59 files / 98 references across the organic path, comment feed, calendar and ads cross-post. Removal completed in Phase 3 (commit `b134180`) — see `docs/ZERNIO_INTEGRATION.md` for the architecture decision and migration map.
+- Gateway simulation mode (placeholder keys → `simulated: true` payloads) is fail-closed and covered by `database/smoke_simulated_guards.php` (5/5) and `database/smoke_gateways.php` (40/40).
 
 ### Zernio V2 spec (verified)
 
@@ -35,7 +35,7 @@ Last updated: 2026-12-27
 
 - PHPUnit 11: **224 tests / 633 assertions green** (Unit 153 no-DB, Integration 71 against `adsbooster_test`).
 - `.github/workflows/test.yml`: PHP 8.3 lint-every-file + Unit suite + `node --check` on served JS. Runs on push/PR.
-- Smoke scripts: `database/smoke_gateways.php` (43), `database/smoke_simulated_guards.php` (5).
+- Smoke scripts: `database/smoke_gateways.php` (40), `database/smoke_simulated_guards.php` (5).
 
 ### Content integrity (verified)
 
@@ -65,9 +65,9 @@ Last updated: 2026-12-27
 ## Phase 3 — Architecture & security foundation `[~]`
 
 - [x] §20 error remediation (all statuses in `find-errors.txt` / `docs/REMEDIATION_REPORT.md`).
-- [~] **Zernio V2 unified service layer** — research agents mapping V2 ads / publishing / webhooks+GBP+SDK now.
-- [ ] Migrate every V1 call to V2 (V1 exceptions list documented, only where no V2 equivalent exists).
-- [ ] Remove Bundle.social completely (59 files) — organic publishing moves to Zernio V2 `/v2/posts`; preserve customer data & connected-account rows (`connected_accounts` re-pointed, not deleted).
+- [x] **Zernio V2 unified service layer** — `makeV2Request()`/`awaitV2Job()`/`simulateV2Response()` on the official SDK (`Zernio\\V2\\ZernioV2Client`), organic contracts verified against the 994-path OpenAPI V2 spec (commit `1fa4ea4`).
+- [x] Migrate every V1 call to V2 — **V1-exception list: none** (grep-verified; all runtime traffic is V2). Documented in `docs/ZERNIO_INTEGRATION.md` §3.
+- [x] Remove Bundle.social completely (59 files) — organic publishing moved to Zernio V2 `/v2/posts`; customer data preserved (`connected_accounts` legacy rows kept as history + expired, `bundle_post_id` → `gateway_post_id` rename data-preserving) (commit `b134180`).
 - [ ] Structured logging + health endpoints (status page probes exist; add queue-worker/cron liveness).
 - [ ] Security: secrets scan of git history, HTTP security headers audit, dependency audit in CI.
 
@@ -105,7 +105,7 @@ Last updated: 2026-12-27
 ## Phase 10 — Testing & documentation `[~]`
 - [x] 224-test suite green; CI lint+unit+JS check.
 - [ ] Frontend/browser tests for critical journeys; API tests for V2 services (mocked HTTP); coverage of new features as they land.
-- [ ] Docs: README/install/dev-onboarding; `docs/ZERNIO_INTEGRATION.md`, `docs/AI_AGENT_ARCHITECTURE.md`, `docs/SECURITY_AUDIT.md` (this file is the hub; create only what doesn't exist).
+- [~] Docs: README/install/dev-onboarding updated for the single-gateway architecture; `docs/ZERNIO_INTEGRATION.md` + `docs/SECURITY_AUDIT.md` created. Remaining: `docs/AI_AGENT_ARCHITECTURE.md` (Phase 5).
 
 ## Phase 11 — Database audit `[ ]` (MUST be last)
 - [ ] Full table inventory → migration plan → verified backup → forward migrations tested on a copy → row-count verification → updated export. **Never destructive against live data.**
@@ -117,7 +117,7 @@ Last updated: 2026-12-27
 
 ## Key decisions (documented per §24)
 
-1. **Bundle.social removal is authorized and explicit** — all three prompt files demand Zernio as sole infrastructure (writing-block (1).md rule 7). This supersedes the earlier dual-gateway design recorded in `CLAUDE.md`; `CLAUDE.md` will be updated when the removal lands. Customer data and connected-account rows are preserved and re-pointed, never deleted.
+1. **Bundle.social removal is authorized and explicit** — all three prompt files demand Zernio as sole infrastructure (writing-block (1).md rule 7). This superseded the earlier dual-gateway design; `CLAUDE.md` now records the single-gateway architecture. Customer data and connected-account rows were preserved (legacy rows expired, never deleted). Decision record: `docs/ZERNIO_INTEGRATION.md`.
 2. **V2-first with documented V1 exceptions** — every V1 call must be migrated or listed with a reason (spec has no V2 equivalent yet).
 3. **No comments/DM/inbox automation** — Zernio offers them; the product spec explicitly forbids building them.
 4. **Gemini added as AI provider** alongside existing Groq; no image/video generation reintroduction (project constraint from prior deletion of the UGC engines).

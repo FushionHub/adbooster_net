@@ -5,8 +5,8 @@
 **Run paid ads and organic publishing from one naira-denominated dashboard.**
 
 Launch campaigns on Meta, TikTok and Google through the Zernio ad engine —
-publish to Facebook, Instagram, TikTok, X and LinkedIn through your own
-Bundle.social team — and let the background worker do the waiting.
+publish to Facebook, Instagram, TikTok, X and LinkedIn through the
+Zernio gateway — and let the background worker do the waiting.
 
 [![PHP](https://img.shields.io/badge/PHP-8.3+-777BB4?style=flat-square&logo=php&logoColor=white)](https://php.net)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0%2B%20%7C%20MariaDB-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://mysql.com)
@@ -23,8 +23,8 @@ Bundle.social team — and let the background worker do the waiting.
 | | |
 |---|---|
 | **Launch ads** | Pick the network, budget (₦), audience and creative. Zernio launches it out-of-band and Adsbooster only flips the status when the network confirms. |
-| **Cross-post automatically** | The moment a campaign is live, its creative and copy are posted to your connected social channels on the same networks — through **your own** Bundle.social team. |
-| **Publish organically** | Write once, publish or schedule to every connected profile. Per-user teams mean your accounts never mix with anyone else's. |
+| **Cross-post automatically** | The moment a campaign is live, its creative and copy are posted to your connected social channels on the same networks — through the Zernio gateway. |
+| **Publish organically** | Write once, publish or schedule to every connected profile. Per-user profiles mean your accounts never mix with anyone else's. |
 | **Optimize** | A/B testing with automatic budget moving, AI Media Buyer kill-switch rules (naira thresholds), campaign health checks, and live Zernio status sync (pauses/completions on the network reflect locally, with notifications). |
 | **Track conversions** | Server-side CAPI/TikTok events routed through the gateway — no platform tokens ever stored locally. |
 | **Get paid** | Naira wallet, Paystack + Flutterwave, invoices, referrals with automatic rewards, escrow-backed creator bounties. |
@@ -43,14 +43,13 @@ Bundle.social team — and let the background worker do the waiting.
                     │  claim → backoff → confirm   │
                     └───────┬──────────────┬───────┘
                             │              │
-              ┌─────────────▼──┐        ┌──▼─────────────┐
-              │ Zernio (ads)   │        │ Bundle.social  │
-              │ launch/pause/  │        │ per-user teams,│
-              │ budget/metrics │        │ posts, uploads │
-              │ conversions    │        │ comments       │
-              └───────┬────────┘        └──┬─────────────┘
-                      │  confirmed answers only  │
-                      ▼                          ▼
+              ┌─────────────────────────────────────┐
+              │ Zernio — the sole gateway           │
+              │ ads: launch/pause/budget/metrics ·  │
+              │ organic: posts · uploads · calendar │
+              └───────────────┬─────────────────────┘
+                              │ confirmed answers only
+                              ▼
               local rows update ◄──── simulated payloads refused
 ```
 
@@ -64,7 +63,7 @@ a confirmed, non-simulated answer ever updates your data.
 | Feature | What it does |
 |---|---|
 | Social Connect | OAuth through the gateway — sign in at the network's own site; the connection is verified before it is stored. |
-| Per-user teams | Each user owns a dedicated Bundle.social team (created on first connect). Accounts from older installs are copied over automatically. |
+| Per-user profiles | Each user owns a dedicated Zernio profile (created on first connect). Accounts from older installs are migrated automatically — accounts never mix between users. |
 | Post Creator | Attach your image/video (click or drag, live phone preview), publish now or schedule. |
 | Content Calendar | Month view, drag to reschedule, per-day notes, up to five email reminders per post. |
 | Ad → organic cross-posting | Live campaigns are promoted organically on the channels they target — only after gateway confirmation. |
@@ -157,7 +156,7 @@ adsbooster/
 ├── admin/                   ← the admin suite (users, messaging, plans, health…)
 ├── includes/                ← shared chrome: headers, footers, guards, SEO meta
 ├── modules/                 ← the brain: gateways, queue, engines, payments
-│   ├── ThirdPartyGateway.php    ← the ONLY outbound surface (Zernio + Bundle.social)
+│   ├── ThirdPartyGateway.php    ← the ONLY outbound surface (Zernio only)
 │   ├── AsyncQueue.php           ← claim / backoff / supersede job runner
 │   ├── admin_messaging.php      ← paid/free/single audience email engine
 │   └── …                        ← one file per ability

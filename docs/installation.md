@@ -15,7 +15,7 @@ programming knowledge.
 | **Apache** (Laragon/XAMPP/cPanel provide it) | Serves the website |
 | The project files | Clone or download the repository |
 | PHP extensions `pdo_mysql`, `curl`, `zip`, `mbstring`, `gd` | Standard on Laragon/XAMPP/cPanel; if missing, enable them in `php.ini` |
-| Internet connection | For the connection gateways (Bundle.social & Zernio) |
+| Internet connection | For the Zernio gateway |
 
 ---
 
@@ -62,8 +62,7 @@ icons should turn green.
 
 | Key | Where it comes from | What it unlocks |
 |---|---|---|
-| **Bundle.social key** | Your Bundle.social account | Connecting & posting to Facebook, Instagram, TikTok, X, LinkedIn, Pinterest |
-| **Zernio key** | Your Zernio account | Connecting ad accounts & running paid ads |
+| **Zernio key** | Your Zernio account | Connecting social profiles & ad accounts, organic publishing, paid ads, calendar |
 | **Paystack / Flutterwave keys** | Their dashboards | Real payments |
 | **Groq key** *(optional)* | console.groq.com | Fast AI ad copywriting (text only) |
 | **Groq key** *(optional)* | console.groq.com | Premium AI copywriting |
@@ -205,7 +204,7 @@ If the file never appears: the php path is wrong — test it in Terminal with
 - [ ] Site loads, register + login work
 - [ ] Your account has `role = admin`
 - [ ] Cron job #1 scheduled and the log shows activity
-- [ ] Bundle.social + Zernio keys pasted (Admin → Settings)
+- [ ] Zernio key provisioned (`config/keys.local.php` or environment — gateway keys are not editable from Admin → Settings)
 - [ ] A social network connected on the **Social Connect** page (the connection is
       verified with the gateway before it is stored — if the network sign-in was not
       completed, the platform says so instead of pretending it worked)

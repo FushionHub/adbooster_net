@@ -172,10 +172,9 @@ define('BASE_URL', 'https://adsbooster.net');
 Configure your live API keys in `config/apikeys.php` or via **Admin → Settings** in the dashboard:
 ```php
 return [
-    // Dual Third-Party Unified Gateways
+    // Unified Gateway (Zernio V2 — the sole provider)
     // Base URLs are canonical and forced in modules/ThirdPartyGateway.php —
     // stale DB rows can never point requests at retired endpoints.
-    'bundle_social_api_key'  => 'bndl_live_your_key_here',
     'zernio_api_key'         => 'zrn_live_your_key_here',
 
     // AI Engines (text only — image/video generation was retired 2026-12)
@@ -325,28 +324,28 @@ Adsbooster utilizes Groq's high-speed LPUs for ultra-fast ad copy generation, ca
 3. Enter keys under `'groq_api_key'` / `'nvidia_api_key'` (Admin → Settings or `config/keys.local.php`), or set the `GROQ_API_KEY` / `NVIDIA_API_KEY` environment variables.
 4. If external AI endpoints suffer transient timeouts, a first-party heuristic fallback keeps the session alive.
 
-### Dual Third-Party Integration: Bundle.social API & Zernio API
-Adsbooster routes **100% of external platform traffic exclusively through two unified third-party gateways**, eliminating the need to register and maintain individual direct platform developer applications (direct Meta Graph, TikTok Marketing, Google Ads API, Snapchat Marketing API).
+### Single-Gateway Integration: Zernio V2
+Adsbooster routes **100% of external platform traffic exclusively through one unified third-party gateway** — Zernio — eliminating the need to register and maintain individual direct platform developer applications (direct Meta Graph, TikTok Marketing, Google Ads API, Snapchat Marketing API). Bundle.social was retired as a provider in 2026: organic publishing, ad campaigns, calendar and conversion tracking all run on Zernio. See `docs/ZERNIO_INTEGRATION.md` for the full endpoint map and the V1-exception list.
 
-#### Architectural Division of Responsibility:
-1. **Bundle.social Gateway (`https://api.bundle.social`, all paths `/api/v1/...`, `x-api-key` header) — Organic Engine**:
-   - Manages all multi-account organic publishing (`POST /api/v1/post/` with `{teamId, title, postDate, status, socialAccountTypes, data}`), media upload (`POST /api/v1/upload/from-url`), scheduled post queues, comment moderation (`GET|POST /api/v1/comment/`, `PATCH|DELETE /api/v1/comment/{id}`), and per-post analytics (`GET /api/v1/analytics/post`).
-   - Handles OAuth connection provisioning for 15+ networks: `POST /api/v1/social-account/connect` body `{type, teamId, redirectUrl}` → `{url}`. The Bundle team id is resolved/created server-side via `GET|POST /api/v1/team/`.
-   - Generates authorization URLs via `ThirdPartyGateway::getBundleConnectUrl($userId, $platform)` (dashboard route `dashboard.php?action=connect_bundle&platform=…`).
+#### What the gateway covers:
+1. **Organic engine (`https://api.zernio.com/v2`, Bearer key, official SDK `Zernio\\V2\\ZernioV2Client`)**:
+   - Connection provisioning: `POST /v2/connections` (the browser lands on the returned authorization URL); connected profiles listed via `GET /v2/accounts`; per-user isolation via dedicated Zernio profiles (`POST|GET /v2/profiles`, `externalId = adsbooster_user_{id}`).
+   - Publishing: `POST /v2/posts` (immediate or scheduled), per-post analytics `GET /v2/metrics/posts`, deletion `DELETE /v2/posts/{id}` — all dispatched from the owner's own Zernio profile.
+   - Google Calendar: `POST|DELETE /v2/calendars/events`.
+   - Connect URLs generated via `ThirdPartyGateway::getOrganicConnectUrl($userId, $platform)` (route `dashboard.php?action=connect_organic&platform=…`).
    - **OAuth Landing Callback URL**:
      ```text
-     https://yourdomain.com/dashboard.php?action=bundle_connected
+     https://yourdomain.com/dashboard.php?action=social_connected
      ```
-     (Bundle.social redirects the browser back to `redirectUrl` as-is, or with `?error=` appended.)
-   - Tokens are managed off-server; rows persist in `connected_accounts` with `gateway_provider = 'bundle_social'` and `account_type = 'organic_profile'`.
-   - Calendar note: Bundle.social's API exposes **no calendar surface** — Google Calendar sync is routed through Zernio (below).
+     (Zernio redirects the browser back to `redirectUrl` as-is, or with `?error=` appended.)
+   - Rows persist in `connected_accounts` with `gateway_provider = 'zernio'` and `account_type = 'organic_profile'`. Legacy `bundle_social` rows are preserved as history and marked `expired`.
 
-2. **Zernio Gateway (`https://zernio.com/api/v1`, Bearer auth) — Paid Advertising Engine + Calendar + Conversions**:
-   - Manages multi-network ad campaign creation (`POST /v1/ads/create`, `Idempotency-Key` header), budget allocation (`PUT /v1/ads/campaigns/{id}` body `{budget:{amount,type}}`), 1-click status synchronization (`PUT /v1/ads/campaigns/{id}/status` body `{status, platform}` — both required), real-time ROAS telemetry (`GET /v1/ads/campaigns/{id}/analytics`), and autonomous anti-burn kill switches across Meta, TikTok, Google, LinkedIn, Pinterest, X and Reddit Ads.
-   - Ad-account connect flow (documented, no completion step on your side): ensure profile `POST /v1/profiles {externalId}` (HTTP 409 conflict → `GET /v1/profiles?externalId=…`), then `GET /v1/connect/{platform}/ads?profileId=…&redirect_url=…` → `{authUrl, state}` or `{alreadyConnected: true, accountId, platform}`. Zernio completes OAuth on its own callback and redirects the browser to `redirect_url` as-is.
-   - Connected ad accounts: `GET /v1/ads/accounts`. Campaign detail/delete: `GET|DELETE /v1/ads/campaigns/{id}`.
-   - Server-side conversion delivery (Meta CAPI & TikTok Events through Zernio's unified endpoint): `POST /v1/ads/conversions` via `ThirdPartyGateway::sendConversionEvent()`.
-   - Google Calendar events (`POST|DELETE /v1/calendar/events`) — calendar routing lives here because Bundle.social has no calendar surface; `connected_accounts` rows for `google_calendar` carry `gateway_provider = 'zernio'`.
+2. **Ads engine (same V2 client, `https://api.zernio.com/v2`)**:
+   - Campaign creation: `POST /v2/ad-accounts/{id}/ads` (or `…/messaging-ads` for messaging CTAs) with an `Idempotency-Key` header; Zernio answers HTTP 202 + a job which the gateway awaits (`GET /v2/jobs/{id}`) so callers receive a settled campaign id, never a bare ticket.
+   - Campaign lifecycle: detail `GET /v2/campaigns/{id}`, status/budget writes `PATCH /v2/campaigns/{id}`, delete `DELETE /v2/campaigns/{id}`, telemetry `GET /v2/metrics/campaigns`, targeting suggestions `GET /v2/ad-accounts/{id}/targeting/search`, connected platform ad accounts `GET /v2/ad-accounts` — feeding the anti-burn kill switches across Meta, TikTok, Google, LinkedIn, Pinterest, X and Reddit Ads.
+   - Ad-account connect flow (documented, no completion step on your side): ensure profile `POST /v2/profiles {externalId}` (HTTP 409 conflict → `GET /v2/profiles?externalId=…`), then `POST /v2/connections {platform, profileId, redirectUrl}` → `{authUrl, status}` (or an already-connected answer). Zernio completes OAuth on its own callback and redirects the browser to `redirectUrl` as-is.
+   - Server-side conversion delivery (Meta CAPI & TikTok Events through Zernio's unified endpoint): `POST /v2/tracking/conversions` via `ThirdPartyGateway::sendConversionEvent()` — V2 requires a Zernio SocialAccount id plus its configured destination id.
+   - The deprecated V1 surface (`https://zernio.com/api`, frozen after 2027-03-07) is no longer called at runtime — every dispatch goes through `makeV2Request()`; see `docs/ZERNIO_INTEGRATION.md`.
    - Generates ad account connection URLs via `ThirdPartyGateway::getZernioAdConnectUrl($userId, $network)` (dashboard route `dashboard.php?action=connect_zernio&platform=…`).
    - **OAuth Landing Callback URL**:
      ```text
@@ -355,14 +354,13 @@ Adsbooster routes **100% of external platform traffic exclusively through two un
    - Stores `zernio_campaign_id` and `zernio_ad_account_id` in `ad_campaigns` table.
 
 #### Credential Configuration:
-Add your gateway credentials in `config/apikeys.php` or through the admin interface at `/admin/settings.php`:
+Gateway credentials are provisioned via `config/keys.local.php` or the environment (never committed). They are **not editable** from `/admin/settings.php` — that page shows read-only health only:
 ```php
-'bundle_social_api_key'  => 'bndl_live_your_actual_api_key',
-'zernio_api_key'         => 'zrn_live_your_actual_api_key',
+'zernio_api_key' => 'zrn_live_your_actual_api_key',
 ```
-The base URLs are canonical constants inside `modules/ThirdPartyGateway.php` (`https://api.bundle.social` and `https://zernio.com/api/v1`) and are forced on every request, so stale rows in `third_party_gateways.base_url` can never mis-route traffic.
+The base URLs are canonical constants inside `modules/ThirdPartyGateway.php` (`https://api.zernio.com/v2` for V2, `https://zernio.com/api` for the deprecated V1 surface) and are forced on every request, so stale rows in `third_party_gateways.base_url` can never mis-route traffic.
 
-*Sandbox Resilience*: If gateway keys remain at placeholder defaults (`YOUR_BUNDLE_SOCIAL_API_KEY` / `YOUR_ZERNIO_API_KEY`), the platform automatically activates mock sandbox simulation (`simulated: true` in every payload), allowing local staging, UI testing, and smoke testing without live third-party network accounts. Simulated answers are never persisted as real outcomes — the async queue terminal-fails them with a `SIMULATED:` log prefix and the retry loop re-opens them for live-key runs (`mysql> SELECT … FROM async_job_queue WHERE error_log LIKE 'SIMULATED:%'` shows every held job).
+*Sandbox Resilience*: If the key remains at the placeholder default (`YOUR_ZERNIO_API_KEY`), the platform automatically activates mock sandbox simulation (`simulated: true` in every payload), allowing local staging, UI testing, and smoke testing without live third-party network accounts. Simulated answers are never persisted as real outcomes — the async queue terminal-fails them with a `SIMULATED:` log prefix and the retry loop re-opens them for live-key runs (`mysql> SELECT … FROM async_job_queue WHERE error_log LIKE 'SIMULATED:%'` shows every held job).
 
 
 ### Public REST API v1, Rate Limiting & Webhooks
@@ -410,8 +408,8 @@ After deployment, test the following endpoints to verify all components:
 
 1. **Media upload + preview** — Post Creator or Ad Launcher → click or drag an image/video onto the dropzone → it renders live in the phone preview with the right type badge.
 2. **AI copywriting** — Ad Launcher → *AI Ad Copywriter* with a one-line brief → headline + primary text are filled and the live preview updates.
-3. **Cross-posting** — launch a paid campaign on a connected network → the worker also dispatches the creative organically through the owner's own Bundle.social team (see the campaign targeting_spec `ad_promotion_*` markers).
-4. **Per-user teams** — connect two users separately; each lands in its own Bundle.social team (`Adsbooster – #{userId} …`), never sharing accounts.
+3. **Cross-posting** — launch a paid campaign on a connected network → the worker also dispatches the creative organically through the owner's own Zernio profile (see the campaign targeting_spec `ad_promotion_*` markers).
+4. **Per-user profiles** — connect two users separately; each lands in its own Zernio profile (`adsbooster_user_{id}`), never sharing accounts.
 
 
 ---
@@ -425,7 +423,7 @@ sudo crontab -u www-data -e
 
 Add the following production schedule:
 ```cron
-# 1. Publish due scheduled posts via Bundle.social Gateway (runs every minute)
+# 1. Publish due scheduled posts via Zernio Gateway (runs every minute)
 * * * * * php /var/www/adsbooster/cron/publish_scheduled_posts.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 2. Async queue worker — EXECUTES every queued gateway job: organic post

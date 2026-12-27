@@ -1,6 +1,6 @@
 # Adsbooster.net
 
-> Adsbooster.net is an all-in-one, naira-denominated advertising automation platform for businesses, creators and agencies in Nigeria and beyond. Launch paid campaigns across Meta (Facebook & Instagram), TikTok, Google Ads and Snapchat through the Zernio ad engine; publish organic social posts to every connected profile through your own Bundle.social team; track conversions server-side; and list your business in a verified directory and marketplace — from one dashboard, one API key and one SDK. Timezone: Africa/Lagos. Currency: Nigerian Naira (₦).
+> Adsbooster.net is an all-in-one, naira-denominated advertising automation platform for businesses, creators and agencies in Nigeria and beyond. Launch paid campaigns across Meta (Facebook & Instagram), TikTok, Google Ads and Snapchat through the Zernio ad engine; publish organic social posts to every connected profile through the Zernio gateway; track conversions server-side; and list your business in a verified directory and marketplace — from one dashboard, one API key and one SDK. Timezone: Africa/Lagos. Currency: Nigerian Naira (₦).
 
 ## Docs
 
@@ -18,7 +18,7 @@
 - [A/B Creative Testing](https://adsbooster.net/ab-test): split-test up to four creative variants; the winner is declared and the budget moves automatically.
 - [AI Media Buyer](https://adsbooster.net/ai-media-buyer): naira-threshold budget rules with an automatic kill-switch.
 - [Content Calendar](https://adsbooster.net/calendar): visual scheduling calendar with reminders.
-- [Connect Accounts](https://adsbooster.net/social-connect): link social profiles and ad accounts — each user owns a dedicated Bundle.social team.
+- [Connect Accounts](https://adsbooster.net/social-connect): link social profiles and ad accounts — each user owns a dedicated Zernio profile.
 - [API Settings](https://adsbooster.net/api-settings): developer console — API keys, webhooks, usage.
 
 ## Content & Directory

@@ -58,31 +58,30 @@ confirmed, non-simulated answer ever updates your data.
  └───┬──────────────────────┬─────────────────────┬────────────────────────┘
      ▼                      ▼                     ▼
  ┌───────────────┐  ┌────────────────┐  ┌────────────────────┐
- │ zernio_launch │  │ bundle_publish │  │ bundle_promote_ad  │
+ │ zernio_launch │  │ organic_publish│  │ organic_promote_ad │
  │      _ad      │  │      _post     │  │ (ad → organic)     │
  └───┬──────────┘  └───┬────────────┘  └─────────┬──────────┘
      │                 │                         │
      ▼                 ▼                         ▼
  ┌─────────────────────────────────────────────────────────────────────────┐
  │                 modules/ThirdPartyGateway.php                           │
- │         the ONLY outbound surface — both providers, one chokepoint      │
- └──────┬──────────────────────────────────────────────────┬───────────────┘
-        │                                                  │
-        ▼                                                  ▼
- ┌──────────────────────┐                    ┌────────────────────────────┐
- │ ZERNIO  /api/v2      │                    │ BUNDLE.SOCIAL  /api/v1     │
- │  ads engine          │                    │  organic engine            │
- │  launch/pause/budget │                    │  PER-USER teams (isolated) │
- │  metrics/conversions │                    │  posts·uploads·comments    │
- └──────┬───────────────┘                    └──────┬─────────────────────┘
-        │                                           │
-        │  confirmed answer (HTTP 2xx, no simulated flag)
-        ▼                                           ▼
+ │        the ONLY outbound surface — one provider, one chokepoint         │
+ └────────────────────────┬────────────────────────────────────────────────┘
+                          │
+                          ▼
+ ┌─────────────────────────────────────────────────────────────────────────┐
+ │ ZERNIO  (V2: https://api.zernio.com/v2 — the sole gateway)              │
+ │ ads: launch/pause/budget · metrics · conversions                        │
+ │ organic: posts · uploads · per-user profiles · calendar                 │
+ └────────────────────────┬────────────────────────────────────────────────┘
+                          │
+                          │  confirmed answer (HTTP 2xx, no simulated flag)
+                          ▼
  ┌─────────────────────────────────────────────────────────────────────────┐
  │  LOCAL ROWS UPDATE ONLY NOW:                                            │
  │   ad_campaigns.status='active' · zernio_campaign_id · spec markers      │
- │   scheduled_posts.status='published' · bundle_post_id                   │
- │   + bundle_promote_ad enqueued → creative posted to user's channels     │
+ │   scheduled_posts.status='published' · gateway_post_id                  │
+ │   + organic_promote_ad enqueued → creative posted to user's channels    │
  └─────────────────────────────────────────────────────────────────────────┘
 
  simulated / failed answer  →  job FAILS, local rows untouched, retry w/ backoff
@@ -118,13 +117,13 @@ confirmed, non-simulated answer ever updates your data.
  ┌─────────────────┐     ┌──────────────────────┐  ┌──────────────────────┐
  │ users            │     │ scheduled_posts      │  │ ad_campaigns         │
  │  role: user/     │     │  status→published    │  │  status: pending→    │
- │   team_member/   │     │  bundle_post_id      │  │   active/paused/     │
+ │   team_member/   │     │  gateway_post_id    │  │   active/paused/     │
  │   admin/         │     └──────────┬───────────┘  │   completed/failed   │
  │   superadmin     │                │              │  zernio_campaign_id  │
  │  ad_credits (₦)  │     ┌──────────▼───────────┐  │  targeting_spec (JSON│
  │  ai_credits      │     │ connected_accounts   │  │   commitment/budget) │
- │  plan_id ────────┼──┐  │  per-user teams      │  └──────────┬───────────┘
- │  google_id       │  │  │  (Bundle.social)     │             │
+ │  plan_id ────────┼──┐  │  per-user profiles   │  └──────────┬───────────┘
+ │  google_id       │  │  │  (Zernio profiles)   │             │
  └────────┬─────────┘  │  └──────────────────────┘  ┌──────────▼───────────┐
           │            │                            │ ad_campaign_variants │
  ┌────────▼─────────┐  │  ┌──────────────────────┐  │  A/B: is_winner +    │

@@ -80,7 +80,7 @@ When a paid campaign is confirmed live by the ad gateway, the background worker
 **also publishes it organically**:
 
 1. The campaign's creative and copy are dispatched through the owner's own
-   **Bundle.social team** (each user owns a dedicated team holding all the social
+   **Zernio profile** (each user owns a dedicated profile holding all the social
    accounts he/she connected).
 2. Only channels the campaign actually targets and the user actually connected are
    used — Meta maps to Facebook + Instagram, TikTok to TikTok, Snapchat to Snapchat,

@@ -1343,7 +1343,7 @@ class ThirdPartyGateway
     //    Real API: base https://api.zernio.com/v2 (makeV2Request), Bearer key.
     // =========================================================================
 
-    /** Zernio posting-platform alias → /v1/connect/{platform} segment name. */
+    /** Zernio posting-platform alias → V2 `POST /v2/connections` platform segment name. */
     public static function zernioPlatformSegment(string $network): ?string
     {
         $n = strtolower(trim($network));
@@ -1549,8 +1549,9 @@ class ThirdPartyGateway
     }
 
     /**
-     * Launch a paid campaign via POST /v1/ads/create (legacy single-creative
-     * shape, works on every supported ad platform).
+     * Launch a paid campaign via V2 `POST /v2/ad-accounts/{id}/ads`
+     * (or `…/messaging-ads` for messaging CTAs) — HTTP 202 + job, which is
+     * awaited so the caller receives a settled campaign id, not a ticket.
      *
      * Documented required fields: accountId (Zernio connection id) and
      * adAccountId (platform ad account, e.g. act_…). For Meta the legacy
@@ -1560,7 +1561,7 @@ class ThirdPartyGateway
      * $adPayload keys (legacy contract preserved):
      *  - ad_account_id / zernio_account_id: Zernio connection id (accountId)
      *  - platform_ad_account_id: platform ad account (adAccountId); resolved
-     *    via GET /v1/ads/accounts when omitted
+     *    via GET /v2/ad-accounts when omitted
      *  - platforms: ['facebook'|'instagram'|…] (first entry picks the CTA
      *    platform prefix for status writes)
      *  - title/objective/budget_amount/budget_type/headline/primary_text/
@@ -1607,7 +1608,7 @@ class ThirdPartyGateway
         ];
         // accountId self-heal: locally stored connection ids may be stale or
         // placeholder rows (pre-verification). Resolve a REAL connection id
-        // from GET /v1/accounts, whose items carry `_id`. Prefer a real
+        // from GET /v2/accounts (the provider's own list). Prefer a real
         // account whose platform matches the campaign's platforms.
         $accPlatform = '';
         $accName     = '';
@@ -1923,18 +1924,6 @@ class ThirdPartyGateway
         return self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId), 'DELETE');
     }
 
-    /**
-     * List all connected Zernio ad accounts (real endpoint:
-     * GET /v1/ads/accounts?accountId={connectionId} — verified live: the
-     * connection `accountId` is REQUIRED and the response carries
-     * {accounts: [{id: "act_…", name, currency, selected, …}]}).
-     *
-     * @param string|null $zernioAccountId A Zernio ads connection id. When
-     *        omitted, every `connected_accounts` row routed through Zernio
-     *        (gateway_provider = 'zernio') is queried in turn.
-     * @return array Legacy envelope; data.ad_accounts carries the flattened
-     *         platform ad account list.
-     */
     /**
      * REAL Zernio connected accounts (GET /v2/accounts), normalized to
      * [{id, platform, isActive, name, profile_id}]. The provider's own list

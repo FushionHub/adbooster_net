@@ -13,8 +13,8 @@ Campaigns are created in the dashboard or through the API and dispatched to the 
 
 Supported networks: Meta (Facebook, Instagram), TikTok, Google Ads, LinkedIn, Pinterest, Snapchat. A single campaign may target several networks at once.
 
-### Organic social publishing (Bundle.social)
-Connected social profiles are published through Bundle.social. A post can be published immediately (`publish_now`) or scheduled (`scheduled_posts` + a `bundle_publish_post` job that fires at the scheduled time). Workers retry with exponential backoff, and the user is notified by email on both success and failure.
+### Organic social publishing (Zernio)
+Connected social profiles are published through the Zernio gateway. A post can be published immediately (`publish_now`) or scheduled (`scheduled_posts` + an `organic_publish_post` job that fires at the scheduled time). Workers retry with exponential backoff, and the user is notified by email on both success and failure.
 
 ### Creatives (direct upload)
 Creative media (images and videos) is attached by direct upload in the Post Composer and the Ad Launcher, with a live in-browser preview. The former AI UGC image studio was retired in December 2026; `POST /api/v1/ugc.php` now answers `410 GONE`.
