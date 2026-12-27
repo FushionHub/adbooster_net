@@ -72,7 +72,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') ==
         }
     } catch (\Throwable $e) {
         error_log('Invoice email failed for txn ' . $txId . ': ' . $e->getMessage());
-        set_flash('error', 'Could not email that invoice: ' . $e->getMessage());
+        set_flash('error', 'Could not email that invoice. Open it from the table and download the PDF instead.');
     }
     redirect(url('billing'));
 }

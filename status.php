@@ -250,7 +250,10 @@ $checks[] = probe('rest_api', 'REST API v1', 'Platform', function () {
         $rate = (int)db()->fetchOne("SELECT COUNT(*) AS c FROM api_rate_limits")['c'];
         return [true, "bootstrap OK · {$keys} API key(s) · rate-limiter active ({$rate} hits)"];
     } catch (\Throwable $e) {
-        return [false, 'API tables unreachable: ' . $e->getMessage()];
+        // Public status page: log the driver text, never render it —
+        // SQLSTATE/schema details are internal information.
+        error_log('status probe api: ' . $e->getMessage());
+        return [false, 'API tables unreachable (details in server log)'];
     }
 });
 
@@ -264,7 +267,8 @@ $checks[] = probe('webhooks', 'Webhooks engine', 'Platform', function () {
         $active = (int)($rows['active'] ?? 0);
         return [true, "{$active} active / {$total} registered webhook endpoint(s)"];
     } catch (\Throwable $e) {
-        return [false, 'webhooks table unreachable: ' . $e->getMessage()];
+        error_log('status probe webhooks: ' . $e->getMessage());
+        return [false, 'webhooks table unreachable (details in server log)'];
     }
 });
 

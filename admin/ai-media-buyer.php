@@ -34,8 +34,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $executed = AutoBuyerEngine::evaluateAllRules();
                 $actions = is_array($executed) ? count($executed) : 0;
                 set_flash('success', "AI Media Buyer cycle completed. Executed {$actions} optimization action(s).");
-            } catch (Throwable $e) {
-                set_flash('error', 'Optimization cycle error: ' . $e->getMessage());
+            } catch (\Throwable $e) {
+                error_log('AI media buyer cycle failed: ' . $e->getMessage());
+                set_flash('error', 'Optimization cycle failed. Check the worker logs and try again.');
             }
         }
     }

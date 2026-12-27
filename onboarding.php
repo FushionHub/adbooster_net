@@ -95,7 +95,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
         );
         set_flash('success', "{$name} was successfully connected via Bundle.social!");
     } catch (\Throwable $e) {
-        set_flash('error', "Could not link account: " . $e->getMessage());
+        error_log('onboarding organic link failed: ' . $e->getMessage());
+        set_flash('error', 'Could not link account. Please try again from Channel Connections.');
     }
     redirect(url('onboarding', ['step' => 1]));
 }
@@ -143,7 +144,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'zernio_connected') {
         );
         set_flash('success', "{$name} was successfully connected via Zernio Ad Gateway!");
     } catch (\Throwable $e) {
-        set_flash('error', "Could not link ad account: " . $e->getMessage());
+        error_log('onboarding ad-account link failed: ' . $e->getMessage());
+        set_flash('error', 'Could not link ad account. Please try again from Ad Accounts.');
     }
     redirect(url('onboarding', ['step' => 1]));
 }

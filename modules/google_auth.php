@@ -202,7 +202,7 @@ switch ($action) {
             $userInfo = GoogleAuth::getUserInfo((string)$tokens['access_token']);
         } catch (\Throwable $e) {
             error_log('google_auth callback: ' . $e->getMessage());
-            set_flash('error', 'Google sign-in failed: ' . $e->getMessage());
+            set_flash('error', 'Google sign-in failed. Please try again or use your email and password.');
             redirect(BASE_URL . '/login.php');
         }
 

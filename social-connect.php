@@ -123,7 +123,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'bundle_connected') {
         }
         set_flash('success', "Organic social profile ({$name}) connected successfully via Bundle.social!");
     } catch (\Throwable $e) {
-        set_flash('error', "Could not link account: " . $e->getMessage());
+        error_log('social-connect organic link failed: ' . $e->getMessage());
+        set_flash('error', 'Could not link account. Please try again from Channel Connections.');
     }
     redirect(url('social-connect'));
 }
@@ -195,7 +196,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'zernio_connected') {
             ? "Google Business Profile ({$name}) connected successfully via Zernio!"
             : "Ad Manager account ({$name}) connected successfully via Zernio!");
     } catch (\Throwable $e) {
-        set_flash('error', "Could not link ad account: " . $e->getMessage());
+        error_log('social-connect ad-account link failed: ' . $e->getMessage());
+        set_flash('error', 'Could not link ad account. Please try again from Ad Accounts.');
     }
     redirect(url('social-connect'));
 }

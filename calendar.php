@@ -28,13 +28,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $mediaUrl = null;
             if (!empty($_FILES['media_upload']['tmp_name']) && $_FILES['media_upload']['error'] === UPLOAD_ERR_OK) {
                 $ext = strtolower(pathinfo($_FILES['media_upload']['name'], PATHINFO_EXTENSION));
-                $allowed = ['jpg','jpeg','png','gif','webp','mp4','mov','pdf'];
-                if (in_array($ext, $allowed)) {
-                    $uploadDir = ROOT_PATH . '/uploads/posts/' . date('Y/m');
-                    if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-                    $filename = bin2hex(random_bytes(12)) . '.' . $ext;
-                    move_uploaded_file($_FILES['media_upload']['tmp_name'], $uploadDir . '/' . $filename);
-                    $mediaUrl = 'uploads/posts/' . date('Y/m') . '/' . $filename;
+                $allowedExt = ['jpg','jpeg','png','gif','webp','mp4','mov','pdf'];
+                $allowedMime = ['image/jpeg','image/png','image/gif','image/webp','video/mp4','video/quicktime','application/pdf'];
+                $uploadError = validate_upload($_FILES['media_upload'], $allowedExt, $allowedMime, 50 * 1024 * 1024);
+                if ($uploadError !== null) {
+                    $message = '<div class="cal-alert bad">' . htmlspecialchars($uploadError) . '</div>';
+                } else {
+                    $stored = store_upload($_FILES['media_upload'], 'uploads/posts/' . date('Y/m'), $ext);
+                    if ($stored === null) {
+                        $message = '<div class="cal-alert bad">Could not store the upload. Please try again.</div>';
+                    } else {
+                        $mediaUrl = $stored;
+                    }
                 }
             }
 

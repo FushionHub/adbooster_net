@@ -52,15 +52,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $imagePath = null;
         if (!empty($_FILES['image']['tmp_name']) && $_FILES['image']['error'] === UPLOAD_ERR_OK) {
             $ext = strtolower(pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION));
-            $allowed = ['jpg','jpeg','png','webp','gif'];
-            if (!in_array($ext, $allowed, true)) {
-                $errors[] = 'Invalid image format. Supported formats: JPG, PNG, WebP, GIF.';
+            $allowedExt = ['jpg','jpeg','png','webp','gif'];
+            $allowedMime = ['image/jpeg','image/png','image/webp','image/gif'];
+            $uploadError = validate_upload($_FILES['image'], $allowedExt, $allowedMime, 5 * 1024 * 1024);
+            if ($uploadError !== null) {
+                $errors[] = $uploadError;
             } else {
-                $uploadDir = ROOT_PATH . '/uploads/marketplace/' . date('Y/m');
-                if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-                $fname = bin2hex(random_bytes(10)) . '.' . $ext;
-                move_uploaded_file($_FILES['image']['tmp_name'], $uploadDir . '/' . $fname);
-                $imagePath = 'uploads/marketplace/' . date('Y/m') . '/' . $fname;
+                $stored = store_upload($_FILES['image'], 'uploads/marketplace/' . date('Y/m'), $ext);
+                if ($stored === null) {
+                    $errors[] = 'Could not store the image. Please try again.';
+                } else {
+                    $imagePath = $stored;
+                }
             }
         }
 
@@ -127,7 +130,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             } catch (\Throwable $e) {
                 db()->query("ROLLBACK");
-                $errors[] = 'Failed to publish listing: ' . $e->getMessage();
+                // Log the real cause server-side; never echo SQL/driver text
+                // back to the browser (schema names, constraints, credentials
+                // patterns are internal details).
+                error_log('create-listing failed: ' . $e->getMessage());
+                $errors[] = 'Failed to publish listing. Please try again in a moment.';
             }
         }
     }

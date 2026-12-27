@@ -41,6 +41,7 @@ if ($method !== 'GET') {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../modules/public_stats.php';
 
 const PUBLIC_ANALYTICS_RATE_LIMIT = 30;
@@ -56,9 +57,10 @@ function paJson(int $code, array $payload): void
 // ── IP-keyed sliding-window rate limit (shared api_rate_limits table,
 //    key_id = 0 so anonymous traffic never collides with API-key traffic).
 try {
-    $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
-    $ip = trim(explode(',', (string)$ip)[0]) ?: ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
-    $ip = substr((string)$ip, 0, 45);
+    // client_ip() only honours X-Forwarded-For when REMOTE_ADDR is a
+    // private proxy hop, so a client cannot spoof its rate-limit key by
+    // sending a forged header (the old code trusted XFF unconditionally).
+    $ip = substr(client_ip(), 0, 45);
 
     $windowMinute = (int)floor(time() / 60);
     db()->query(

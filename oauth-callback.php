@@ -76,7 +76,7 @@ try {
     }
 } catch (\Throwable $e) {
     error_log('oauth-callback shim: ' . $e->getMessage());
-    set_flash('error', 'Gateway connection is temporarily unavailable: ' . $e->getMessage());
+    set_flash('error', 'Gateway connection is temporarily unavailable. Please try again from Channel Connections.');
 }
 
 redirect($hubUrl);

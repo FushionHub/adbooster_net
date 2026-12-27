@@ -37,7 +37,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             [$storeId, $imported, $syncMsg] = EcommerceSyncEngine::connectAndSyncStore($userId, $sType, $sName, $sUrl);
             set_flash('success', $syncMsg);
-        } catch (Throwable $e) {
+        } catch (\Throwable $e) {
             error_log('ecommerce sync failed: ' . $e->getMessage());
             set_flash('error', 'Store connected but product scraping failed. Check your Firecrawl API key in Settings, or try again.');
         }
@@ -49,8 +49,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             $latestPack = EcommerceSyncEngine::generateAutoPack($userId, $prodId);
             set_flash('success', "1-Click Campaign Auto-Pack generated for {$latestPack['product']['product_title']}!");
-        } catch (Exception $e) {
-            set_flash('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            error_log('ecommerce sync failed: ' . $e->getMessage());
+            set_flash('error', 'Could not generate the campaign pack. Please try again.');
         }
     }
 }

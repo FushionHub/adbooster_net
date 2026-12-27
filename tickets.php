@@ -70,7 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $mime = finfo_file($finfo, $file['tmp_name']);
                 finfo_close($finfo);
 
-                if ($file['size'] <= 55 * 1024 * 1024 && in_array($ext, $allowedExts, true) && in_array($mime, $allowedMimes, true)) {
+                if ($file['size'] <= 15 * 1024 * 1024 && in_array($ext, $allowedExts, true) && in_array($mime, $allowedMimes, true)) {
                     $uploadDir = __DIR__ . '/uploads/tickets';
                     if (!is_dir($uploadDir)) {
                         mkdir($uploadDir, 0755, true);
@@ -80,7 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $attachment = '/uploads/tickets/' . $filename;
                     }
                 } else {
-                    $errors[] = 'Attachment must be a valid image, PDF, TXT or ZIP under 55MB.';
+                    $errors[] = 'Attachment must be a valid image, PDF, TXT or ZIP under 15MB.';
                 }
             }
 

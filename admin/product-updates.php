@@ -32,7 +32,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_verify()) {
             set_flash('success', 'Feedback updated.');
         }
     } catch (\Throwable $e) {
-        set_flash('error', $e->getMessage());
+        error_log('product-updates status update failed: ' . $e->getMessage());
+        set_flash('error', 'Could not update the feedback entry. Please try again.');
     }
     redirect(url('admin/product-updates'));
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
