@@ -1,0 +1,130 @@
+# AdBooster — Project Transformation Checklist & Technical Audit
+
+Master checklist for the transformation specified in `prompts-md/writing-block.md`,
+`prompts-md/writing-block (1).md`, and `prompts-md/writing-block (2).md`.
+Updated as each phase completes. Status legend: `[ ]` not started · `[~]` in progress · `[x]` done & verified · `[!]` blocked (reason recorded).
+
+Last updated: 2026-12-27
+
+---
+
+## Phase 1 — Complete project discovery `[x]`
+
+### Architecture (verified)
+
+- Framework-free PHP 8.3 monolith, server-rendered pages, MySQL, vanilla JS/CSS.
+- Bootstrap: `config/site_setting_and_config.php` (URL/session/DB/keys/security/CSRF/settings).
+- Layouts: `includes/header.php` + `footer.php` (public), `includes/app_header.php` + `app_footer.php` (authenticated), `includes/admin_guard.php` + `admin/sidebar.php` (admin).
+- Async boundary: request handlers persist local rows and `AsyncQueue::push()`; `cron/queue_worker.php` is the ONLY synchronous gateway caller.
+- ~69k PHP LOC (vendor/uploads excluded). Largest files: `ThirdPartyGateway.php` 2361, `app_header.php` 1842, `AsyncQueue.php` 1525, `p2p-chat.php` 1465, `index.php` 1423, `developer-docs.php` 1182, `site_setting_and_config.php` 1098, `payments.php` 1026, `create-ad.php` 1018.
+
+### Integration state (verified 2026-12-27)
+
+- **Zernio is used V1-ONLY today.** `ThirdPartyGateway::ZERNIO_BASE = 'https://zernio.com/api'`, every call auto-prefixed `v1/`. **Zero `/v2/` endpoints are called** (grep-verified).
+- Installed SDK `zernio-dev/zernio-php ^0.1.279` targets **V1** (`Base URL: https://zernio.com/api`, `current version: /v1` in its package description) — exactly the trap writing-block (1).md §3.1 warns about. SDK V2 support verdict: pending research agent (docs claim a v2 namespace exists — verify against installed source).
+- **Bundle.social: 59 files / 98 references** (`BUNDLE_SOCIAL_API_KEY`, `api.bundle.social`, `bundle_social` gateway provider, per-user teams, organic publish path, comment feed, calendar, ads cross-post). Removal is a full workstream (Phase 3).
+- Gateway simulation mode (placeholder keys → `simulated: true` payloads) is fail-closed and covered by `database/smoke_simulated_guards.php` (5/5) and `database/smoke_gateways.php` (43/43).
+
+### Zernio V2 spec (verified)
+
+- OpenAPI 3.1 spec downloaded: `/tmp/opencode/openapi-v2.json`, **994 paths / 45 tags** (Ads 360 ops, Tracking 88, Metrics 49, Posts 20, Connections 34, Google Business 22, Webhooks 10, …).
+- Docs live at `docs.zernio.com` (llms.txt index; every page addable as `.md`). V1 supported until 2027-03-07, no new features.
+- V2 conventions to implement: `id` not `_id`, cursor pagination (`pagination.nextCursor`/`hasMore`), single-resource responses, one error envelope (`error.code/message/retryable/requestId`), `Idempotency-Key` on writes, HTTP 202 + job polling, `GET /v2/operations?q=` search.
+
+### Tests & CI (verified)
+
+- PHPUnit 11: **224 tests / 633 assertions green** (Unit 153 no-DB, Integration 71 against `adsbooster_test`).
+- `.github/workflows/test.yml`: PHP 8.3 lint-every-file + Unit suite + `node --check` on served JS. Runs on push/PR.
+- Smoke scripts: `database/smoke_gateways.php` (43), `database/smoke_simulated_guards.php` (5).
+
+### Content integrity (verified)
+
+- `index.php` testimonials are DB-gated (`site_reviews` approved rows only) — no fabricated quotes.
+- Prior remediation removed synthetic account resolver, GET-seeded bounties, fake activity notifications (findings in `find-errors.txt`).
+
+### Legal pages (verified)
+
+- Present: `terms.php`, `privacy.php`, `cookie-policy.php`, `refund-policy.php`, `privacy-center.php`.
+- Missing per spec: Terms of Use (separate), Acceptable Use Policy, Company Policy, Open Source Policy, Donation/Contribution Policy, DPA, Advertising & Platform Usage Policy. No table of contents / document design yet.
+
+### Security posture (verified this session)
+
+- Prior remediation (§20 of writing-block (2).md) complete: 17 findings + residuals + gaps verified, 8 new findings (N-025…N-032) fixed, incl. admin 2FA redirect loop, TOTP-secret QR leak, raw-exception disclosure, CSRF on notification endpoint.
+- Live DB exports `livedbsqlfile.sql` / `database/dbfile.sql` git-ignored (never commit to public repo); `database/dbfile.sql` is already public in upstream history — **owner action required: purge history + rotate credentials** (documented, not executed — history rewrite needs explicit authorization).
+
+---
+
+## Phase 2 — Environment & engineering tools `[x]`
+
+- [x] `.env.example` with placeholders only (committed).
+- [x] Skills already installed and loaded: `frontend-ui-engineering`, `ui-ux-pro-max`, `web-design-guidelines` (+ backend/security/testing skills available). No re-installation performed (per instruction).
+- [x] Local test DB pipeline: env-aware `tests/make-test-db.php`, isolated mysqld on :3307.
+- [x] Composer deps: phpmailer, zernio-dev/zernio-php, phpunit.
+- [ ] Docker Compose for reproducible local dev (deferred — needs decision; see "Decisions").
+
+## Phase 3 — Architecture & security foundation `[~]`
+
+- [x] §20 error remediation (all statuses in `find-errors.txt` / `docs/REMEDIATION_REPORT.md`).
+- [~] **Zernio V2 unified service layer** — research agents mapping V2 ads / publishing / webhooks+GBP+SDK now.
+- [ ] Migrate every V1 call to V2 (V1 exceptions list documented, only where no V2 equivalent exists).
+- [ ] Remove Bundle.social completely (59 files) — organic publishing moves to Zernio V2 `/v2/posts`; preserve customer data & connected-account rows (`connected_accounts` re-pointed, not deleted).
+- [ ] Structured logging + health endpoints (status page probes exist; add queue-worker/cron liveness).
+- [ ] Security: secrets scan of git history, HTTP security headers audit, dependency audit in CI.
+
+## Phase 4 — Zernio product functionality `[ ]`
+- [ ] Social account connections (V2), publishing, scheduling, editing, publishing history (external posts), media uploads.
+- [ ] Advertising: campaigns, budgets, status, analytics through V2; Meta destinations (Website / WhatsApp / Messenger / IG Direct / Lead Forms); Microsoft Ads; network matrix per docs (no fake capabilities — unavailable networks show honest "unavailable" state).
+- [ ] Conversions API + server-side tracking (tracking sites/tags, event delivery, dashboard).
+- [ ] Google Business Profile (connect, posts, listing, reviews, location analytics).
+- [ ] WhatsApp CTWA attribution (ctwa_clid capture, idempotent conversion forwarding).
+
+## Phase 5 — AI agent system `[ ]`
+- [ ] Provider abstraction: Groq (existing), Gemini (add — spec names Groq+Gemini), NVIDIA NIM retained as fallback; configurable model selection.
+- [ ] Tool-calling agent: `get_connected_accounts`, `create_post`, `schedule_post`, `get_campaigns`, `pause_campaign`, `get_campaign_analytics`, `generate_report`, … with input validation, auth, tenant authorization, structured output, logging.
+- [ ] Task execution system: queues, states, retries, timeouts, idempotency, tool logs, usage limits, AI cost tracking.
+- [ ] Autonomy boundaries: spending limits, approval policy, no destructive ops; explainability (what/why/outcome).
+- [ ] No comments/DM/inbox automation features (explicitly out of scope per spec).
+
+## Phase 6 — Frontend transformation `[ ]`
+- [ ] Design system (reference-led: Linear/Stripe/Vercel-grade; use `ui-ux-pro-max` design-system generation + `frontend-ui-engineering` + `web-design-guidelines` review).
+- [ ] Pages: landing, auth, dashboards (user/admin/superadmin), post composer, campaigns, analytics, billing, AI agent UI, settings, developer console, status, legal — all wired to real backend data, real loading/empty/error states.
+
+## Phase 7 — Super Admin & business management `[ ]`
+- [ ] Centralized role/permission enforcement (backend), owner-only operations, self-promotion lockout, audit trail.
+- [ ] Announcements system end-to-end (targeting, scheduling, history).
+
+## Phase 8 — Cron, queues & reliability `[~]`
+- [x] Terminal-failure classification (`AsyncQueue::isPermanentFailure`), retry semantics honest.
+- [ ] Job locking/duplicate prevention audit, dead-letter handling, worker health monitoring, failure alerts.
+
+## Phase 9 — Legal & analytics `[~]`
+- [x] GTM `GTM-NZDVJ9PK` consent-aware loader + banner in all layouts (commit 13cdc12).
+- [ ] Legal pages: create missing policies, document redesign (TOC, hierarchy, print-friendly), jurisdiction-specific text flagged for counsel review.
+- [ ] Cookie inventory + consent records UI completion.
+
+## Phase 10 — Testing & documentation `[~]`
+- [x] 224-test suite green; CI lint+unit+JS check.
+- [ ] Frontend/browser tests for critical journeys; API tests for V2 services (mocked HTTP); coverage of new features as they land.
+- [ ] Docs: README/install/dev-onboarding; `docs/ZERNIO_INTEGRATION.md`, `docs/AI_AGENT_ARCHITECTURE.md`, `docs/SECURITY_AUDIT.md` (this file is the hub; create only what doesn't exist).
+
+## Phase 11 — Database audit `[ ]` (MUST be last)
+- [ ] Full table inventory → migration plan → verified backup → forward migrations tested on a copy → row-count verification → updated export. **Never destructive against live data.**
+
+## Phase 12 — Final production readiness `[ ]`
+- [ ] Full suite, critical workflows, authz boundaries, background jobs, DB integrity, performance, security, responsive review, deployment instructions.
+
+---
+
+## Key decisions (documented per §24)
+
+1. **Bundle.social removal is authorized and explicit** — all three prompt files demand Zernio as sole infrastructure (writing-block (1).md rule 7). This supersedes the earlier dual-gateway design recorded in `CLAUDE.md`; `CLAUDE.md` will be updated when the removal lands. Customer data and connected-account rows are preserved and re-pointed, never deleted.
+2. **V2-first with documented V1 exceptions** — every V1 call must be migrated or listed with a reason (spec has no V2 equivalent yet).
+3. **No comments/DM/inbox automation** — Zernio offers them; the product spec explicitly forbids building them.
+4. **Gemini added as AI provider** alongside existing Groq; no image/video generation reintroduction (project constraint from prior deletion of the UGC engines).
+5. **Live SQL exports stay out of git** (public repo); DB audit (Phase 11) runs against a copy.
+
+## Open questions / owner actions
+
+- Purge `database/dbfile.sql` from public git history + rotate credentials it contains (needs owner authorization — history rewrite).
+- Real Zernio/Groq/Gemini API keys required for live integration verification (Phase 4/5 "awaiting live credentials" until then).
+- Docker Compose: build or not (architecture is Laragon/Apache-compatible; Compose optional).
