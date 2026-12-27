@@ -17,11 +17,14 @@
     <php>
         <!-- Integration tests run against an isolated clone of the dev schema. -->
         <!-- Recreate it with: php -d extension=php_pdo_mysql.dll tests/make-test-db.php -->
-        <env name="DB_HOST" value="127.0.0.1" force="true"/>
-        <env name="DB_PORT" value="3306" force="true"/>
-        <env name="DB_NAME" value="adsbooster_test" force="true"/>
-        <env name="DB_USER" value="root" force="true"/>
-        <env name="DB_PASS" value="" force="true"/>
+        <!-- Defaults match the Windows/Laragon dev setup. force is intentionally
+             omitted so a CI or container environment (e.g. DB_PORT=3307 for an
+             isolated mysqld) can override them without editing this file. -->
+        <env name="DB_HOST" value="127.0.0.1"/>
+        <env name="DB_PORT" value="3306"/>
+        <env name="DB_NAME" value="adsbooster_test"/>
+        <env name="DB_USER" value="root"/>
+        <env name="DB_PASS" value=""/>
     </php>
     <source>
         <include>

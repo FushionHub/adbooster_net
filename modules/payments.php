@@ -59,6 +59,9 @@ class PaymentProcessor
             return ['success' => false, 'transaction_id' => null, 'redirect_url' => null, 'message' => 'Invalid payment amount.'];
         }
 
+        // Input validation runs before any database or gateway call — the
+        // documented PaymentProcessor contract (see PaymentProcessorValidationTest):
+        // amount, then gateway registry/config, then the payer lookup.
         $validGateways = PaymentGateways::enabled();
         if (!in_array($gateway, $validGateways, true)) {
             if (!in_array($gateway, array_keys(PaymentGateways::REGISTRY), true)) {

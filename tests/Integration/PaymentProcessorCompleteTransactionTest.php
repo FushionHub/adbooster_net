@@ -150,12 +150,24 @@ final class PaymentProcessorCompleteTransactionTest extends TestCase
     public function testCompleteTransactionCreditsUserNotFoundPathOnInitiate(): void
     {
         // initiatePayment() with a nonexistent user must fail before any
-        // gateway HTTP call is made.
-        $result = PaymentProcessor::initiatePayment(999999999, 'wallet_fund', 100.0, 'USD', 'flutterwave');
+        // gateway HTTP call is made. Gateway availability is validated
+        // before the payer lookup (the documented no-DB validation contract),
+        // so this test supplies dummy Flutterwave credentials through the
+        // environment to reach the user-not-found branch deterministically —
+        // independent of whatever secrets the host deployment has. Nothing
+        // is sent anywhere: the lookup fails before initFlutterwave() runs.
+        putenv('FLUTTERWAVE_PUBLIC_KEY=FLWPUBK-TEST-DUMMY');
+        putenv('FLUTTERWAVE_SECRET_KEY=FLWSECK-TEST-DUMMY');
+        try {
+            $result = PaymentProcessor::initiatePayment(999999999, 'wallet_fund', 100.0, 'USD', 'flutterwave');
 
-        $this->assertFalse($result['success']);
-        $this->assertNull($result['transaction_id']);
-        $this->assertNull($result['redirect_url']);
-        $this->assertSame('User not found.', $result['message']);
+            $this->assertFalse($result['success']);
+            $this->assertNull($result['transaction_id']);
+            $this->assertNull($result['redirect_url']);
+            $this->assertSame('User not found.', $result['message']);
+        } finally {
+            putenv('FLUTTERWAVE_PUBLIC_KEY');
+            putenv('FLUTTERWAVE_SECRET_KEY');
+        }
     }
 }
