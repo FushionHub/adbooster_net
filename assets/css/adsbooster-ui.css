@@ -314,9 +314,91 @@ svg .ui-grow { transition-delay: calc(var(--ui-i, 0) * 45ms); }
   border-top: 1px solid var(--ui-border);
 }
 .legal-prose h2:first-of-type { border-top: 0; margin-top: 1.2em; padding-top: 0; }
+.legal-prose h3, .legal-prose h4 {
+  color: var(--ui-fg);
+  font-weight: 600;
+  margin: 1.6em 0 .5em;
+}
+.legal-prose h3 { font-size: 1rem; }
+.legal-prose h4 { font-size: .94rem; }
 .legal-prose p, .legal-prose li { margin-bottom: .7em; }
 .legal-prose strong { color: var(--ui-fg); }
 .legal-prose a { color: var(--ui-accent); }
+.legal-prose code {
+  color: var(--ui-fg);
+  background: rgba(148, 163, 184, .12);
+  padding: .1em .35em;
+  border-radius: 5px;
+  font-size: .88em;
+}
+
+/* On-this-page index shown at the top of every legal page */
+.legal-toc {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin: 1.4em 0 .2em;
+}
+.legal-toc > p {
+  color: var(--ui-fg);
+  font-size: .78rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  margin-bottom: .6em;
+}
+.legal-toc ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  columns: 2;
+  column-gap: 28px;
+}
+.legal-toc li { margin: 0 0 .45em; break-inside: avoid; }
+.legal-toc a {
+  color: var(--ui-fg-2);
+  text-decoration: none;
+  font-size: .92rem;
+}
+.legal-toc a:hover { color: var(--ui-accent); }
+@media (max-width: 575.98px) {
+  .legal-toc ol { columns: 1; }
+}
+
+/* Callout box for the one thing a reader must not miss */
+.legal-note {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-left: 3px solid var(--ui-accent);
+  border-radius: 10px;
+  padding: .9em 1.1em;
+  margin: 1.3em 0;
+}
+.legal-note p:last-child { margin-bottom: 0; }
+
+/* Data tables inside legal prose (subprocessors, cookies, legal bases) */
+.legal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .89rem;
+  margin: .7em 0 1.1em;
+}
+.legal-table th {
+  color: var(--ui-fg-3);
+  font-weight: 600;
+  text-align: left;
+  padding: .55em .65em;
+  border-bottom: 1px solid var(--ui-border-strong);
+}
+.legal-table td {
+  color: var(--ui-fg-2);
+  padding: .55em .65em;
+  border-bottom: 1px solid var(--ui-border);
+  vertical-align: top;
+}
+.legal-table tr:last-child td { border-bottom: 0; }
+.legal-table td strong, .legal-table td code { color: var(--ui-fg); }
 
 /* ── 8. Reduced motion: everything above becomes static ───────────────── */
 @media (prefers-reduced-motion: reduce) {

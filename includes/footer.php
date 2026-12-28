@@ -59,6 +59,8 @@
                     <li><a href="<?= url('dmca') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Copyright &amp; DMCA</a></li>
                     <li><a href="<?= url('refund-policy') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Billing &amp; Refunds</a></li>
                     <li><a href="<?= url('cookie-policy') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Cookie Policy</a></li>
+                    <li><a href="<?= url('acceptable-use-policy') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Acceptable Use</a></li>
+                    <li><a href="<?= url('data-processing-agreement') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Data Processing</a></li>
                 </ul>
             </div>
             <div class="tw-pt-8 tw-pb-12 text-center">
