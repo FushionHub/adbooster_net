@@ -73,6 +73,37 @@ try {
         exit(0);
     }
 
+    // Lead-form campaigns: enqueue a bounded lead pull for every campaign
+    // whose spec carries a CONFIRMED Meta form id (the worker persists it
+    // only on a non-sandbox answer). Subject-key dedupe stops overlapping
+    // cron runs from stacking polls.
+    try {
+        $leadCampaigns = db()->fetchAll(
+            "SELECT id, user_id, targeting_spec
+               FROM ad_campaigns
+              WHERE status IN ('active', 'paused')
+                AND targeting_spec IS NOT NULL
+                AND targeting_spec LIKE '%\"lead_form_id\"%'"
+        );
+        if ($leadCampaigns) {
+            require_once __DIR__ . '/../modules/AsyncQueue.php';
+            foreach ($leadCampaigns as $leadCampaign) {
+                $leadSpec = json_decode((string)($leadCampaign['targeting_spec'] ?? '{}'), true) ?: [];
+                if (!empty($leadSpec['lead_form_id'])) {
+                    AsyncQueue::push(
+                        (int)$leadCampaign['user_id'],
+                        'zernio_poll_leads',
+                        ['campaign_id' => (int)$leadCampaign['id']],
+                        null,
+                        'lead-poll:' . (int)$leadCampaign['id']
+                    );
+                }
+            }
+        }
+    } catch (\Throwable $leadEnqueueErr) {
+        error_log('pull_campaign_metrics: lead poll enqueue failed: ' . $leadEnqueueErr->getMessage());
+    }
+
     $today            = date('Y-m-d');
     $written          = 0;
     $failed           = 0;

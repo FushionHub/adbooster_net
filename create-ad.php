@@ -7,6 +7,7 @@ $pageTitle = 'Launch Ad Campaign — ' . get_setting('site_name', 'Adsbooster.ne
 require_once __DIR__ . '/modules/ai_engine.php';
 require_once __DIR__ . '/modules/ThirdPartyGateway.php';
 require_once __DIR__ . '/modules/rate_sheet.php';
+require_once __DIR__ . '/modules/ad_destination.php';
 
 $userId   = current_user_id();
 $userData = current_user();
@@ -119,6 +120,12 @@ $old = [
     'headline'        => trim($_GET['headline'] ?? 'Scale Your Business Faster with Adsbooster'),
     'primary_text'    => trim($_GET['primary_text'] ?? ($_GET['text'] ?? 'Launch high-performing ad campaigns across Meta, TikTok, and Google Ads from one unified dashboard.')),
     'destination_url' => trim($_GET['destination_url'] ?? ($_GET['url'] ?? 'https://adsbooster.net')),
+    'destination_type' => AdDestination::normalize($_GET['destination_type'] ?? 'website'),
+    'welcome_message'  => '',
+    'phone_number'     => '',
+    'lead_form_name'   => '',
+    'lead_form_privacy_url' => trim($_GET['lead_form_privacy_url'] ?? (BASE_URL . '/privacy')),
+    'lead_form_questions'   => ['FULL_NAME', 'EMAIL'],
     'wa_message_template_id' => '',
     'media_url'       => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? '')),
     'media_type'      => 'image',
@@ -147,6 +154,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $old['headline']        = trim($_POST['headline'] ?? '');
         $old['primary_text']    = trim($_POST['primary_text'] ?? '');
         $old['destination_url'] = trim($_POST['destination_url'] ?? '');
+        if (is_array($_POST['destination_type'] ?? null) || is_array($_POST['welcome_message'] ?? null) || is_array($_POST['phone_number'] ?? null)
+            || is_array($_POST['lead_form_name'] ?? null) || is_array($_POST['lead_form_privacy_url'] ?? null)) {
+            $errors[] = 'The destination fields must be text.';
+            $old['destination_type'] = 'website';
+            $old['welcome_message'] = $old['phone_number'] = $old['lead_form_name'] = $old['lead_form_privacy_url'] = '';
+        } else {
+            $old['destination_type'] = AdDestination::normalize((string)($_POST['destination_type'] ?? 'website'));
+            $old['welcome_message']  = trim((string)($_POST['welcome_message'] ?? ''));
+            $old['phone_number']     = trim((string)($_POST['phone_number'] ?? ''));
+            $old['lead_form_name']   = trim((string)($_POST['lead_form_name'] ?? ''));
+            $old['lead_form_privacy_url'] = trim((string)($_POST['lead_form_privacy_url'] ?? ''));
+        }
+        $old['lead_form_questions'] = AdDestination::normalizeQuestions((array)($_POST['lead_form_questions'] ?? []));
         $templateInput = $_POST['wa_message_template_id'] ?? '';
         if (!is_scalar($templateInput)) {
             $errors[] = 'The WhatsApp message template ID must be text.';
@@ -181,7 +201,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $old['campaign_days'] = (string)$campaignDays;
         if ($old['headline'] === '') $errors[] = 'Headline is required.';
         if ($old['primary_text'] === '') $errors[] = 'Primary text is required.';
-        if (!filter_var($old['destination_url'], FILTER_VALIDATE_URL)) $errors[] = 'Please enter a valid destination URL.';
+        // Destination rules (URL / phone / lead form) are validated together
+        // with the selected network below — AdDestination::validate().
         if (strlen($old['wa_message_template_id']) > 255) {
             $errors[] = 'The WhatsApp message template ID must be 255 characters or fewer.';
         }
@@ -207,6 +228,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = $selectedPlatform === 'whatsapp'
                 ? 'Connect a verified Meta ad account before launching Click-to-WhatsApp ads.'
                 : 'Connect a verified ' . ($dispatchPlatforms[$selectedPlatform]['label'] ?? $selectedPlatform) . ' ad account before launching.';
+        }
+
+        // Destination contract (Meta destinations: WhatsApp / Messenger /
+        // Instagram Direct / call / lead form vs plain website).
+        if ($selectedPlatform !== '') {
+            foreach (AdDestination::validate($old['destination_type'], $selectedPlatform, $old) as $destErr) {
+                $errors[] = $destErr;
+            }
         }
 
         // Budget is entered and stored in ₦ — the platform currency is NGN
@@ -259,8 +288,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
-                if (in_array('whatsapp', $reqPlatforms, true) && empty($creativePath)) {
-                    $errors[] = 'Click-to-WhatsApp ads require an uploaded image or video creative.';
+                // Conversation ads and lead-form ads never run without a
+                // creative — Meta rejects them at the gateway otherwise.
+                $needsCreative = in_array('whatsapp', $reqPlatforms, true)
+                    || AdDestination::isMessaging($old['destination_type'])
+                    || $old['destination_type'] === 'lead_form';
+                if ($needsCreative && empty($creativePath)) {
+                    $errors[] = $old['destination_type'] === 'lead_form'
+                        ? 'Lead-form ads require an uploaded image or video creative.'
+                        : (in_array('whatsapp', $reqPlatforms, true) && !AdDestination::isMessaging($old['destination_type'])
+                            ? 'Click-to-WhatsApp ads require an uploaded image or video creative.'
+                            : 'Messaging and call ads require an uploaded image or video creative.');
                 }
 
                 if (empty($errors)) {
@@ -302,6 +340,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ));
                         if (($reqPlatforms[0] ?? '') === 'whatsapp' && $old['wa_message_template_id'] !== '') {
                             $targetingSpec['wa_message_template_id'] = $old['wa_message_template_id'];
+                        }
+                        // Meta destination block (messaging / call / lead
+                        // form) — website destinations store nothing.
+                        foreach (AdDestination::specBlock($old['destination_type'], $old) as $destKey => $destValue) {
+                            $targetingSpec[$destKey] = $destValue;
                         }
                         // The exact wallet debit for THIS campaign (₦) — the
                         // launch worker refunds it (once) if the ad network
@@ -605,12 +648,68 @@ require_once __DIR__ . '/includes/app_header.php';
                         <textarea id="primary_text" name="primary_text" rows="4" class="form-control" required placeholder="Describe your product or offer compellingly..." oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;"><?= e($old['primary_text']) ?></textarea>
                     </div>
 
-                    <div style="margin-bottom:24px;">
-                        <label for="destination_url" class="form-label" style="font-weight:700;color:#fff;font-size:13px;">Destination Landing Page URL</label>
-                        <input type="url" id="destination_url" name="destination_url" class="form-control" value="<?= e($old['destination_url']) ?>" required placeholder="https://yourwebsite.com/offer" oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                    <!-- Destination (Zernio V2 Meta destinations) -->
+                    <div style="margin-bottom:24px;" id="destinationSection">
+                        <label class="form-label" style="font-weight:700;color:#fff;font-size:13px;display:block;margin-bottom:8px;">Where should the ad send people?</label>
+                        <div style="display:flex;flex-wrap:wrap;gap:8px;" id="destinationChips">
+                            <?php foreach (AdDestination::labels() as $dType => $dLabel): ?>
+                            <label class="dest-chip" data-dest="<?= e($dType) ?>" style="display:flex;align-items:center;gap:7px;padding:9px 14px;border-radius:10px;cursor:pointer;border:1px solid <?= $old['destination_type'] === $dType ? 'var(--accent)' : 'rgba(255,255,255,0.10)' ?>;background:<?= $old['destination_type'] === $dType ? 'rgba(200,255,0,0.08)' : 'var(--bg, #0e0e10)' ?>;transition:all 0.2s;user-select:none;">
+                                <input type="radio" name="destination_type" value="<?= e($dType) ?>" <?= $old['destination_type'] === $dType ? 'checked' : '' ?> style="display:none;" onchange="syncDestinationUI()">
+                                <span style="color:#fff;font-weight:600;font-size:12.5px;"><?= e($dLabel) ?></span>
+                            </label>
+                            <?php endforeach; ?>
+                        </div>
+                        <div id="destinationHint" style="font-size:11.5px;color:var(--fg3);margin-top:8px;"></div>
+
+                        <!-- Website / call / lead-form landing URL -->
+                        <div id="destUrlGroup" style="margin-top:14px;">
+                            <label for="destination_url" class="form-label" id="destUrlLabel" style="font-weight:600;color:var(--fg);font-size:13px;">Destination Landing Page URL</label>
+                            <input type="url" id="destination_url" name="destination_url" class="form-control" value="<?= e($old['destination_url']) ?>" placeholder="https://yourwebsite.com/offer" oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                        </div>
+
+                        <!-- Messaging welcome message (WhatsApp / Messenger / IG Direct) -->
+                        <div id="destMessagingGroup" style="margin-top:14px;<?= AdDestination::isMessaging($old['destination_type']) ? '' : 'display:none;' ?>">
+                            <label for="welcome_message" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Welcome Message <span class="text-white-50">(shown when the chat opens)</span></label>
+                            <textarea id="welcome_message" name="welcome_message" rows="2" maxlength="500" class="form-control" placeholder="Hi! Thanks for reaching out — what can we help you with?" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;"><?= e($old['welcome_message']) ?></textarea>
+                        </div>
+
+                        <!-- Phone call -->
+                        <div id="destCallGroup" style="margin-top:14px;<?= $old['destination_type'] === 'call' ? '' : 'display:none;' ?>">
+                            <label for="phone_number" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Phone Number <span class="text-white-50">(international format, e.g. +15551234567)</span></label>
+                            <input type="text" id="phone_number" name="phone_number" class="form-control" value="<?= e($old['phone_number']) ?>" placeholder="+15551234567" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                        </div>
+
+                        <!-- Instant lead form builder -->
+                        <div id="destLeadGroup" style="margin-top:14px;<?= $old['destination_type'] === 'lead_form' ? '' : 'display:none;' ?>">
+                            <div class="row g-3">
+                                <div class="col-md-7">
+                                    <label for="lead_form_name" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Lead Form Name</label>
+                                    <input type="text" id="lead_form_name" name="lead_form_name" maxlength="200" class="form-control" value="<?= e($old['lead_form_name']) ?>" placeholder="e.g. Demo request form" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                                </div>
+                                <div class="col-md-5">
+                                    <label for="lead_form_privacy_url" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Privacy Policy URL</label>
+                                    <input type="url" id="lead_form_privacy_url" name="lead_form_privacy_url" class="form-control" value="<?= e($old['lead_form_privacy_url']) ?>" placeholder="https://yourwebsite.com/privacy" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                                </div>
+                                <div class="col-12">
+                                    <span class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;display:block;">Questions</span>
+                                    <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                                        <?php
+                                        $questionLabels = ['FULL_NAME' => 'Full name', 'EMAIL' => 'Email', 'PHONE' => 'Phone number'];
+                                        foreach ($questionLabels as $qKey => $qLabel): ?>
+                                        <label style="display:flex;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;cursor:pointer;border:1px solid rgba(255,255,255,0.10);background:var(--bg, #0e0e10);font-size:12.5px;color:#fff;font-weight:600;">
+                                            <input type="checkbox" name="lead_form_questions[]" value="<?= e($qKey) ?>" <?= in_array($qKey, $old['lead_form_questions'], true) ? 'checked' : '' ?> style="accent-color:var(--accent);">
+                                            <?= e($qLabel) ?>
+                                        </label>
+                                        <?php endforeach; ?>
+                                    </div>
+                                    <span style="font-size:11px;color:var(--fg3);display:block;margin-top:6px;">Leads are collected inside Meta — people never leave the feed. Submissions appear in your Leads inbox once the campaign is live.</span>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
-                    <div style="margin-bottom:24px;">
+                    <!-- WhatsApp template (Click-to-WhatsApp network only) -->
+                    <div style="margin-bottom:24px;" id="waTemplateGroup">
                         <label for="wa_message_template_id" class="form-label" style="font-weight:700;color:#fff;font-size:13px;">WhatsApp Message Template ID <span class="text-white-50">(optional)</span></label>
                         <input type="text" id="wa_message_template_id" name="wa_message_template_id" maxlength="255" class="form-control" value="<?= e($old['wa_message_template_id']) ?>" placeholder="Only needed when your WhatsApp ad uses a message template" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
                     </div>
@@ -786,6 +885,66 @@ function toggleNetChip(input) {
         const names = Array.from(document.querySelectorAll('input[name="platforms[]"]:checked'))
             .map(i => (i.closest('.ad-net-chip')?.querySelector('span')?.textContent || '').trim());
         pill.textContent = names.length ? names.join(' + ') + ' Feed' : 'Multi-Network Feed';
+    }
+    syncDestinationUI();
+}
+
+/* ── Meta destination selector (Zernio V2) ── */
+const DEST_HINTS = {
+    website:   'Sends viewers to your landing page — available on every network.',
+    facebook_page: 'Sends viewers to your Facebook Page instead of a website (Meta only — the campaign runs the page_visits goal).',
+    instagram_profile: 'Sends viewers to your Instagram profile (Meta only — the campaign runs the page_visits goal).',
+    whatsapp:  'Opens a WhatsApp chat with your Page (Click-to-WhatsApp). Needs a Meta account with a verified WhatsApp Business number.',
+    messenger: 'Opens the Page’s Messenger inbox. Needs a connected Meta account.',
+    instagram: 'Opens the linked Instagram account’s Direct inbox. Needs a Meta account with a linked Instagram professional profile.',
+    call:      'Dials your number from the ad (Call Now). The landing page link is still required by Meta.',
+    lead_form: 'Collects leads inside the feed with an instant form — no landing page visit needed, but Meta still requires a landing link on the ad.'
+};
+
+function syncDestinationUI() {
+    const section = document.getElementById('destinationSection');
+    if (!section) return;
+    const nets = Array.from(document.querySelectorAll('input[name="platforms[]"]:checked')).map(i => i.value);
+    const isMetaNet = nets.includes('meta') || nets.includes('whatsapp');
+
+    // Non-Meta networks only support website destinations — reset the radio
+    // so the server never receives a Meta-only destination for Google etc.
+    let type = document.querySelector('input[name="destination_type"]:checked')?.value || 'website';
+    if (!isMetaNet && type !== 'website') {
+        const websiteRadio = document.querySelector('input[name="destination_type"][value="website"]');
+        if (websiteRadio) websiteRadio.checked = true;
+        type = 'website';
+    }
+    // The WhatsApp network is Click-to-WhatsApp by definition.
+    if (nets.includes('whatsapp') && !nets.includes('meta')) {
+        const waRadio = document.querySelector('input[name="destination_type"][value="whatsapp"]');
+        if (waRadio) waRadio.checked = true;
+        type = 'whatsapp';
+    }
+
+    section.style.display = isMetaNet ? '' : 'none';
+
+    // Chip highlight
+    document.querySelectorAll('.dest-chip').forEach(chip => {
+        const on = chip.dataset.dest === type;
+        chip.style.borderColor = on ? 'var(--accent)' : 'rgba(255,255,255,0.10)';
+        chip.style.background = on ? 'rgba(200,255,0,0.08)' : 'var(--bg, #0e0e10)';
+    });
+
+    const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+    show('destUrlGroup', ['website', 'call', 'lead_form'].includes(type));
+    show('destMessagingGroup', ['whatsapp', 'messenger', 'instagram'].includes(type));
+    show('destCallGroup', type === 'call');
+    show('destLeadGroup', type === 'lead_form');
+    show('waTemplateGroup', nets.includes('whatsapp'));
+
+    const hint = document.getElementById('destinationHint');
+    if (hint) hint.textContent = isMetaNet ? (DEST_HINTS[type] || '') : 'This network links to a website destination.';
+    const urlLabel = document.getElementById('destUrlLabel');
+    if (urlLabel) {
+        urlLabel.textContent = type === 'call' ? 'Landing Page URL (required with call ads)'
+            : type === 'lead_form' ? 'Landing Page URL (required with lead-form ads)'
+            : 'Destination Landing Page URL';
     }
 }
 
@@ -979,6 +1138,7 @@ function clearSelectedCreative() {
 
 /* Drag & drop on the creative dropzone (previously advertised, never wired). */
 document.addEventListener('DOMContentLoaded', function () {
+    syncDestinationUI();
     const dz = document.getElementById('creativeDropzone');
     const input = document.getElementById('creative');
     if (!dz || !input) return;

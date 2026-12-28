@@ -24,10 +24,13 @@ if (PHP_SAPI !== 'cli') {
     exit('Forbidden: smoke_simulated_guards is CLI-only.');
 }
 
-// Placeholder keys BEFORE the bootstrap: apikeys.php defines its constants
-// with `defined(...) or define(...)`, so these pre-defined values win and
-// the gateway is guaranteed to run in sandbox mode regardless of what live
-// keys exist in site_settings / keys.local.php.
+// Forced sandbox BEFORE the bootstrap: getGatewayConfig() resolves the API
+// key DATABASE-FIRST, so a database seeded from a production dump (real
+// key in third_party_gateways) would otherwise shadow this placeholder
+// constant and send the guard's calls to the live API. The
+// ADBOOSTER_FORCE_SANDBOX seam makes the gateway answer from its sandbox
+// deterministically — against any database, with no live provider call.
+putenv('ADBOOSTER_FORCE_SANDBOX=1');
 define('ZERNIO_API_KEY', 'YOUR_EXAMPLE_ZERNIO_KEY');
 
 require_once __DIR__ . '/../config/site_setting_and_config.php';

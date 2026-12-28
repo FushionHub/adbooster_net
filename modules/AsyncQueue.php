@@ -24,6 +24,8 @@ require_once __DIR__ . '/ThirdPartyGateway.php';
 require_once __DIR__ . '/money.php';
 // Rate sheet — the committed-budget maths (daily × timeline days).
 require_once __DIR__ . '/rate_sheet.php';
+// Meta destination contract (lead_form / messaging / call validation).
+require_once __DIR__ . '/ad_destination.php';
 
 class AsyncQueue
 {
@@ -36,6 +38,7 @@ class AsyncQueue
         'zernio_set_budget',     // paid campaign budget change via Zernio
         'zernio_send_conversion', // server-side conversion-event delivery via Zernio
         'zernio_google_business_post', // Google Business publishing via Zernio V2
+        'zernio_poll_leads',     // lead-form submissions pull via Zernio V2
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -514,6 +517,9 @@ class AsyncQueue
             case 'zernio_google_business_post':
                 self::handleZernioGoogleBusinessPost($payload, $log);
                 return;
+            case 'zernio_poll_leads':
+                self::handleZernioPollLeads($payload, $log);
+                return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
     }
@@ -820,26 +826,84 @@ class AsyncQueue
                 . ' in the ad network currency — below the network minimum of $1. Launch refused (nothing was spent).');
         }
 
-        $res = $accountError !== ''
-            ? ['success' => false, 'status_code' => 400, 'data' => ['error' => $accountError]]
-            : ThirdPartyGateway::launchPaidCampaign([
-            'user_id'           => (int)$campaign['user_id'],
-            'internal_campaign_id' => $campaignId,
-            'ad_account_id'      => $adAccountId,
-            'platforms'          => $platforms,
-            'title'              => (string)($campaign['campaign_name'] ?? 'Adsbooster Campaign'),
-            'objective'          => (string)($campaign['objective'] ?? 'conversions'),
-            'budget_amount'      => $budgetGateway,
-            // The budget STRUCTURE must reach the gateway: a lifetime budget
-            // sent as 'daily' would turn a ₦30,000 lifetime commitment into
-            // a $19.35 *daily* budget.
-            'budget_type'        => $budgetType,
-            'headline'           => (string)($campaign['headline'] ?? ''),
-            'primary_text'       => (string)($campaign['primary_text'] ?? ''),
-            'destination_url'    => (string)($campaign['destination_url'] ?? ''),
-            'creative_media_url' => (string)($campaign['creative_media_url'] ?? ''),
-            'targeting'          => $spec,
-        ]);
+        $res = null;
+
+        // Instant lead form: create the form on Meta FIRST (once) and
+        // persist only the CONFIRMED id; the launch below carries it as
+        // leadGenFormId. A sandbox answer is used for this attempt only
+        // and never persisted as real data.
+        if ($accountError === ''
+            && AdDestination::normalize((string)($spec['destination_type'] ?? '')) === 'lead_form'
+            && trim((string)($spec['lead_form_id'] ?? '')) === ''
+            && is_array($spec['lead_form'] ?? null)) {
+            $formRes = ThirdPartyGateway::createLeadForm(
+                $adAccountId,
+                $spec['lead_form'],
+                'adsbooster_leadform_' . $campaignId
+            );
+            $createdId     = trim((string)($formRes['data']['lead_form_id'] ?? ''));
+            $formSimulated = !empty($formRes['data']['simulated']);
+            if ($createdId !== '' && !$formSimulated) {
+                // Locked read-modify-write (same lock order as the refund
+                // path) so a concurrent edit can never clobber the id.
+                db()->query("BEGIN");
+                db()->fetchOne("SELECT id FROM ad_campaigns WHERE id = ? FOR UPDATE", [$campaignId]);
+                $locked = db()->fetchOne("SELECT targeting_spec FROM ad_campaigns WHERE id = ? FOR UPDATE", [$campaignId]);
+                $lockedSpec = $locked ? (json_decode((string)($locked['targeting_spec'] ?? '{}'), true) ?: []) : [];
+                if (!empty($lockedSpec['credits_refunded_at'])) {
+                    db()->query("COMMIT");
+                    $log("[Worker] Campaign #{$campaignId} was refunded — lead form creation and launch skipped.");
+                    return;
+                }
+                $lockedSpec['lead_form_id'] = $createdId;
+                db()->update('ad_campaigns', [
+                    'targeting_spec' => json_encode($lockedSpec),
+                ], 'id = ?', [$campaignId]);
+                db()->query("COMMIT");
+                $spec = $lockedSpec;
+                $log("[Worker] Campaign #{$campaignId} lead form created on Meta ({$createdId}).");
+            } elseif ($createdId !== '') {
+                // Sandbox form id — in-memory for this attempt only.
+                $spec['lead_form_id'] = $createdId;
+            } elseif (empty($formRes['success'])) {
+                $formError = 'Lead form creation failed: ' . mb_substr(
+                    (string)($formRes['data']['error'] ?? json_encode($formRes['data'] ?? [])),
+                    0,
+                    400
+                );
+                $res = [
+                    'success'     => false,
+                    'status_code' => (int)($formRes['status_code'] ?? 502),
+                    'error'       => $formError,
+                    'data'        => ['error' => $formError, 'simulated' => !empty($formRes['data']['simulated'])],
+                ];
+            }
+            // Simulated success without an id: fall through — the launch
+            // below is simulated too and stays held like any sandbox answer.
+        }
+
+        if ($res === null) {
+            $res = $accountError !== ''
+                ? ['success' => false, 'status_code' => 400, 'data' => ['error' => $accountError]]
+                : ThirdPartyGateway::launchPaidCampaign([
+                'user_id'           => (int)$campaign['user_id'],
+                'internal_campaign_id' => $campaignId,
+                'ad_account_id'      => $adAccountId,
+                'platforms'          => $platforms,
+                'title'              => (string)($campaign['campaign_name'] ?? 'Adsbooster Campaign'),
+                'objective'          => (string)($campaign['objective'] ?? 'conversions'),
+                'budget_amount'      => $budgetGateway,
+                // The budget STRUCTURE must reach the gateway: a lifetime budget
+                // sent as 'daily' would turn a ₦30,000 lifetime commitment into
+                // a $19.35 *daily* budget.
+                'budget_type'        => $budgetType,
+                'headline'           => (string)($campaign['headline'] ?? ''),
+                'primary_text'       => (string)($campaign['primary_text'] ?? ''),
+                'destination_url'    => (string)($campaign['destination_url'] ?? ''),
+                'creative_media_url' => (string)($campaign['creative_media_url'] ?? ''),
+                'targeting'          => $spec,
+            ]);
+        }
 
         $zid = (string)($res['data']['campaign_id'] ?? ($res['data']['id'] ?? ''));
 
@@ -1332,6 +1396,96 @@ class AsyncQueue
         $responseData = is_array($result['data'] ?? null) ? $result['data'] : [];
         $postId = (string)($responseData['id'] ?? ($responseData['post']['id'] ?? ''));
         $log('[Worker] Google Business update accepted by Zernio' . ($postId !== '' ? ' (post ' . $postId . ')' : '') . '.');
+    }
+
+    /**
+     * Pull lead-form submissions for a live lead-form campaign
+     * (V2 `GET /v2/lead-forms/{formId}/leads`) and store new ones in
+     * lead_form_submissions, deduplicated by the gateway's lead id.
+     *
+     * Simulated (sandbox) answers are logged and dropped — never persisted
+     * as real leads.
+     */
+    private static function handleZernioPollLeads(array $payload, callable $log): void
+    {
+        $campaignId = (int)($payload['campaign_id'] ?? 0);
+        if ($campaignId <= 0) {
+            throw new \RuntimeException('zernio_poll_leads payload missing campaign_id.');
+        }
+        $campaign = db()->fetchOne("SELECT * FROM ad_campaigns WHERE id = ?", [$campaignId]);
+        if (!$campaign) {
+            // Campaign deleted — nothing to poll; cancel quietly.
+            $log("[Worker] Campaign #{$campaignId} no longer exists — lead poll cancelled.");
+            return;
+        }
+
+        $spec   = json_decode((string)($campaign['targeting_spec'] ?? '{}'), true) ?: [];
+        $formId = trim((string)($spec['lead_form_id'] ?? ''));
+        if ($formId === '') {
+            $log("[Worker] Campaign #{$campaignId} has no confirmed lead form yet — lead poll skipped.");
+            return;
+        }
+
+        $res = ThirdPartyGateway::listLeadFormLeads($formId);
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Lead pull for campaign #' . $campaignId . ' failed at the gateway.');
+        }
+        if (!empty($res['simulated'])) {
+            $log("[Worker] Campaign #{$campaignId} lead answer came from the sandbox — nothing persisted.");
+            return;
+        }
+
+        $inserted = 0;
+        foreach ($res['leads'] as $lead) {
+            $gatewayLeadId = trim((string)($lead['id'] ?? ($lead['leadId'] ?? '')));
+            $fields = is_array($lead['fields'] ?? null) ? $lead['fields']
+                : (is_array($lead['data'] ?? null) ? $lead['data'] : $lead);
+
+            if ($gatewayLeadId !== '') {
+                $exists = db()->fetchOne(
+                    "SELECT id FROM lead_form_submissions WHERE gateway_lead_id = ? LIMIT 1",
+                    [$gatewayLeadId]
+                );
+                if ($exists) {
+                    continue;
+                }
+            }
+
+            $capturedAt = (string)($lead['createdAt'] ?? ($lead['created_at'] ?? ($lead['capturedAt'] ?? '')));
+            $capturedTs = $capturedAt !== '' && strtotime($capturedAt) !== false
+                ? date('Y-m-d H:i:s', strtotime($capturedAt))
+                : date('Y-m-d H:i:s');
+
+            try {
+                db()->insert('lead_form_submissions', [
+                    'user_id'        => (int)$campaign['user_id'],
+                    'campaign_id'    => $campaignId,
+                    'lead_form_id'   => $formId,
+                    'gateway_lead_id' => $gatewayLeadId !== '' ? $gatewayLeadId : null,
+                    'fields_json'    => json_encode($fields, JSON_UNESCAPED_UNICODE),
+                    'captured_at'    => $capturedTs,
+                ]);
+                $inserted++;
+            } catch (\Throwable $insertErr) {
+                // Unique-key race with a concurrent poll — treat as duplicate.
+                $log("[Worker] Lead insert skipped for campaign #{$campaignId}: " . $insertErr->getMessage());
+            }
+        }
+
+        if ($inserted > 0) {
+            $log("[Worker] Campaign #{$campaignId}: {$inserted} new lead(s) stored.");
+            try {
+                require_once __DIR__ . '/notifier.php';
+                Notifier::user((int)$campaign['user_id'], 'lead_list_ready', [
+                    'campaign_name' => (string)($campaign['campaign_name'] ?? 'Campaign'),
+                    'count'         => $inserted,
+                    'link'          => (defined('BASE_URL') ? BASE_URL : '') . '/leads',
+                    'time'          => date('c'),
+                ]);
+            } catch (\Throwable $mailErr) {
+                error_log('Lead notification email failed: ' . $mailErr->getMessage());
+            }
+        }
     }
 
     // ------------------------------------------------------------------

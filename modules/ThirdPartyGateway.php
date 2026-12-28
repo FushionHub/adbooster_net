@@ -37,6 +37,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../config/site_setting_and_config.php';
 require_once __DIR__ . '/../config/apikeys.php';
+require_once __DIR__ . '/ad_destination.php';
 
 class ThirdPartyGateway
 {
@@ -133,7 +134,7 @@ class ThirdPartyGateway
                 $key = '';
             }
             $health[$provider] = [
-                'mode'       => ($key !== '' && !self::isPlaceholderKey($key)) ? 'live' : 'sandbox',
+                'mode'       => (!self::isForceSandbox() && $key !== '' && !self::isPlaceholderKey($key)) ? 'live' : 'sandbox',
                 'key_masked' => $key !== '' ? substr($key, 0, 4) . '…' . substr($key, -4) : '(not configured)',
             ];
         }
@@ -204,8 +205,26 @@ class ThirdPartyGateway
      */
     public static function isSandboxMode(string $provider): bool
     {
+        // Resolve first so an unknown provider still fails loudly even when
+        // the sandbox is forced (the removed bundle_social must never
+        // silently resolve again).
         $config = self::getGatewayConfig($provider);
-        return self::isPlaceholderKey((string)($config['api_key'] ?? ''));
+        return self::isForceSandbox() || self::isPlaceholderKey((string)($config['api_key'] ?? ''));
+    }
+
+    /**
+     * Verification seam: ADBOOSTER_FORCE_SANDBOX=1 (environment) forces every
+     * gateway answer through the sandbox simulation even when the database
+     * carries a live key. Used by database/smoke_simulated_guards.php so the
+     * fail-closed simulated-data guards can be exercised deterministically —
+     * and without ever making a live provider call — against any database,
+     * including a production dump with real credentials. Never set it in a
+     * production environment.
+     */
+    private static function isForceSandbox(): bool
+    {
+        $v = getenv('ADBOOSTER_FORCE_SANDBOX');
+        return $v !== false && $v !== '' && $v !== '0';
     }
 
     // =========================================================================
@@ -261,7 +280,7 @@ class ThirdPartyGateway
     public static function makeV2Request(string $endpoint, string $method = 'GET', array $body = [], array $opts = []): array
     {
         $apiKey = (string)(self::getGatewayConfig('zernio')['api_key'] ?? '');
-        if (self::isPlaceholderKey($apiKey)) {
+        if (self::isForceSandbox() || self::isPlaceholderKey($apiKey)) {
             return self::simulateV2Response($endpoint, $method, $body);
         }
 
@@ -1549,6 +1568,41 @@ class ThirdPartyGateway
     }
 
     /**
+     * The destination contract (endpoint kind, V2 `destinations`, fixed
+     * `goal`, `destinationType`, labels) lives in modules/ad_destination.php
+     * as AdDestination — one source shared by the create-ad page, this
+     * gateway and the queue worker. (The former metaDestinationContract()/
+     * metaDestinationLabels() pair was consolidated there, 2026-12.)
+     */
+
+    /**
+     * Pre-submission validation (V2 `POST /v2/ad-accounts/{id}/…/validations`).
+     *
+     * A 200 answer means every node validated (`validated|skipped|unverified`
+     * — none of which is a refusal). A 4xx answer means the platform refused
+     * the payload as sent, so the launch must NOT proceed. A 5xx/transport
+     * failure is inconclusive — the launch itself will surface its own honest
+     * error, so we do not block on it.
+     *
+     * @return array|null null when validation passed (or was skipped in the
+     *     sandbox), otherwise an honest failure envelope.
+     */
+    private static function validateAdCreation(string $endpoint, array $body): ?array
+    {
+        if (self::isSandboxMode('zernio')) {
+            return null; // the sandbox holds the launch anyway
+        }
+        $res = self::makeV2Request(rtrim($endpoint, '/') . '/validations', 'POST', $body);
+        $code = (int)($res['status_code'] ?? 0);
+        if ($code >= 400 && $code < 500) {
+            $err = (string)($res['data']['error'] ?? ($res['error'] ?? json_encode($res['data'] ?? [])));
+            $message = 'The ad network refused this campaign before submission: ' . mb_substr($err, 0, 400);
+            return ['success' => false, 'status_code' => $code, 'error' => $message, 'data' => ['error' => $message, 'validation' => $res['data'] ?? null]];
+        }
+        return null;
+    }
+
+    /**
      * Launch a paid campaign via V2 `POST /v2/ad-accounts/{id}/ads`
      * (or `…/messaging-ads` for messaging CTAs) — HTTP 202 + job, which is
      * awaited so the caller receives a settled campaign id, not a ticket.
@@ -1593,6 +1647,43 @@ class ThirdPartyGateway
         $goal = strtolower((string)($adPayload['objective'] ?? 'conversions'));
         $cta  = (string)($adPayload['call_to_action'] ?? 'LEARN_MORE');
 
+        // ── Destination resolution (single contract: modules/ad_destination.php) ──
+        // The destination decides what a click opens. Legacy callers that only
+        // set the 'whatsapp' platform chip keep working; new campaigns carry
+        // destination_type in targeting_spec (AdDestination::specBlock) and the
+        // older `destination` key is accepted as an alias.
+        $targeting = is_array($adPayload['targeting'] ?? null) ? $adPayload['targeting'] : [];
+        $destRaw = trim((string)($adPayload['destination']
+            ?? ($targeting['destination'] ?? ($targeting['destination_type'] ?? ''))));
+        if ($destRaw === '' && $requestedPlatform === 'whatsapp') {
+            $destRaw = 'whatsapp';
+        }
+        $destType = AdDestination::normalize($destRaw);
+        // An explicitly-named destination that maps to nothing is a client
+        // error — never silently degrade it to a website campaign.
+        if ($destRaw !== '' && $destType === 'website' && strtolower($destRaw) !== 'website') {
+            return [
+                'success' => false,
+                'status_code' => 400,
+                'data' => ['error' => 'Unknown advertising destination "' . $destRaw . '". Supported: '
+                    . implode(', ', array_keys(AdDestination::labels())) . '.'],
+            ];
+        }
+        if ($destType === 'website' && $requestedPlatform === 'whatsapp') {
+            $destType = 'whatsapp'; // the WhatsApp network is CTWA by definition
+        }
+        // Destinations other than website are Meta-only: another network
+        // has no WhatsApp/Messenger/lead-form click-through semantics.
+        if ($destType !== 'website' && !in_array($requestedPlatform, ['meta', 'whatsapp', ''], true)) {
+            return [
+                'success' => false,
+                'status_code' => 400,
+                'data' => ['error' => 'The "' . (AdDestination::labels()[$destType] ?? $destType)
+                    . '" destination is a Meta advertising destination — select the Meta network to use it.'],
+            ];
+        }
+        $messagingDest = AdDestination::messagingDestination($destType);
+
         $body = [
             'accountId'    => $accountId,
             'adAccountId'  => (string)($adPayload['platform_ad_account_id'] ?? ''),
@@ -1606,6 +1697,58 @@ class ThirdPartyGateway
             'callToAction' => $cta,
             'linkUrl'      => (string)($adPayload['destination_url'] ?? BASE_URL),
         ];
+
+        // Destination-dictated bindings on the ads request: page destinations
+        // force goal page_visits + their destinationType; instant forms force
+        // lead_generation (the block below adds the form id itself).
+        if ($messagingDest === null) {
+            $destGoal = AdDestination::goalFor($destType);
+            if ($destGoal !== null) {
+                $body['goal'] = $destGoal;
+            }
+            $destPageType = AdDestination::destinationTypeFor($destType);
+            if ($destPageType !== null) {
+                $body['destinationType'] = $destPageType;
+            }
+        }
+
+        // Instant lead form: the ad carries the form id created by the
+        // worker (zernio_launch_ad) and Meta's lead_generation goal.
+        if ($destType === 'lead_form') {
+            $leadFormId = trim((string)($targeting['lead_form_id'] ?? ''));
+            if ($leadFormId === '' && !self::isSandboxMode('zernio')) {
+                return [
+                    'success'     => false,
+                    'status_code' => 409,
+                    'data'        => ['error' => 'The lead form has not been confirmed on Meta yet — the campaign launches as soon as the form exists.'],
+                ];
+            }
+            $body['goal'] = 'lead_generation';
+            if ($leadFormId !== '') {
+                $body['leadGenFormId'] = $leadFormId;
+            }
+        }
+
+        // Conversion tracking bindings (pixel / catalog / custom conversion)
+        // ride in promotedObject on the V2 ads request. Only documented keys,
+        // scalar values — Zernio rejects unknown fields outright.
+        if (is_array($targeting['conversion'] ?? null)) {
+            $allowedPromoted = [
+                'pixelId', 'customEventType', 'customEventStr', 'pageId',
+                'applicationId', 'objectStoreUrl', 'customConversionId',
+                'productCatalogId', 'productSetId', 'offlineConversionDataSetId',
+                'whatsappPhoneNumber',
+            ];
+            $promoted = [];
+            foreach ($targeting['conversion'] as $pKey => $pValue) {
+                if (in_array((string)$pKey, $allowedPromoted, true) && is_scalar($pValue) && trim((string)$pValue) !== '') {
+                    $promoted[(string)$pKey] = trim((string)$pValue);
+                }
+            }
+            if ($promoted !== []) {
+                $body['promotedObject'] = $promoted;
+            }
+        }
         // accountId self-heal: locally stored connection ids may be stale or
         // placeholder rows (pre-verification). Resolve a REAL connection id
         // from GET /v2/accounts (the provider's own list). Prefer a real
@@ -1733,29 +1876,68 @@ class ThirdPartyGateway
         unset($body['accountId'], $body['adAccountId']);
 
         $endpoint = 'ad-accounts/' . rawurlencode($adAccountId) . '/ads';
-        if ($requestedPlatform === 'whatsapp') {
-            // V2 click-to-WhatsApp ads live on their own operation with an
-            // explicit destination list. V2 has NO wa_message_template_id —
-            // the welcome message/prefill mechanism replaces it, so the
-            // template id is dropped honestly instead of being faked.
+        if ($messagingDest !== null) {
+            // Conversation and dial ads live on their own operation with an
+            // explicit destination list (V2 …/messaging-ads). The CTA and the
+            // ad-set destination_type follow the destination — Meta picks
+            // WHATSAPP_MESSAGE / MESSAGE_PAGE / INSTAGRAM_MESSAGE / CALL_NOW.
             $body = [
                 'name'         => (string)$body['name'],
                 'campaignName' => (string)$body['campaignName'],
-                'objective'    => 'OUTCOME_ENGAGEMENT',
-                'destinations' => ['whatsapp'],
+                'destinations' => [$messagingDest],
                 'budgetAmount' => (float)$body['budgetAmount'],
                 'budgetType'   => (string)$body['budgetType'],
                 'headline'     => (string)$body['headline'],
                 'body'         => (string)$body['body'],
             ];
-            $targetingSpec = is_array($adPayload['targeting'] ?? null) ? $adPayload['targeting'] : [];
-            $templateValue = $targetingSpec['wa_message_template_id'] ?? '';
-            if (!is_scalar($templateValue)) {
-                return [
-                    'success' => false,
-                    'status_code' => 400,
-                    'data' => ['error' => 'The WhatsApp message template ID must be text.'],
-                ];
+            if ($messagingDest === 'call') {
+                // Call ads: `call` goes alone in destinations, phoneNumber
+                // must be E.164, and linkUrl is a REQUIRED real landing page
+                // (Meta rejects tel: URIs with subcode 2061006). The
+                // campaign objective stays unset so it defaults to
+                // OUTCOME_LEADS with PHONE_CALL / QUALITY_CALL on the ad set.
+                $phone = (string)preg_replace('/[\s\-().]/', '', (string)($targeting['phone_number'] ?? ''));
+                if (!preg_match('/^\+?[1-9][0-9]{6,14}$/', $phone)) {
+                    return [
+                        'success'     => false,
+                        'status_code' => 400,
+                        'data'        => ['error' => 'A valid phone number in international format (e.g. +15551234567) is required for call ads.'],
+                    ];
+                }
+                if (!filter_var((string)$body['linkUrl'] ?? '', FILTER_VALIDATE_URL)) {
+                    return [
+                        'success'     => false,
+                        'status_code' => 400,
+                        'data'        => ['error' => 'A landing page URL is required alongside the phone number for call ads.'],
+                    ];
+                }
+                $body['phoneNumber'] = $phone;
+                $body['linkUrl']     = (string)$body['linkUrl'];
+            } else {
+                // Conversation ads default to OUTCOME_ENGAGEMENT.
+                $body['objective'] = 'OUTCOME_ENGAGEMENT';
+            }
+            $welcome = trim((string)($targeting['welcome_message'] ?? ''));
+            if ($welcome !== '' && $messagingDest !== 'call') {
+                $welcome = mb_substr($welcome, 0, 500);
+                // text = the Page greeting in the opened chat; prefillText
+                // sits in the user's input box ready to send (V2 welcome
+                // message contract: text required, prefillText steers the
+                // first message).
+                $body['welcomeMessage'] = ['text' => $welcome, 'prefillText' => $welcome];
+            }
+            // V2 has NO wa_message_template_id — the welcome message/prefill
+            // mechanism replaces it, so the template id is dropped honestly
+            // instead of being faked.
+            if ($messagingDest === 'whatsapp') {
+                $templateValue = $targeting['wa_message_template_id'] ?? '';
+                if (!is_scalar($templateValue)) {
+                    return [
+                        'success'     => false,
+                        'status_code' => 400,
+                        'data'        => ['error' => 'The WhatsApp message template ID must be text.'],
+                    ];
+                }
             }
             if ($isVideo && $mediaUrl !== '') {
                 $body['video'] = ['url' => $mediaUrl];
@@ -1763,15 +1945,15 @@ class ThirdPartyGateway
                 $body['imageUrl'] = $mediaUrl;
             } else {
                 return [
-                    'success' => false,
+                    'success'     => false,
                     'status_code' => 400,
-                    'data' => ['error' => 'Click-to-WhatsApp ads require an uploaded image or video creative.'],
+                    'data'        => ['error' => 'Messaging and call ads require an uploaded image or video creative.'],
                 ];
             }
-            if (!empty($adPayload['targeting']) && is_array($adPayload['targeting'])) {
-                $targeting = self::zernioNormalizeTargeting($adPayload['targeting'], $adAccountId);
-                if ($targeting !== []) {
-                    $body['targeting'] = $targeting;
+            if ($targeting !== []) {
+                $targetingNorm = self::zernioNormalizeTargeting($targeting, $adAccountId);
+                if ($targetingNorm !== []) {
+                    $body['targeting'] = $targetingNorm;
                 }
             }
             $endpoint = 'ad-accounts/' . rawurlencode($adAccountId) . '/messaging-ads';
@@ -1781,6 +1963,12 @@ class ThirdPartyGateway
         $idempotencyKey = $internalCampaignId > 0
             ? 'adsbooster_campaign_' . $internalCampaignId
             : 'zern_launch_' . bin2hex(random_bytes(12));
+        // Documented pre-submission validation (POST …/validations): a 4xx
+        // answer means the platform refused this payload — stop before the
+        // create call. 5xx/transport is inconclusive and does not block.
+        if (($validationFailure = self::validateAdCreation($endpoint, $body)) !== null) {
+            return $validationFailure;
+        }
         $result = self::makeV2Request($endpoint, 'POST', $body, [
             'headers' => ['Idempotency-Key: ' . $idempotencyKey],
         ]);
@@ -1837,6 +2025,114 @@ class ThirdPartyGateway
         }
 
         return $result;
+    }
+
+    /**
+     * Create a Meta instant lead form (V2 `POST /v2/accounts/{accountId}/lead-forms`).
+     *
+     * The form is Page-scoped: $accountId is the Zernio connection id (the
+     * same id the launch path uses as `accountId`). Prefilled question types
+     * (EMAIL / PHONE / FULL_NAME …) carry only `type`; CUSTOM questions need
+     * key + label (+ options).
+     *
+     * @param array $spec {name, privacy_policy_url, questions: string[]}
+     * @return array{success:bool, data:array} data.lead_form_id set on success
+     */
+    public static function createLeadForm(string $accountId, array $spec, string $idempotencyKey): array
+    {
+        $accountId = trim($accountId);
+        $name = trim((string)($spec['name'] ?? ''));
+        $privacy = trim((string)($spec['privacy_policy_url'] ?? ''));
+        if ($accountId === '' || $name === '' || $privacy === '') {
+            return [
+                'success'     => false,
+                'status_code' => 400,
+                'data'        => ['error' => 'Lead form creation needs a connection id, a form name and a privacy policy URL.'],
+            ];
+        }
+
+        $questions = [];
+        foreach ((array)($spec['questions'] ?? []) as $qType) {
+            if (!is_scalar($qType)) {
+                continue;
+            }
+            $qType = strtoupper(trim((string)$qType));
+            if (in_array($qType, AdDestination::LEAD_QUESTIONS, true)) {
+                $questions[] = ['type' => $qType];
+            }
+        }
+        if ($questions === []) {
+            $questions[] = ['type' => 'EMAIL'];
+        }
+
+        $body = [
+            'platform'        => 'meta',
+            'name'            => mb_substr($name, 0, 200),
+            'privacyPolicyUrl' => $privacy,
+            'questions'       => $questions,
+        ];
+
+        $result = self::makeV2Request(
+            'accounts/' . rawurlencode($accountId) . '/lead-forms',
+            'POST',
+            $body,
+            ['headers' => ['Idempotency-Key: ' . mb_substr($idempotencyKey, 0, 255)]]
+        );
+
+        // Normalize the created form id onto data.lead_form_id so the worker
+        // persists one stable key regardless of the response envelope.
+        if (!empty($result['success']) && is_array($result['data'] ?? null)) {
+            $formId = (string)($result['data']['id']
+                ?? ($result['data']['formId'] ?? '')
+                ?? ($result['data']['leadFormId'] ?? '')
+                ?? (($result['data']['form']['id'] ?? '')));
+            if ($formId !== '') {
+                $result['data']['lead_form_id'] = $formId;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * List leads collected by a lead form (V2 `GET /v2/lead-forms/{formId}/leads`).
+     * Cursor-paginated: follows `nextCursor` up to a bounded page count.
+     *
+     * @return array{success:bool, leads:array, simulated:bool}
+     */
+    public static function listLeadFormLeads(string $formId, int $maxPages = 5): array
+    {
+        $formId = trim($formId);
+        if ($formId === '') {
+            return ['success' => false, 'leads' => [], 'simulated' => false];
+        }
+
+        $leads = [];
+        $cursor = '';
+        $simulated = false;
+        for ($page = 0; $page < max(1, $maxPages); $page++) {
+            $query = $cursor !== '' ? '?cursor=' . rawurlencode($cursor) : '';
+            $res = self::makeV2Request('lead-forms/' . rawurlencode($formId) . '/leads' . $query, 'GET');
+            if (empty($res['success'])) {
+                return ['success' => false, 'leads' => $leads, 'simulated' => false];
+            }
+            $data = is_array($res['data'] ?? null) ? $res['data'] : [];
+            if (!empty($data['simulated'])) {
+                $simulated = true;
+            }
+            $items = (array)($data['items'] ?? ($data['leads'] ?? ($data['data'] ?? [])));
+            foreach ($items as $item) {
+                if (is_array($item)) {
+                    $leads[] = $item;
+                }
+            }
+            $next = (string)($data['nextCursor'] ?? ($data['next_cursor'] ?? ''));
+            $hasMore = (bool)($data['hasMore'] ?? ($data['has_more'] ?? false));
+            if ($next === '' || !$hasMore) {
+                break;
+            }
+            $cursor = $next;
+        }
+        return ['success' => true, 'leads' => $leads, 'simulated' => $simulated];
     }
 
     /**
@@ -2280,7 +2576,7 @@ class ThirdPartyGateway
 
         $config = self::getGatewayConfig('zernio');
         $apiKey = (string)($config['api_key'] ?? '');
-        if (self::isPlaceholderKey($apiKey)) {
+        if (self::isForceSandbox() || self::isPlaceholderKey($apiKey)) {
             return self::simulateV2Response('tracking/conversions', 'POST', [
                 'accountId' => $accountId,
                 'destinationId' => $destinationId,
@@ -2379,7 +2675,7 @@ class ThirdPartyGateway
 
         $config = self::getGatewayConfig('zernio');
         $apiKey = (string)($config['api_key'] ?? '');
-        if (self::isPlaceholderKey($apiKey)) {
+        if (self::isForceSandbox() || self::isPlaceholderKey($apiKey)) {
             return [
                 'success' => true,
                 'status_code' => 202,

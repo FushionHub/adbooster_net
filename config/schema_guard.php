@@ -131,6 +131,26 @@ class SchemaGuard
             KEY `idx_lead_orders_status` (`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
+        // Meta instant-form submissions pulled from Zernio
+        // (GET /v2/lead-forms/{formId}/leads by cron/queue_worker). One row
+        // per gateway lead, deduplicated on gateway_lead_id. PII lives in
+        // fields_json (the form's own question → answer map).
+        'lead_form_submissions' => "CREATE TABLE IF NOT EXISTS `lead_form_submissions` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT NOT NULL,
+            `campaign_id` INT NOT NULL,
+            `lead_form_id` VARCHAR(64) NOT NULL,
+            `gateway_lead_id` VARCHAR(64) NULL,
+            `fields_json` LONGTEXT NOT NULL,
+            `status` ENUM('new','contacted','qualified','converted','spam') NOT NULL DEFAULT 'new',
+            `captured_at` DATETIME NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_lead_form_gateway_lead` (`gateway_lead_id`),
+            KEY `idx_lead_sub_user_campaign` (`user_id`, `campaign_id`),
+            KEY `idx_lead_sub_form` (`lead_form_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
         // Payment webhook delivery log (payment-webhook.php writes every
         // verified/unverified attempt here). Column shape mirrors the master
         // dump exactly — this guard covers deployments that predate it.
