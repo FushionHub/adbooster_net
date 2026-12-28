@@ -161,6 +161,49 @@ final class AdDestinationTest extends TestCase
         self::assertSame(['call', 'instagram', 'messenger', 'whatsapp'], $messaging);
     }
 
+    /** Valid lead-form inputs, per the V2 lead-forms doc (name ≤200,
+     *  privacy URL, ≥1 prefilled question, landing link on the ad). */
+    private static function leadFormFields(): array
+    {
+        return [
+            'destination_url'       => 'https://example.test/offer',
+            'lead_form_name'        => 'Demo request form',
+            'lead_form_privacy_url' => 'https://example.test/privacy',
+            'lead_form_questions'   => ['EMAIL'],
+        ];
+    }
+
+    public function testLeadFormAllowedOnMetaAndLinkedIn(): void
+    {
+        // The V2 lead-forms endpoint serves platform 'meta' AND 'linkedin'
+        // (doc: "The same endpoint serves LinkedIn Ads … platform must match
+        // the network of accountId").
+        self::assertSame([], AdDestination::validate('lead_form', 'meta', self::leadFormFields()));
+        self::assertSame([], AdDestination::validate('lead_form', 'linkedin', self::leadFormFields()));
+    }
+
+    public function testLeadFormRejectedOnOtherNetworks(): void
+    {
+        foreach (['google', 'tiktok', 'pinterest', 'x', 'reddit', 'openai', 'microsoft_ads', 'amazon', 'apple', 'trade_desk', 'snapchat'] as $net) {
+            $errors = AdDestination::validate('lead_form', $net, self::leadFormFields());
+            self::assertNotSame([], $errors, "lead_form must be rejected on {$net}");
+        }
+        // The WhatsApp network is Click-to-WhatsApp by definition — its
+        // early return refuses any foreign destination type.
+        $waErrors = AdDestination::validate('lead_form', 'whatsapp', self::leadFormFields());
+        self::assertNotSame([], $waErrors);
+    }
+
+    public function testMessagingStayMetaOnlyEvenOnLinkedIn(): void
+    {
+        // Lead forms are the ONLY non-website type LinkedIn may run; the
+        // messaging destinations remain Meta-only (click-to-chat semantics).
+        foreach (['messenger', 'instagram', 'call', 'facebook_page', 'instagram_profile'] as $type) {
+            self::assertNotSame([], AdDestination::validate($type, 'linkedin', ['destination_url' => 'https://example.test']));
+        }
+        self::assertNotSame([], AdDestination::validate('messenger', 'google', ['destination_url' => 'https://example.test']));
+    }
+
     public function testSpecBlockForMessagingCallAndLeadForm(): void
     {
         $msg = AdDestination::specBlock('messenger', ['welcome_message' => 'Hi there!']);

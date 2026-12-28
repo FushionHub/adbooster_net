@@ -19,6 +19,51 @@ final class ZernioGatewayRoutesTest extends TestCase
         self::assertSame('googleads', ThirdPartyGateway::zernioPlatformSegment('google_ads'));
     }
 
+    public function testAllThirteenAdNetworksMapToDocumentedConnectionPlatforms(): void
+    {
+        // The V2 connections platform universe (OpenAPI, POST /connections)
+        // carries one '*ads' connection platform per supported ad network —
+        // every create-ad chip must resolve to one of them.
+        $expected = [
+            'meta'          => 'metaads',
+            'google'        => 'googleads',
+            'linkedin'      => 'linkedinads',
+            'tiktok'        => 'tiktokads',
+            'pinterest'     => 'pinterestads',
+            'x'             => 'xads',
+            'openai'        => 'openaiads',
+            'reddit'        => 'redditads',
+            'microsoft_ads' => 'microsoftads',
+            'amazon'        => 'amazonads',
+            'trade_desk'    => 'tradedeskads',
+            'snapchat'      => 'snapchatads',
+            'apple'         => 'appleads',
+        ];
+        foreach ($expected as $chip => $connectionPlatform) {
+            self::assertSame(
+                $connectionPlatform,
+                ThirdPartyGateway::zernioAdsConnectionPlatform($chip),
+                "create-ad chip '{$chip}' must connect as '{$connectionPlatform}'"
+            );
+        }
+        // Aliases the UI and API also use.
+        self::assertSame('xads', ThirdPartyGateway::zernioAdsConnectionPlatform('twitter'));
+        self::assertSame('tradedeskads', ThirdPartyGateway::zernioAdsConnectionPlatform('tradedesk'));
+        self::assertSame('metaads', ThirdPartyGateway::zernioAdsConnectionPlatform('whatsapp'));
+    }
+
+    public function testTradeDeskAccountSegmentMatchesTheDocumentedPlatformName(): void
+    {
+        // GET /ad-accounts platform enum uses the plain 'tradedesk' name —
+        // the account-matching segment must resolve to exactly that (the old
+        // default passed the raw 'trade_desk' through and never matched).
+        self::assertSame('tradedesk', ThirdPartyGateway::zernioPlatformSegment('trade_desk'));
+        self::assertSame('tradedesk', ThirdPartyGateway::zernioPlatformSegment('tradedesk'));
+        // Plain-name segments for the networks the enum spells plainly.
+        self::assertSame('twitter', ThirdPartyGateway::zernioPlatformSegment('x'));
+        self::assertSame('redditads', ThirdPartyGateway::zernioPlatformSegment('reddit'));
+    }
+
     public function testConversionRequiresVerifiedAccountAndDestinationIds(): void
     {
         $withoutAccount = ThirdPartyGateway::sendConversionEvent([

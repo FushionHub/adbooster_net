@@ -106,7 +106,7 @@ function handleCreateCampaign(int $userId): void
         }
     }
 
-    $validTypes = ['meta', 'instagram', 'tiktok', 'google_ads', 'linkedin', 'pinterest', 'snapchat', 'microsoft_ads', 'whatsapp', 'combo_pack'];
+    $validTypes = ['meta', 'instagram', 'tiktok', 'google_ads', 'linkedin', 'pinterest', 'x', 'reddit', 'openai', 'snapchat', 'microsoft_ads', 'amazon', 'apple', 'trade_desk', 'whatsapp', 'combo_pack'];
     if (!in_array($body['campaign_type'], $validTypes, true)) {
         jsonResponse(400, ['success' => false, 'error' => 'Invalid campaign type. Valid: ' . implode(', ', $validTypes)]);
     }
@@ -177,13 +177,19 @@ function handleCreateCampaign(int $userId): void
     }
 
     $accountPlatforms = match ($body['campaign_type']) {
-        'meta', 'instagram', 'whatsapp' => ['meta', 'facebook', 'instagram'],
-        'tiktok' => ['tiktok'],
-        'google_ads' => ['google', 'google_ads'],
-        'linkedin' => ['linkedin'],
-        'pinterest' => ['pinterest'],
-        'snapchat' => ['snapchat'],
-        'microsoft_ads' => ['microsoft_ads', 'microsoftads'],
+        'meta', 'instagram', 'whatsapp' => ['meta', 'facebook', 'instagram', 'metaads'],
+        'tiktok' => ['tiktok', 'tiktokads'],
+        'google_ads' => ['google', 'google_ads', 'googleads'],
+        'linkedin' => ['linkedin', 'linkedinads'],
+        'pinterest' => ['pinterest', 'pinterestads'],
+        'x' => ['x', 'twitter', 'xads'],
+        'reddit' => ['reddit', 'redditads'],
+        'openai' => ['openai', 'openaiads', 'chatgpt'],
+        'snapchat' => ['snapchat', 'snapchatads'],
+        'microsoft_ads' => ['microsoft_ads', 'microsoftads', 'microsoft'],
+        'amazon' => ['amazon', 'amazonads'],
+        'apple' => ['apple', 'appleads'],
+        'trade_desk' => ['trade_desk', 'tradedesk', 'tradedeskads'],
         default => [],
     };
     $accountPlaceholders = implode(', ', array_fill(0, count($accountPlatforms), '?'));
@@ -257,8 +263,14 @@ function handleCreateCampaign(int $userId): void
             'google_ads' => ['google'],
             'linkedin'   => ['linkedin'],
             'pinterest'  => ['pinterest'],
+            'x'          => ['x'],
+            'reddit'     => ['reddit'],
+            'openai'     => ['openai'],
             'snapchat'   => ['snapchat'],
             'microsoft_ads' => ['microsoft_ads'],
+            'amazon'     => ['amazon'],
+            'apple'      => ['apple'],
+            'trade_desk' => ['trade_desk'],
             'whatsapp'   => ['whatsapp'],
         ];
         $zPlatforms = $platformRoutes[$body['campaign_type']] ?? ['meta'];

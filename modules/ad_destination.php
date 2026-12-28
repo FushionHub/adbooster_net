@@ -135,8 +135,16 @@ final class AdDestination
             return $errors;
         }
 
-        if ($type !== 'website' && !in_array($platform, self::META_NETWORKS, true)) {
-            $errors[] = 'Messaging, call and lead-form destinations are only available on Meta campaigns — other networks always link to a website.';
+        if ($type === 'lead_form') {
+            // Instant forms serve Meta AND LinkedIn (the V2 lead-forms
+            // endpoint takes platform 'meta' | 'linkedin' — the form must
+            // match the network of the ad account).
+            if (!in_array($platform, ['meta', 'linkedin'], true)) {
+                $errors[] = 'Lead-form ads are available on Meta and LinkedIn campaigns — other networks always link to a website.';
+                return $errors;
+            }
+        } elseif ($type !== 'website' && !in_array($platform, self::META_NETWORKS, true)) {
+            $errors[] = 'Messaging and call destinations are only available on Meta campaigns — other networks always link to a website.';
             return $errors;
         }
 

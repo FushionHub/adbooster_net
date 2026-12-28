@@ -26,9 +26,36 @@ $dispatchPlatforms = [
     'tiktok' => ['label' => 'TikTok Ads', 'icon' => 'ph-tiktok-logo', 'color' => '#00f2fe'],
     'google' => ['label' => 'Google Ads / PMax', 'icon' => 'ph-google-logo', 'color' => '#4285F4'],
     'linkedin' => ['label' => 'LinkedIn Ads', 'icon' => 'ph-linkedin-logo', 'color' => '#0a66c2'],
+    'pinterest' => ['label' => 'Pinterest Ads', 'icon' => 'ph-pinterest-logo', 'color' => '#E60023'],
+    'x' => ['label' => 'X Ads', 'icon' => 'ph-x-logo', 'color' => '#ffffff'],
+    'reddit' => ['label' => 'Reddit Ads', 'icon' => 'ph-reddit-logo', 'color' => '#FF4500'],
+    'openai' => ['label' => 'OpenAI / ChatGPT Ads', 'icon' => 'ph-robot', 'color' => '#10A37F'],
     'snapchat' => ['label' => 'Snapchat Ads', 'icon' => 'ph-ghost', 'color' => '#FFFC00'],
     'microsoft_ads' => ['label' => 'Microsoft Ads', 'icon' => 'ph-windows-logo', 'color' => '#00A4EF'],
+    'amazon' => ['label' => 'Amazon Ads', 'icon' => 'ph-amazon-logo', 'color' => '#FF9900'],
+    'apple' => ['label' => 'Apple Ads', 'icon' => 'ph-apple-logo', 'color' => '#A2AAAD'],
+    'trade_desk' => ['label' => 'The Trade Desk', 'icon' => 'ph-crosshair', 'color' => '#1B6EF3'],
     'whatsapp' => ['label' => 'WhatsApp Click-to-WhatsApp', 'icon' => 'ph-whatsapp-logo', 'color' => '#25D366'],
+];
+
+// connected_accounts.platform_name values that satisfy each network chip —
+// the plain chip id plus the aliases the Zernio connection flows may store
+// (organic-style names and the '*ads' connection platform forms).
+$networkAccountNames = [
+    'meta'          => ['meta', 'facebook', 'instagram', 'metaads'],
+    'whatsapp'      => ['meta', 'facebook', 'instagram', 'metaads'],
+    'tiktok'        => ['tiktok', 'tiktokads'],
+    'google'        => ['google', 'google_ads', 'googleads'],
+    'linkedin'      => ['linkedin', 'linkedinads'],
+    'pinterest'     => ['pinterest', 'pinterestads'],
+    'x'             => ['x', 'twitter', 'xads'],
+    'reddit'        => ['reddit', 'redditads'],
+    'openai'        => ['openai', 'openaiads', 'chatgpt'],
+    'snapchat'      => ['snapchat', 'snapchatads'],
+    'microsoft_ads' => ['microsoft_ads', 'microsoftads', 'microsoft'],
+    'amazon'        => ['amazon', 'amazonads'],
+    'apple'         => ['apple', 'appleads'],
+    'trade_desk'    => ['trade_desk', 'tradedesk', 'tradedeskads'],
 ];
 
 // ── AJAX: AI ad copywriter (Groq LPU, 1 credit) ──
@@ -208,15 +235,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $selectedPlatform = $reqPlatforms[0] ?? '';
-        $accountPlatformNames = match ($selectedPlatform) {
-            'meta', 'whatsapp' => ['meta', 'facebook', 'instagram'],
-            'tiktok' => ['tiktok'],
-            'google' => ['google', 'google_ads'],
-            'linkedin' => ['linkedin'],
-            'snapchat' => ['snapchat'],
-            'microsoft_ads' => ['microsoft_ads', 'microsoftads'],
-            default => [],
-        };
+        $accountPlatformNames = $networkAccountNames[$selectedPlatform] ?? [];
         $campaignAccount = null;
         foreach ($connections as $connection) {
             if (in_array(strtolower((string)$connection['platform_name']), $accountPlatformNames, true)) {
@@ -517,9 +536,7 @@ require_once __DIR__ . '/includes/app_header.php';
                         <label class="form-label fw-bold text-white mb-2" style="font-size:14px;">1. Advertising Networks <span style="font-weight:500;color:var(--blue);font-size:12px;">(managed &amp; orchestrated via Zernio Ad Engine)</span></label>
                         <div style="display:flex;flex-wrap:wrap;gap:10px;">
                             <?php foreach ($dispatchPlatforms as $pId => $pInfo):
-                                $accountPlatformNames = $pId === 'whatsapp'
-                                    ? ['meta', 'facebook', 'instagram']
-                                    : ($pId === 'google' ? ['google', 'google_ads'] : ($pId === 'microsoft_ads' ? ['microsoft_ads', 'microsoftads'] : [$pId]));
+                                $accountPlatformNames = $networkAccountNames[$pId] ?? [$pId];
                                 $isConnected = count(array_intersect($accountPlatformNames, $connectedPlatforms)) > 0;
                                 $connectPlatform = $pId === 'whatsapp' ? 'meta' : $pId;
                                 $connectLabel = $pId === 'whatsapp' ? 'Connect Meta account' : '(Connect)';
@@ -906,23 +923,36 @@ function syncDestinationUI() {
     if (!section) return;
     const nets = Array.from(document.querySelectorAll('input[name="platforms[]"]:checked')).map(i => i.value);
     const isMetaNet = nets.includes('meta') || nets.includes('whatsapp');
+    const isLinkedin = nets.includes('linkedin');
+    const waOnly = nets.includes('whatsapp') && !nets.includes('meta');
 
-    // Non-Meta networks only support website destinations — reset the radio
-    // so the server never receives a Meta-only destination for Google etc.
+    // Destination types each selected network can run — mirrors the server
+    // contract (AdDestination::validate): messaging/call/page destinations
+    // are Meta-only, instant lead forms run on Meta AND LinkedIn, every
+    // other network links to a website.
+    let allowed;
+    if (waOnly)          allowed = ['whatsapp'];
+    else if (isMetaNet)  allowed = ['website', 'facebook_page', 'instagram_profile', 'whatsapp', 'messenger', 'instagram', 'call', 'lead_form'];
+    else if (isLinkedin) allowed = ['website', 'lead_form'];
+    else                 allowed = ['website'];
+
+    // The WhatsApp network is Click-to-WhatsApp by definition; a type the
+    // network cannot run is reset so the server never receives it.
     let type = document.querySelector('input[name="destination_type"]:checked')?.value || 'website';
-    if (!isMetaNet && type !== 'website') {
-        const websiteRadio = document.querySelector('input[name="destination_type"][value="website"]');
-        if (websiteRadio) websiteRadio.checked = true;
-        type = 'website';
-    }
-    // The WhatsApp network is Click-to-WhatsApp by definition.
-    if (nets.includes('whatsapp') && !nets.includes('meta')) {
-        const waRadio = document.querySelector('input[name="destination_type"][value="whatsapp"]');
-        if (waRadio) waRadio.checked = true;
-        type = 'whatsapp';
+    if (!allowed.includes(type)) {
+        const fallback = document.querySelector(`input[name="destination_type"][value="${allowed[0]}"]`);
+        if (fallback) fallback.checked = true;
+        type = allowed[0];
     }
 
-    section.style.display = isMetaNet ? '' : 'none';
+    // Section visible whenever a network is selected: every network needs
+    // the landing-page URL field (website destination), not just Meta.
+    section.style.display = nets.length ? '' : 'none';
+
+    // Hide the destination types the selected network(s) cannot run.
+    document.querySelectorAll('.dest-chip').forEach(chip => {
+        chip.style.display = allowed.includes(chip.dataset.dest) ? '' : 'none';
+    });
 
     // Chip highlight
     document.querySelectorAll('.dest-chip').forEach(chip => {
@@ -939,7 +969,9 @@ function syncDestinationUI() {
     show('waTemplateGroup', nets.includes('whatsapp'));
 
     const hint = document.getElementById('destinationHint');
-    if (hint) hint.textContent = isMetaNet ? (DEST_HINTS[type] || '') : 'This network links to a website destination.';
+    if (hint) hint.textContent = nets.length
+        ? (allowed.includes(type) ? (DEST_HINTS[type] || '') : 'This network links to a website destination.')
+        : 'Select a network to choose where the ad sends people.';
     const urlLabel = document.getElementById('destUrlLabel');
     if (urlLabel) {
         urlLabel.textContent = type === 'call' ? 'Landing Page URL (required with call ads)'

@@ -148,9 +148,13 @@ if (isset($_GET['action']) && $_GET['action'] === 'zernio_connected') {
     // ad-account lookup and campaign launch fail).
     $isGoogleBusiness = $network === 'google_business';
     $segment = ThirdPartyGateway::zernioPlatformSegment($network) ?: $network;
+    // Ad connections may surface either the plain network name or the
+    // Zernio '*ads' connection platform on GET /v2/accounts — accept both
+    // so every network's callback matches its own account.
+    $adsSegment = ThirdPartyGateway::zernioAdsConnectionPlatform($network) ?: $network;
     $match = null;
     foreach (ThirdPartyGateway::zernioListAccountsForUser($userId) as $za) {
-        if (($za['platform'] ?? '') === $segment && !empty($za['id'])) {
+        if (in_array(($za['platform'] ?? ''), [$segment, $adsSegment], true) && !empty($za['id'])) {
             $match = $za;
             break;
         }
@@ -254,8 +258,14 @@ $adList = [
     'google'    => ['label' => 'Google Ads & PMax',  'icon' => 'ph-google-logo',    'color' => '#4285F4', 'desc' => 'High-intent search, Performance Max, and YouTube video ads'],
     'linkedin'  => ['label' => 'LinkedIn Ads',       'icon' => 'ph-linkedin-logo',  'color' => '#0A66C2', 'desc' => 'B2B lead-gen campaigns, sponsored content, and job ads'],
     'pinterest' => ['label' => 'Pinterest Ads',      'icon' => 'ph-pinterest-logo', 'color' => '#E60023', 'desc' => 'Product pins, shopping spotlights, and affinity targeting'],
-    'snapchat' => ['label' => 'Snapchat Ads', 'icon' => 'ph-ghost', 'color' => '#FFFC00', 'desc' => 'Snapchat ad campaigns managed through Zernio'],
-    'microsoft_ads' => ['label' => 'Microsoft Ads', 'icon' => 'ph-windows-logo', 'color' => '#00A4EF', 'desc' => 'Microsoft Advertising campaigns managed through Zernio'],
+    'x'         => ['label' => 'X Ads',              'icon' => 'ph-x-logo',         'color' => '#ffffff', 'desc' => 'Promoted posts, keyword targeting, and conversation campaigns'],
+    'reddit'    => ['label' => 'Reddit Ads',         'icon' => 'ph-reddit-logo',    'color' => '#FF4500', 'desc' => 'Subreddit targeting, interest communities, and conversation ads'],
+    'openai'    => ['label' => 'OpenAI / ChatGPT Ads', 'icon' => 'ph-robot',        'color' => '#10A37F', 'desc' => 'Ads surfaced inside ChatGPT conversations'],
+    'snapchat'  => ['label' => 'Snapchat Ads',       'icon' => 'ph-ghost',          'color' => '#FFFC00', 'desc' => 'Snapchat ad campaigns managed through Zernio'],
+    'microsoft_ads' => ['label' => 'Microsoft Ads',  'icon' => 'ph-windows-logo',   'color' => '#00A4EF', 'desc' => 'Microsoft Advertising campaigns managed through Zernio'],
+    'amazon'    => ['label' => 'Amazon Ads',         'icon' => 'ph-amazon-logo',    'color' => '#FF9900', 'desc' => 'Sponsored Products, Sponsored Brands, and Sponsored Display'],
+    'apple'     => ['label' => 'Apple Ads',          'icon' => 'ph-apple-logo',     'color' => '#A2AAAD', 'desc' => 'App Store search campaigns, ad groups, and keywords'],
+    'trade_desk' => ['label' => 'The Trade Desk',    'icon' => 'ph-crosshair',      'color' => '#1B6EF3', 'desc' => 'Programmatic DSP campaigns, ad groups, and base bids'],
 ];
 
 $pageTitle = 'Connected Accounts & Third-Party Gateways — ' . get_setting('site_name', 'Adsbooster.net');

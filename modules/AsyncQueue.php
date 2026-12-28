@@ -839,7 +839,10 @@ class AsyncQueue
             $formRes = ThirdPartyGateway::createLeadForm(
                 $adAccountId,
                 $spec['lead_form'],
-                'adsbooster_leadform_' . $campaignId
+                'adsbooster_leadform_' . $campaignId,
+                // The form must match the ad account's network: Meta forms
+                // on meta/whatsapp campaigns, LinkedIn forms on LinkedIn.
+                in_array('linkedin', $platforms, true) ? 'linkedin' : 'meta'
             );
             $createdId     = trim((string)($formRes['data']['lead_form_id'] ?? ''));
             $formSimulated = !empty($formRes['data']['simulated']);

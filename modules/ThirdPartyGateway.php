@@ -1378,6 +1378,7 @@ class ThirdPartyGateway
             'snapchat', 'snapchat_ads', 'snapchatads' => 'snapchatads',
             'microsoft', 'microsoft_ads', 'microsoftads' => 'microsoftads',
             'reddit', 'reddit_ads', 'redditads' => 'redditads',
+            'trade_desk', 'tradedesk', 'trade_desk_ads' => 'tradedesk',
             default => $n !== '' ? $n : null,
         };
     }
@@ -1405,6 +1406,7 @@ class ThirdPartyGateway
             'openai', 'chatgpt' => 'openaiads',
             'amazon', 'amazon_ads', 'amazonads' => 'amazonads',
             'apple', 'apple_ads', 'appleads' => 'appleads',
+            'trade_desk', 'tradedesk', 'trade_desk_ads', 'tradedeskads' => 'tradedeskads',
             default => $n !== '' ? $n : null,
         };
     }
@@ -1672,14 +1674,21 @@ class ThirdPartyGateway
         if ($destType === 'website' && $requestedPlatform === 'whatsapp') {
             $destType = 'whatsapp'; // the WhatsApp network is CTWA by definition
         }
-        // Destinations other than website are Meta-only: another network
-        // has no WhatsApp/Messenger/lead-form click-through semantics.
-        if ($destType !== 'website' && !in_array($requestedPlatform, ['meta', 'whatsapp', ''], true)) {
+        // Destinations other than website are network-gated: messaging/call
+        // (and page destinations) are Meta-only — another network has no
+        // WhatsApp/Messenger click-through semantics — while instant lead
+        // forms also run on LinkedIn (platform: 'linkedin' on the V2
+        // lead-forms endpoint).
+        $destNetworks = $destType === 'lead_form'
+            ? ['meta', 'whatsapp', 'linkedin', '']
+            : ['meta', 'whatsapp', ''];
+        if ($destType !== 'website' && !in_array($requestedPlatform, $destNetworks, true)) {
             return [
                 'success' => false,
                 'status_code' => 400,
                 'data' => ['error' => 'The "' . (AdDestination::labels()[$destType] ?? $destType)
-                    . '" destination is a Meta advertising destination — select the Meta network to use it.'],
+                    . '" destination is not available on the ' . ($requestedPlatform ?: 'selected')
+                    . ' network — select ' . ($destType === 'lead_form' ? 'Meta or LinkedIn' : 'Meta') . ' to use it.'],
             ];
         }
         $messagingDest = AdDestination::messagingDestination($destType);
@@ -2035,10 +2044,12 @@ class ThirdPartyGateway
      * (EMAIL / PHONE / FULL_NAME …) carry only `type`; CUSTOM questions need
      * key + label (+ options).
      *
-     * @param array $spec {name, privacy_policy_url, questions: string[]}
+     * @param array  $spec {name, privacy_policy_url, questions: string[]}
+     * @param string $platform Form network — 'meta' or 'linkedin' (the V2
+     *                 endpoint requires platform to match accountId's network)
      * @return array{success:bool, data:array} data.lead_form_id set on success
      */
-    public static function createLeadForm(string $accountId, array $spec, string $idempotencyKey): array
+    public static function createLeadForm(string $accountId, array $spec, string $idempotencyKey, string $platform = 'meta'): array
     {
         $accountId = trim($accountId);
         $name = trim((string)($spec['name'] ?? ''));
@@ -2050,6 +2061,7 @@ class ThirdPartyGateway
                 'data'        => ['error' => 'Lead form creation needs a connection id, a form name and a privacy policy URL.'],
             ];
         }
+        $platform = strtolower(trim($platform)) === 'linkedin' ? 'linkedin' : 'meta';
 
         $questions = [];
         foreach ((array)($spec['questions'] ?? []) as $qType) {
@@ -2066,7 +2078,7 @@ class ThirdPartyGateway
         }
 
         $body = [
-            'platform'        => 'meta',
+            'platform'        => $platform,
             'name'            => mb_substr($name, 0, 200),
             'privacyPolicyUrl' => $privacy,
             'questions'       => $questions,
