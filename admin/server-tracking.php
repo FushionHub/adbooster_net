@@ -113,7 +113,7 @@ require_once __DIR__ . '/sidebar.php';
         <div class="admin-card d-flex align-items-center gap-3">
             <div class="card-icon purple"><i class="ph-bold ph-broadcast"></i></div>
             <div>
-                <div class="card-title">All-Time CAPI Events</div>
+                <div class="card-title">All-Time Events</div>
                 <div class="card-value"><?= number_format($totalEvents) ?></div>
             </div>
         </div>
@@ -170,13 +170,22 @@ require_once __DIR__ . '/sidebar.php';
                             <th>Event Name</th>
                             <th>Pixel / User</th>
                             <th>Event ID</th>
-                            <th>Meta CAPI</th>
-                            <th>TikTok Events</th>
+                            <th>Zernio Delivery</th>
+                            <th>Attribution</th>
                             <th>Timestamp</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($events as $e): ?>
+                            <?php
+                            // One profile-wide delivery status written by the
+                            // queue worker from the gateway's own answer —
+                            // never a fabricated 'delivered'.
+                            $deliveryStatus = (string)($e['delivery_status'] ?? '') ?: (string)($e['meta_capi_status'] ?? 'queued');
+                            $delivered = str_starts_with($deliveryStatus, 'gateway_dispatched');
+                            $unrouted  = $delivered && str_contains($deliveryStatus, 'no ad-account routing');
+                            $clickIds  = json_decode((string)($e['click_ids_json'] ?? ''), true) ?: [];
+                            ?>
                             <tr>
                                 <td>
                                     <span class="badge bg-dark border border-success text-success fw-bold">
@@ -191,20 +200,21 @@ require_once __DIR__ . '/sidebar.php';
                                     <code class="small text-muted"><?= htmlspecialchars(substr($e['event_id'] ?? '', 0, 16)) ?>...</code>
                                 </td>
                                 <td>
-                                    <?php $metaStatus = (string)($e['meta_capi_status'] ?? 'queued');
-                                          $metaOk = str_starts_with($metaStatus, 'gateway_dispatched') || $metaStatus === 'delivered'; ?>
-                                    <span class="badge-status <?= $metaOk ? 'active' : 'pending' ?>">
-                                        <i class="ph-bold <?= $metaOk ? 'ph-check' : 'ph-clock' ?>"></i>
-                                        <?= htmlspecialchars($metaStatus !== '' ? $metaStatus : 'pending') ?>
+                                    <span class="badge-status <?= $unrouted ? 'pending' : ($delivered ? 'active' : 'pending') ?>" title="<?= htmlspecialchars($deliveryStatus) ?>">
+                                        <i class="ph-bold <?= $deliveryStatus === 'simulated' ? 'ph-hourglass' : ($delivered ? 'ph-check' : 'ph-clock') ?>"></i>
+                                        <?= htmlspecialchars($deliveryStatus !== '' ? mb_substr($deliveryStatus, 0, 40) : 'pending') ?>
                                     </span>
                                 </td>
-                                <td>
-                                    <?php $ttStatus = (string)($e['tiktok_events_status'] ?? 'queued');
-                                          $ttOk = str_starts_with($ttStatus, 'gateway_dispatched') || $ttStatus === 'delivered'; ?>
-                                    <span class="badge-status <?= $ttOk ? 'active' : 'pending' ?>">
-                                        <i class="ph-bold <?= $ttOk ? 'ph-check' : 'ph-clock' ?>"></i>
-                                        <?= htmlspecialchars($ttStatus !== '' ? $ttStatus : 'pending') ?>
-                                    </span>
+                                <td class="text-muted small">
+                                    <?php if (isset($clickIds['ctwa_clid'])): ?>
+                                        <span class="badge bg-success-subtle text-success" title="WhatsApp ad click id">ctwa_clid</span>
+                                    <?php endif; ?>
+                                    <?php $others = count(array_diff_key($clickIds, ['ctwa_clid' => 1])); ?>
+                                    <?php if ($others > 0): ?>
+                                        <span class="badge bg-info-subtle text-info" title="<?= htmlspecialchars(implode(', ', array_keys($clickIds))) ?>"><?= $others ?> click id<?= $others > 1 ? 's' : '' ?></span>
+                                    <?php elseif (!isset($clickIds['ctwa_clid'])): ?>
+                                        —
+                                    <?php endif; ?>
                                 </td>
                                 <td class="text-muted small">
                                     <?= dt($e['created_at'], 'M j, H:i:s') ?>

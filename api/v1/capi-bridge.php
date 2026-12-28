@@ -24,6 +24,44 @@ if (isset($_GET['js'])) {
     header('Cache-Control: public, max-age=86400');
     echo <<<JS
 (function(){
+  var CLICK_PARAMS = ['fbclid','gclid','gbraid','wbraid','dclid','ttclid','msclkid','twclid','li_fat_id','epik','rdt_cid','rdt_uuid','sccid','scid','tdid','irclickid','awc','tblci','ob_click_id','oppref','ctwa_clid'];
+  var CLICK_COOKIES = {'_fbp':'fbp','_ttp':'ttp','_rdt_uuid':'rdt_uuid','_scid':'scid','_epik':'epik'};
+  var consent = null;
+
+  function cookie(name){
+    var parts = document.cookie ? document.cookie.split('; ') : [];
+    for (var i = 0; i < parts.length; i++) {
+      var idx = parts[i].indexOf('=');
+      if (idx > 0 && parts[i].slice(0, idx) === name) return decodeURIComponent(parts[i].slice(idx + 1));
+    }
+    return '';
+  }
+  function visitorId(){
+    var id = '';
+    try { id = localStorage.getItem('_azvid') || ''; } catch(e){}
+    if (!id) {
+      id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      try { localStorage.setItem('_azvid', id); document.cookie = '_azvid=' + id + ';path=/;max-age=31536000;samesite=strict'; } catch(e){}
+    }
+    return id;
+  }
+  // Ad attribution captured with every event: URL click ids (incl.
+  // ctwa_clid from a WhatsApp ad click), cookie-derived click ids and the
+  // first-party visitor id used to join backend events to site visits.
+  function attribution(){
+    var ids = {}, k, v;
+    try {
+      var q = window.location.search.replace(/^\\?/, '');
+      if (q) q.split('&').forEach(function(pair){
+        var i = pair.indexOf('='); if (i < 0) return;
+        var key = decodeURIComponent(pair.slice(0, i)).toLowerCase();
+        if (CLICK_PARAMS.indexOf(key) >= 0) ids[key] = decodeURIComponent(pair.slice(i + 1));
+      });
+    } catch(e){}
+    for (var c in CLICK_COOKIES) { v = cookie(c); if (v) ids[CLICK_COOKIES[c]] = v; }
+    return { clickIds: ids, visitorId: visitorId(), consent: consent };
+  }
+
   window.AdsboosterTrack = function(eventName, customData, userData) {
     var token = window._adsbooster_token || '';
     if (!token) return;
@@ -35,16 +73,21 @@ if (isset($_GET['js'])) {
         event_name: eventName || 'PageView',
         user_data: userData || {},
         custom_data: customData || {},
-        source_url: window.location.href
+        source_url: window.location.href,
+        attribution: attribution()
       })
     }).catch(function(){});
   };
-  if (window.Adsbooster && window.Adsbooster.q) {
-    window.Adsbooster.q.forEach(function(call){
-      if (call[0] === 'init') window._adsbooster_token = call[1];
-      if (call[0] === 'track') window.AdsboosterTrack(call[1], call[2], call[3]);
-    });
-  }
+  // Replace the pre-load queue stub with a real dispatcher, then drain the
+  // calls the snippet pushed before this library arrived (init / consent /
+  // track) so tracking works no matter when the tag loads.
+  var pending = (window.Adsbooster && window.Adsbooster.q) ? window.Adsbooster.q : [];
+  window.Adsbooster = function(kind, a, b, c){
+    if (kind === 'init') { window._adsbooster_token = a; }
+    else if (kind === 'consent') { if (a && typeof a === 'object') consent = a; }
+    else if (kind === 'track') { window.AdsboosterTrack(a, b, c); }
+  };
+  pending.forEach(function(call){ window.Adsbooster(call[0], call[1], call[2], call[3]); });
 })();
 JS;
     exit;
@@ -81,11 +124,35 @@ $userData = $body['user_data'] ?? [];
 $customData = $body['custom_data'] ?? [];
 $sourceUrl = $body['source_url'] ?? '';
 
+// Ad attribution the tag captured: URL/cookie click ids (fbclid, gclid,
+// ttclid, ctwa_clid …), the first-party visitor id and consent signals.
+// Click ids are ALSO re-read from source_url server-side, so a plain
+// fetch without this block still attributes correctly.
+$rawAttribution = is_array($body['attribution'] ?? null) ? $body['attribution'] : [];
+$attribution = [
+    'click_ids'     => is_array($rawAttribution['clickIds'] ?? null) ? $rawAttribution['clickIds'] : (is_array($rawAttribution['click_ids'] ?? null) ? $rawAttribution['click_ids'] : []),
+    'visitor_id'    => (string)($rawAttribution['visitorId'] ?? ($rawAttribution['visitor_id'] ?? '')),
+    'consent'       => is_array($rawAttribution['consent'] ?? null) ? $rawAttribution['consent'] : [],
+    'action_source' => (string)($rawAttribution['actionSource'] ?? ($rawAttribution['action_source'] ?? 'web')),
+    'messaging'     => is_array($rawAttribution['messaging'] ?? null) ? $rawAttribution['messaging'] : [],
+    'campaign'      => is_array($rawAttribution['campaign'] ?? null) ? $rawAttribution['campaign'] : [],
+];
+// Legacy top-level fields (older SDK builds / server-side callers).
+if ($attribution['click_ids'] === [] && is_array($body['click_ids'] ?? null)) {
+    $attribution['click_ids'] = $body['click_ids'];
+}
+if ($attribution['visitor_id'] === '' && !empty($body['visitor_id'])) {
+    $attribution['visitor_id'] = (string)$body['visitor_id'];
+}
+if ($attribution['messaging'] === [] && is_array($body['messaging'] ?? null)) {
+    $attribution['messaging'] = $body['messaging'];
+}
+
 if (empty($pixelToken)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'error' => 'Missing pixel_token parameter']);
     exit;
 }
 
-$res = ServerTrackingEngine::trackEvent($pixelToken, $eventName, $userData, $customData, $sourceUrl);
+$res = ServerTrackingEngine::trackEvent($pixelToken, $eventName, $userData, $customData, $sourceUrl, $attribution);
 echo json_encode($res);

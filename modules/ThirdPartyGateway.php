@@ -662,6 +662,80 @@ class ThirdPartyGateway
         }
 
         // Tracking / conversions ----------------------------------------
+        // List reads answer list envelopes (not the POST 202 shape) so
+        // callers can walk data[] while still seeing simulated: true.
+        if ($ep === 'tracking/ad-accounts' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [[
+                        'accountId'    => 'zern_sim_login_' . $id,
+                        'platform'     => 'meta',
+                        'adAccountId'  => 'act_sim' . $id,
+                        'name'         => 'Sandbox ad account (simulated)',
+                        'destinations' => [],
+                        'canCreate'    => true,
+                        'picked'       => null,
+                        'rules'        => [],
+                    ]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if ($ep === 'tracking/destinations' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [[
+                        'id'   => 'zern_sim_dest_' . $id,
+                        'name' => 'Sandbox destination (simulated)',
+                        'type' => 'Purchase',
+                    ]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if ($ep === 'tracking/destinations' && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => [
+                    'id'        => 'zern_sim_dest_' . $id,
+                    'name'      => (string)($body['name'] ?? 'Sandbox destination'),
+                    'type'      => (string)($body['type'] ?? 'Purchase'),
+                    'simulated' => true,
+                ],
+            ];
+        }
+        if ($ep === 'tracking/forwarding-rules' && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => [
+                    'id'            => 'zern_sim_rule_' . $id,
+                    'profileId'     => (string)($body['profileId'] ?? ''),
+                    'accountId'     => (string)($body['accountId'] ?? ''),
+                    'destinationId' => (string)($body['destinationId'] ?? ''),
+                    'sources'       => (array)($body['sources'] ?? ['web']),
+                    'simulated'     => true,
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'tracking/forwarding-rules') && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
         if (str_starts_with($ep, 'tracking/')) {
             return [
                 'success'     => true,
@@ -2667,6 +2741,297 @@ class ThirdPartyGateway
                 'data' => ['error' => $e->getMessage()],
             ];
         }
+    }
+
+    /**
+     * Public accessor for the owner's Zernio profile id (the per-user
+     * workspace every V2 call resolves against). Journey 'organic' for
+     * publishing/tracking, 'ads' for ad-account work. Returns the sandbox
+     * sentinel 'sim_profile' while the configured key is a placeholder —
+     * callers must treat that as simulated, never as a real workspace.
+     */
+    public static function userZernioProfileId(int $userId, string $journey = 'organic'): string
+    {
+        if ($userId <= 0) {
+            return '';
+        }
+        return self::ensureZernioProfileId($userId, $journey);
+    }
+
+    /**
+     * Build ONE event object for POST /v2/tracking/events (pure, unit
+     * tested). Contract per docs.zernio.com/products/conversions-api/send:
+     * eventName + eventTime (unix SECONDS) + eventId + user are required;
+     * click ids live in user.clickIds; the WhatsApp click id (ctwa_clid)
+     * rides there too, and business_messaging events carry messaging.
+     *
+     * @param array{
+     *   event_name?:string, event_time?:int|float, event_id?:string,
+     *   user?:array, click_ids?:array, visitor_id?:string,
+     *   value?:int|float, currency?:string, source_url?:string,
+     *   action_source?:string, messaging?:array, campaign?:array,
+     *   items?:array
+     * } $p
+     */
+    public static function buildTrackingEvent(array $p): array
+    {
+        $eventTime = (float)($p['event_time'] ?? time());
+        // A millisecond timestamp is the classic mistake; Zernio refuses it
+        // per destination with INVALID_EVENT_TIME — normalise here.
+        if ($eventTime > 1e12) {
+            $eventTime = $eventTime / 1000;
+        }
+
+        $event = [
+            'eventName' => mb_substr(trim((string)($p['event_name'] ?? 'PageView')), 0, 256) ?: 'PageView',
+            'eventTime' => (int)floor($eventTime),
+            'eventId'   => mb_substr(trim((string)($p['event_id'] ?? '')), 0, 256),
+            'user'      => [],
+        ];
+
+        $user = is_array($p['user'] ?? null) ? $p['user'] : [];
+        foreach ([
+            'email', 'phone', 'firstName', 'lastName', 'externalId',
+            'ipAddress', 'userAgent', 'country', 'city', 'state', 'zip',
+            'visitorId', 'leadId', 'orderId',
+        ] as $field) {
+            if (isset($user[$field]) && is_scalar($user[$field]) && (string)$user[$field] !== '') {
+                $event['user'][$field] = (string)$user[$field];
+            }
+        }
+        // Top-level visitor_id (the tag's first-party id) joins backend
+        // events to the site visits that carried the ad click ids.
+        if (empty($event['user']['visitorId']) && isset($p['visitor_id']) && trim((string)$p['visitor_id']) !== '') {
+            $event['user']['visitorId'] = mb_substr(trim((string)$p['visitor_id']), 0, 64);
+        }
+
+        // Click ids: fbclid/gclid/ttclid/… and ctwa_clid, keyed by the
+        // platform's own click-id name (propertyNames max 32 chars).
+        $clickIds = [];
+        foreach ([$p['click_ids'] ?? [], $user['clickIds'] ?? []] as $source) {
+            if (!is_array($source)) {
+                continue;
+            }
+            foreach ($source as $key => $value) {
+                $key = mb_substr(trim((string)$key), 0, 32);
+                if ($key === '' || !is_scalar($value)) {
+                    continue;
+                }
+                $value = trim((string)$value);
+                if ($value !== '') {
+                    $clickIds[$key] = mb_substr($value, 0, 256);
+                }
+            }
+        }
+        if ($clickIds !== []) {
+            $event['user']['clickIds'] = $clickIds;
+        }
+
+        $event['user'] = array_filter(
+            $event['user'],
+            static fn ($v): bool => $v !== null && $v !== ''
+        );
+
+        foreach (['value', 'currency', 'sourceUrl', 'actionSource', 'items'] as $field) {
+            $map = ['value' => 'value', 'currency' => 'currency', 'sourceUrl' => 'source_url', 'actionSource' => 'action_source', 'items' => 'items'];
+            $source = $map[$field];
+            if (isset($p[$source]) && $p[$source] !== '' && $p[$source] !== null) {
+                $event[$field] = $p[$source];
+            }
+        }
+        if (isset($event['value'])) {
+            $event['value'] = (float)$event['value'];
+        }
+        if (isset($event['currency'])) {
+            $event['currency'] = strtoupper(trim((string)$event['currency']));
+        }
+        if (isset($event['sourceUrl'])) {
+            $event['sourceUrl'] = (string)$event['sourceUrl'];
+        }
+        if (isset($event['actionSource'])) {
+            // Documented enum: web|app|offline|crm|phone_call|system_generated|business_messaging.
+            $allowed = ['web', 'app', 'offline', 'crm', 'phone_call', 'system_generated', 'business_messaging'];
+            $event['actionSource'] = in_array($event['actionSource'], $allowed, true) ? $event['actionSource'] : 'web';
+        }
+        if (!empty($event['items']) && is_array($event['items'])) {
+            $event['items'] = array_values(array_filter($event['items'], 'is_array'));
+            if ($event['items'] === []) {
+                unset($event['items']);
+            }
+        } else {
+            unset($event['items']);
+        }
+
+        if (!empty($p['messaging']) && is_array($p['messaging'])) {
+            // Meta business_messaging events: channel is mandatory or the
+            // request is refused with 400 (docs: send page + ctwa ids here).
+            $messaging = array_intersect_key(
+                $p['messaging'],
+                array_flip(['channel', 'wabaId', 'pageId', 'pageScopedUserId', 'instagramScopedUserId', 'instagramBusinessAccountId', 'ctwaClid', 'conversationId'])
+            );
+            if (!empty($messaging['channel'])) {
+                $event['messaging'] = $messaging;
+                $event['actionSource'] = 'business_messaging';
+            }
+        }
+
+        if (!empty($p['campaign']) && is_array($p['campaign'])) {
+            $campaign = array_intersect_key($p['campaign'], array_flip(['id', 'name']));
+            if ($campaign !== []) {
+                $event['campaign'] = $campaign;
+            }
+        }
+
+        if ($event['eventId'] === '') {
+            $event['eventId'] = 'evt_' . bin2hex(random_bytes(12));
+        }
+
+        return $event;
+    }
+
+    /**
+     * Deliver conversions the documented V2 way: POST /v2/tracking/events
+     * with the owner's profileId. Zernio hashes the identifiers, dedupes on
+     * eventId and fans the event out to the profile's forwarding rules
+     * (Meta, TikTok, Google Ads, LinkedIn … — whichever ad accounts the
+     * profile routes website events to). The request needs an
+     * Idempotency-Key so a retry never double-counts a conversion.
+     *
+     * @param array{
+     *   profile_id?:string, events?:array<array>, event?:array,
+     *   destinations?:array<string>, consent?:array, test_code?:string,
+     *   mode?:string
+     * } $payload
+     */
+    public static function sendTrackingEvent(array $payload): array
+    {
+        $profileId = trim((string)($payload['profile_id'] ?? ''));
+        if ($profileId === '') {
+            return [
+                'success'     => false,
+                'status_code' => 400,
+                'error'       => 'A Zernio profileId is required to send conversion events (the profile owns the forwarding rules).',
+                'data'        => ['error' => 'A Zernio profileId is required to send conversion events (the profile owns the forwarding rules).'],
+            ];
+        }
+
+        $events = is_array($payload['events'] ?? null) ? $payload['events'] : [];
+        if ($events === [] && is_array($payload['event'] ?? null)) {
+            $events = [self::buildTrackingEvent($payload['event'])];
+        }
+        $events = array_values(array_filter($events, 'is_array'));
+        if ($events === []) {
+            return [
+                'success'     => false,
+                'status_code' => 400,
+                'error'       => 'At least one conversion event is required.',
+                'data'        => ['error' => 'At least one conversion event is required.'],
+            ];
+        }
+
+        $body = ['profileId' => $profileId, 'events' => $events];
+        foreach (['destinations', 'consent'] as $key) {
+            if (!empty($payload[$key]) && is_array($payload[$key])) {
+                $body[$key] = $payload[$key];
+            }
+        }
+        if (!empty($payload['test_code'])) {
+            $body['testCode'] = (string)$payload['test_code'];
+        }
+        if (!empty($payload['mode'])) {
+            $body['mode'] = (string)$payload['mode'];
+        }
+
+        // Idempotency-Key = the event id plus its time (documented recipe):
+        // a retry with the same key and body is not sent twice.
+        $first = $events[0];
+        $idempotencyKey = mb_substr(
+            (string)($first['eventId'] ?? 'evt') . '-' . (string)($first['eventTime'] ?? time()),
+            0, 255
+        );
+
+        return self::makeV2Request('tracking/events', 'POST', $body, [
+            'headers' => ['Idempotency-Key: ' . $idempotencyKey],
+        ]);
+    }
+
+    /**
+     * Ad accounts whose conversions the profile can receive
+     * (GET /v2/tracking/ad-accounts?profileId=…): login id, network id,
+     * the destinations already available and any rules that exist.
+     */
+    public static function listTrackingAdAccounts(string $profileId): array
+    {
+        $profileId = trim($profileId);
+        if ($profileId === '') {
+            return ['success' => false, 'status_code' => 400, 'error' => 'A profileId is required.', 'data' => null];
+        }
+        return self::makeV2Request('tracking/ad-accounts', 'GET', [], ['query' => ['profileId' => $profileId, 'limit' => 100]]);
+    }
+
+    /**
+     * Existing conversion destinations (pixels, datasets, conversion
+     * actions) for one login: GET /v2/tracking/destinations?accountId=…
+     */
+    public static function listTrackingDestinations(array $query = []): array
+    {
+        return self::makeV2Request('tracking/destinations', 'GET', [], ['query' => $query + ['limit' => 50]]);
+    }
+
+    /**
+     * Create the destination a conversion lands in (Meta dataset / Google
+     * conversion action / LinkedIn rule) when the account has none:
+     * POST /v2/tracking/destinations. Confirmed ids only are persisted by
+     * the caller — simulated answers are never stored as real.
+     */
+    public static function createTrackingDestination(array $payload): array
+    {
+        $body = array_intersect_key($payload, array_flip([
+            'accountId', 'adAccountId', 'connectionId', 'name', 'type',
+            'attributionType', 'valueType', 'countingType', 'primaryForGoal', 'value',
+        ]));
+        if (empty($body['accountId']) && empty($body['adAccountId'])) {
+            return [
+                'success'     => false,
+                'status_code' => 400,
+                'error'       => 'A destination needs either the login accountId or the adAccountId.',
+                'data'        => ['error' => 'A destination needs either the login accountId or the adAccountId.'],
+            ];
+        }
+        return self::makeV2Request('tracking/destinations', 'POST', $body, [
+            'headers' => ['Idempotency-Key: dest-' . bin2hex(random_bytes(12))],
+        ]);
+    }
+
+    /**
+     * Route the profile's website events into one ad account's destination:
+     * POST /v2/tracking/forwarding-rules {profileId, accountId,
+     * destinationId, sources:['web']} — the documented no-code path the
+     * dashboard's "Turn on" performs.
+     */
+    public static function createForwardingRule(array $payload): array
+    {
+        $body = array_intersect_key($payload, array_flip([
+            'profileId', 'accountId', 'destinationId', 'eventNames',
+            'sources', 'eventNameMap', 'valueOverride', 'valueCondition',
+            'eventValues', 'agentPolicy', 'agentEventName', 'excludedUserFields',
+        ]));
+        foreach (['profileId', 'accountId', 'destinationId'] as $required) {
+            if (empty($body[$required])) {
+                return [
+                    'success'     => false,
+                    'status_code' => 400,
+                    'error'       => "A forwarding rule needs {$required}.",
+                    'data'        => ['error' => "A forwarding rule needs {$required}."],
+                ];
+            }
+        }
+        if (empty($body['sources'])) {
+            $body['sources'] = ['web'];
+        }
+        return self::makeV2Request('tracking/forwarding-rules', 'POST', $body, [
+            'headers' => ['Idempotency-Key: rule-' . bin2hex(random_bytes(12))],
+        ]);
     }
 
     /**

@@ -22,6 +22,19 @@ class SchemaGuard
      * ADD COLUMN keywords).
      */
     private const COLUMNS = [
+        // Server-side conversion events: ad attribution captured with the
+        // event (click ids incl. ctwa_clid, tag visitor id, Google consent
+        // signals, WhatsApp/Messenger conversation context) plus the
+        // profile-wide delivery status written by the queue worker.
+        'server_tracking_events' => [
+            'click_ids_json'  => 'LONGTEXT NULL',
+            'visitor_id'      => 'VARCHAR(64) NULL',
+            'consent_json'    => 'VARCHAR(500) NULL',
+            'action_source'   => 'VARCHAR(40) NULL',
+            'messaging_json'  => 'LONGTEXT NULL',
+            'campaign_json'   => 'VARCHAR(500) NULL',
+            'delivery_status' => 'VARCHAR(160) NULL',
+        ],
         // Webhook delivery retry counter (SEC-3): auto-disable only after 5
         // consecutive failures, not the first transient timeout.
         'webhooks' => [
@@ -131,6 +144,44 @@ class SchemaGuard
             KEY `idx_lead_orders_status` (`status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
+        // Server-side conversion tracking (createPixel / trackEvent). Kept
+        // identical to database/migrate_features.php so a fresh install and
+        // the test database both have the ingestion tables; the attribution
+        // columns (click ids, consent, delivery status) are added by COLUMNS.
+        'server_tracking_pixels' => "CREATE TABLE IF NOT EXISTS `server_tracking_pixels` (
+            `id` INT NOT NULL AUTO_INCREMENT,
+            `user_id` INT NOT NULL,
+            `pixel_token` VARCHAR(100) NOT NULL,
+            `name` VARCHAR(255) NOT NULL,
+            `meta_pixel_id` VARCHAR(100) NULL,
+            `meta_test_event_code` VARCHAR(100) NULL,
+            `tiktok_pixel_id` VARCHAR(100) NULL,
+            `tiktok_test_event_code` VARCHAR(100) NULL,
+            `domain_verified` VARCHAR(255) NULL,
+            `is_active` TINYINT(1) NULL DEFAULT 1,
+            `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_pixel_token` (`pixel_token`),
+            KEY `idx_tracking_pixels_user` (`user_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        'server_tracking_events' => "CREATE TABLE IF NOT EXISTS `server_tracking_events` (
+            `id` INT NOT NULL AUTO_INCREMENT,
+            `pixel_id` INT NOT NULL,
+            `user_id` INT NOT NULL,
+            `event_name` VARCHAR(100) NOT NULL,
+            `event_id` VARCHAR(255) NULL,
+            `event_source_url` VARCHAR(500) NULL,
+            `user_data_hashed` JSON NULL,
+            `custom_data` JSON NULL,
+            `meta_capi_status` VARCHAR(50) NULL DEFAULT 'sent',
+            `tiktok_events_status` VARCHAR(50) NULL DEFAULT 'sent',
+            `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_tracking_events_pixel` (`pixel_id`),
+            KEY `idx_tracking_events_user` (`user_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
         // Meta instant-form submissions pulled from Zernio
         // (GET /v2/lead-forms/{formId}/leads by cron/queue_worker). One row
         // per gateway lead, deduplicated on gateway_lead_id. PII lives in
@@ -149,6 +200,26 @@ class SchemaGuard
             UNIQUE KEY `uq_lead_form_gateway_lead` (`gateway_lead_id`),
             KEY `idx_lead_sub_user_campaign` (`user_id`, `campaign_id`),
             KEY `idx_lead_sub_form` (`lead_form_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Website-event routing turned on through POST /v2/tracking/
+        // forwarding-rules (profile → ad account → destination). One row per
+        // confirmed gateway rule; a simulated sandbox answer is NEVER
+        // persisted here, so "active" always means a real confirmed rule.
+        'tracking_forwarding_rules' => "CREATE TABLE IF NOT EXISTS `tracking_forwarding_rules` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT NOT NULL,
+            `profile_id` VARCHAR(64) NOT NULL,
+            `zernio_login_id` VARCHAR(64) NOT NULL,
+            `ad_account_id` VARCHAR(64) NULL,
+            `platform` VARCHAR(40) NULL,
+            `destination_id` VARCHAR(64) NOT NULL,
+            `rule_id` VARCHAR(64) NULL,
+            `status` ENUM('active','removed','error') NOT NULL DEFAULT 'active',
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_track_rule_user_login` (`user_id`, `zernio_login_id`, `destination_id`),
+            KEY `idx_track_rule_user` (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
         // Payment webhook delivery log (payment-webhook.php writes every
@@ -176,7 +247,7 @@ class SchemaGuard
   `version` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL,
   `title` varchar(191) COLLATE utf8mb4_general_ci NOT NULL,
   `body_html` mediumtext COLLATE utf8mb4_general_ci,
-  `status` enum(\\'planned\\',\\'in_progress\\',\\'shipped\\',\\'declined\\') COLLATE utf8mb4_general_ci NOT NULL DEFAULT \\'planned\\',
+  `status` enum('planned','in_progress','shipped','declined') COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'planned',
   `progress_pct` tinyint unsigned NOT NULL DEFAULT 0,
   `is_pinned` tinyint(1) NOT NULL DEFAULT 0,
   `published_at` datetime DEFAULT NULL,
@@ -200,10 +271,10 @@ class SchemaGuard
         'update_feedback' => "CREATE TABLE IF NOT EXISTS `update_feedback` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `user_id` int NOT NULL,
-  `kind` enum(\\'request\\',\\'bug\\') COLLATE utf8mb4_general_ci NOT NULL DEFAULT \\'request\\',
+  `kind` enum('request','bug') COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'request',
   `title` varchar(191) COLLATE utf8mb4_general_ci NOT NULL,
   `body` text COLLATE utf8mb4_general_ci,
-  `status` enum(\\'open\\',\\'planned\\',\\'in_progress\\',\\'shipped\\',\\'declined\\') COLLATE utf8mb4_general_ci NOT NULL DEFAULT \\'open\\',
+  `status` enum('open','planned','in_progress','shipped','declined') COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'open',
   `admin_reply` text COLLATE utf8mb4_general_ci,
   `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
@@ -216,7 +287,7 @@ class SchemaGuard
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `feedback_id` bigint unsigned NOT NULL,
   `file_path` varchar(255) COLLATE utf8mb4_general_ci NOT NULL,
-  `file_kind` enum(\\'image\\',\\'video\\') COLLATE utf8mb4_general_ci NOT NULL,
+  `file_kind` enum('image','video') COLLATE utf8mb4_general_ci NOT NULL,
   `mime` varchar(80) COLLATE utf8mb4_general_ci DEFAULT NULL,
   `size_bytes` int unsigned NOT NULL DEFAULT 0,
   `original_name` varchar(191) COLLATE utf8mb4_general_ci DEFAULT NULL,
@@ -298,12 +369,25 @@ class SchemaGuard
                 @mkdir($dir, 0775, true);
             }
         }
-        return $dir . '/schema_guard.json';
+        // One verdict per database: the source database and the test
+        // database have different shapes, and a shared cache file let one
+        // database's "already migrated" answer skip the other's migrations.
+        $dbName = 'default';
+        try {
+            $row = db()->fetchOne('SELECT DATABASE() AS d');
+            $dbName = trim((string)($row['d'] ?? ''));
+        } catch (\Throwable $e) {
+            $dbName = 'default';
+        }
+        $slug = preg_replace('/[^A-Za-z0-9_-]/', '_', $dbName) ?: 'default';
+        return $dir . '/schema_guard_' . $slug . '.json';
     }
 
     private static function fingerprint(): string
     {
-        return sha1(serialize([self::COLUMNS, self::BACKFILL, self::MIGRATIONS_VERSION]));
+        // TABLES is part of the fingerprint: a table added to the map must
+        // be created even on a deployment whose cache is warm.
+        return sha1(serialize([self::COLUMNS, self::TABLES, self::BACKFILL, self::MIGRATIONS_VERSION]));
     }
 
     /**
@@ -338,6 +422,19 @@ class SchemaGuard
         try {
             $pdo = db()->getConnection();
 
+            // Tables FIRST: CREATE TABLE IF NOT EXISTS is idempotent, and a
+            // table created in this same pass must then receive its declared
+            // columns below (the column loop would otherwise skip it and the
+            // disk cache would hide the gap until the fingerprint changed).
+            foreach (self::TABLES as $table => $createSql) {
+                if (self::tableExists($pdo, $table)) {
+                    continue;
+                }
+                $pdo->exec($createSql);
+                $added[] = $table;
+                error_log("SchemaGuard: created table {$table}");
+            }
+
             foreach (self::COLUMNS as $table => $columns) {
                 if (!self::tableExists($pdo, $table)) {
                     continue; // the table itself is created by the SQL backfill
@@ -351,16 +448,6 @@ class SchemaGuard
                     $added[] = "{$table}.{$column}";
                     error_log("SchemaGuard: added column {$table}.{$column}");
                 }
-            }
-
-            // Tables (CREATE TABLE IF NOT EXISTS is idempotent by design).
-            foreach (self::TABLES as $table => $createSql) {
-                if (self::tableExists($pdo, $table)) {
-                    continue;
-                }
-                $pdo->exec($createSql);
-                $added[] = $table;
-                error_log("SchemaGuard: created table {$table}");
             }
 
             // Backfills (only after the columns exist).
