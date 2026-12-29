@@ -631,6 +631,33 @@ class ThirdPartyGateway
                 ],
             ];
         }
+        if (str_starts_with($ep, 'posts/') && $m === 'PATCH') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'id'        => basename($ep),
+                    'status'    => !empty($body['publishNow']) ? 'publishing' : 'scheduled',
+                    'content'   => (string)($body['content'] ?? ''),
+                    'simulated' => true,
+                    'message'   => 'Update held by Zernio (Simulated Sandbox) — nothing was changed on the platform.',
+                ],
+            ];
+        }
+        if (preg_match('~/posts/[^/]+/(retries|edits)$~', $ep, $pm) && $m === 'POST') {
+            // 202 + job shape: awaitV2Job() then polls the simulated
+            // GET jobs/{id}, which answers succeeded with an empty result.
+            return [
+                'success'     => true,
+                'status_code' => 202,
+                'data'        => [
+                    'id'        => 'job_' . $id,
+                    'status'    => 'running',
+                    'type'      => $pm[1] === 'retries' ? 'post_retry' : 'post_edit',
+                    'simulated' => true,
+                ],
+            ];
+        }
         if (str_starts_with($ep, 'posts/') && $m === 'GET') {
             return [
                 'success'     => true,
@@ -639,6 +666,17 @@ class ThirdPartyGateway
                     'id'        => basename($ep),
                     'status'    => 'published',
                     'simulated' => true,
+                ],
+            ];
+        }
+        if ($ep === 'external-posts' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => ['items' => []],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
                 ],
             ];
         }
@@ -1268,6 +1306,160 @@ class ThirdPartyGateway
     public static function deleteOrganicPost(string $postId): array
     {
         return self::makeV2Request('posts/' . rawurlencode($postId), 'DELETE');
+    }
+
+    /**
+     * Update a post that has NOT reached the platforms yet (draft/scheduled).
+     * PATCH /v2/posts/{postId} — whitelisted fields only (Zernio rejects
+     * unknown fields with INVALID_FIELD_VALUE).
+     *
+     * $payload keys: content, title, scheduledFor (ISO8601), publishNow (bool).
+     */
+    public static function updateOrganicPost(string $postId, array $payload): array
+    {
+        $body = [];
+        if (isset($payload['content']) && is_string($payload['content']) && trim($payload['content']) !== '') {
+            $body['content'] = trim($payload['content']);
+        }
+        if (isset($payload['title']) && is_string($payload['title']) && trim($payload['title']) !== '') {
+            $body['title'] = trim($payload['title']);
+        }
+        if (!empty($payload['scheduledFor']) && is_string($payload['scheduledFor'])) {
+            $body['scheduledFor'] = $payload['scheduledFor'];
+        }
+        if (array_key_exists('publishNow', $payload)) {
+            $body['publishNow'] = (bool)$payload['publishNow'];
+        }
+        if ($body === []) {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'Nothing to update on the post.']];
+        }
+        return self::makeV2Request('posts/' . rawurlencode($postId), 'PATCH', $body);
+    }
+
+    /**
+     * Retry the failed platform publications of a post.
+     * POST /v2/posts/{postId}/retries {platforms} → 202 + job (awaited).
+     */
+    public static function retryOrganicPost(string $postId, array $platforms = []): array
+    {
+        $body = [];
+        $platforms = array_values(array_filter(array_map(
+            static fn ($p): string => strtolower(trim((string)$p)),
+            $platforms
+        )));
+        if ($platforms !== []) {
+            $body['platforms'] = $platforms;
+        }
+        $res = self::makeV2Request('posts/' . rawurlencode($postId) . '/retries', 'POST', $body);
+        return self::settleV2PostAction($res, 'retry');
+    }
+
+    /**
+     * Edit the content of an ALREADY-published post on one platform.
+     * POST /v2/posts/{postId}/edits {platform, accountId, content} →
+     * 202 + job (awaited). Platforms limit which posts may be edited —
+     * a refusal is surfaced honestly, never reported as landed.
+     */
+    public static function editPublishedOrganicPost(
+        string $postId,
+        string $platform,
+        string $accountId,
+        string $content,
+        array $platformOptions = []
+    ): array {
+        $platform  = trim($platform);
+        $accountId = trim($accountId);
+        $content   = trim($content);
+        if ($platform === '' || $accountId === '' || $content === '') {
+            return [
+                'success'     => false,
+                'status_code' => 400,
+                'data'        => ['error' => 'Platform, account and the new content are all required to edit a published post.'],
+            ];
+        }
+        $body = ['platform' => $platform, 'accountId' => $accountId, 'content' => $content];
+        if ($platformOptions !== []) {
+            $body['platformOptions'] = $platformOptions;
+        }
+        $res = self::makeV2Request('posts/' . rawurlencode($postId) . '/edits', 'POST', $body);
+        return self::settleV2PostAction($res, 'edit');
+    }
+
+    /**
+     * Posts discovered on the connected platforms — publishing history that
+     * was NOT created through Adsbooster. GET /v2/external-posts.
+     * Callers must label these as externally discovered (never as
+     * Adsbooster-created) and must not persist simulated payloads.
+     */
+    public static function listExternalPosts(array $opts = []): array
+    {
+        $query = [];
+        foreach (['accountId', 'profileId', 'platform', 'fromDate', 'toDate', 'timezone', 'cursor'] as $key) {
+            $value = trim((string)($opts[$key] ?? ''));
+            if ($value !== '') {
+                $query[$key] = $value;
+            }
+        }
+        $query['limit'] = max(1, min(100, (int)($opts['limit'] ?? 25)));
+        if (!empty($opts['includeZernioPosts'])) {
+            $query['includeZernioPosts'] = 'true';
+        }
+        return self::makeV2Request('external-posts', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * Batched per-post engagement metrics — GET /v2/metrics/posts?postId=…
+     * (up to 100 ids, granularity=total). Rows are keyed by `postId` so the
+     * caller can join real numbers onto its own rows. Simulated answers keep
+     * their simulated flag and are never merged into local data.
+     *
+     * @param string[] $postIds
+     * @return array{success:bool,status_code:int,data:mixed,error?:string}
+     */
+    public static function getOrganicPostsMetrics(array $postIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(
+            static fn ($id): string => trim((string)$id),
+            $postIds
+        ))));
+        if ($ids === []) {
+            return ['success' => true, 'status_code' => 200, 'data' => ['rows' => []]];
+        }
+        return self::makeV2Request('metrics/posts', 'GET', [], [
+            'query' => ['postId' => implode(',', array_slice($ids, 0, 100)), 'granularity' => 'total'],
+        ]);
+    }
+
+    /**
+     * Await the 202 job of a post lifecycle action (retry / edit) and merge
+     * the settled result into the envelope, mirroring the launch flow.
+     */
+    private static function settleV2PostAction(array $res, string $action): array
+    {
+        if (empty($res['success']) || (int)($res['status_code'] ?? 0) !== 202 || !is_array($res['data'] ?? null)) {
+            return $res;
+        }
+        $job = $res['data'];
+        $jobId = (string)($job['id'] ?? '');
+        if (!in_array((string)($job['status'] ?? ''), ['succeeded', 'failed'], true) && $jobId !== '') {
+            $job = self::awaitV2Job($jobId);
+        }
+        if ((string)($job['status'] ?? '') === 'failed') {
+            $messages = [];
+            foreach ((array)($job['errors'] ?? []) as $err) {
+                if (is_array($err) && !empty($err['message'])) {
+                    $messages[] = (string)$err['message'];
+                }
+            }
+            $message = $messages !== []
+                ? implode('; ', $messages)
+                : "Zernio reported the post {$action} job as failed.";
+            return ['success' => false, 'status_code' => 502, 'error' => $message, 'data' => ['error' => $message, 'job' => $job]];
+        }
+        $merged = array_merge((array)($job['result'] ?? []), is_array($res['data']) ? $res['data'] : []);
+        $merged['job'] = $job;
+        $res['data'] = $merged;
+        return $res;
     }
 
     /**

@@ -511,4 +511,49 @@ class SocialPostEngine
         }
         return $ok;
     }
+
+    /**
+     * Retry a FAILED post — resets the row to scheduled and enqueues a fresh
+     * organic_publish_post job. The previous job terminal-failed, so the
+     * subject dedupe no longer holds it and a new push creates a new job.
+     *
+     * The re-queue (not the gateway POST /posts/{id}/retries) is the honest
+     * path here: the original publish never completed, so there is no
+     * platform post to re-push — the worker performs a fresh dispatch with
+     * exponential backoff, and any gateway_post_id left by a partial publish
+     * is overwritten only by a confirmed answer.
+     *
+     * @return bool True when the post exists, belongs to the user and was re-queued.
+     */
+    public static function retryFailedPost(int $userId, int $postId): bool
+    {
+        $post = db()->fetchOne(
+            "SELECT id, user_id FROM scheduled_posts
+              WHERE id = ? AND user_id = ? AND status = 'failed'",
+            [$postId, $userId]
+        );
+        if (!$post) {
+            return false;
+        }
+
+        if (!class_exists('AsyncQueue')) {
+            require_once __DIR__ . '/AsyncQueue.php';
+        }
+        $ok = db()->update('scheduled_posts', [
+            'status'     => 'scheduled',
+            'updated_at' => date('Y-m-d H:i:s'),
+        ], 'id = ? AND status = \'failed\'', [$postId]) > 0;
+        if (!$ok) {
+            return false;
+        }
+
+        AsyncQueue::pushSuperseding(
+            $userId,
+            'organic_publish_post',
+            ['post_id' => $postId],
+            date('Y-m-d H:i:s'),
+            'post:' . $postId
+        );
+        return true;
+    }
 }

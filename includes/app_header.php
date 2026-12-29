@@ -1519,6 +1519,9 @@ body.nav-open { overflow: hidden; touch-action: none; }
           <a href="<?= url('calendar') ?>" class="nav-item <?= $_appPage==='calendar'?'active':'' ?>">
             <i class="ph ph-calendar-blank"></i> <span>Content calendar</span>
           </a>
+          <a href="<?= url('post-history') ?>" class="nav-item <?= $_appPage==='post-history'?'active':'' ?>">
+            <i class="ph ph-clock-counter-clockwise"></i> <span>Post history</span>
+          </a>
           <a href="<?= url('ecommerce-sync') ?>" class="nav-item <?= $_appPage==='ecommerce-sync'?'active':'' ?>">
             <i class="ph ph-shopping-bag"></i> <span>Connect your store</span>
           </a>
