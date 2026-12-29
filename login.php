@@ -63,6 +63,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     issue_remember_token((int)$user['id']);
                 }
 
+                // Team-workspace invite: an existing user who follows their
+                // invitation link joins the workspace at login. Ownership is
+                // enforced by matching the invitation's email to the
+                // signed-in account — a link alone grants nothing.
+                if ($inviteToken !== '') {
+                    require_once __DIR__ . '/modules/team.php';
+                    $pendingMember = TeamManager::pendingByToken($inviteToken);
+                    if ($pendingMember && strtolower((string)$pendingMember['email']) === $email) {
+                        TeamManager::acceptByToken($inviteToken, (int)$user['id']);
+                    }
+                }
+
                 $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
                 require_once __DIR__ . '/modules/email_service.php';
                 EmailService::sendTransactional($user['email'], 'login_alert', [

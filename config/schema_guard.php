@@ -45,6 +45,10 @@ class SchemaGuard
             'email_2fa_code'       => 'VARCHAR(255) NULL',
             'email_2fa_expires_at' => 'DATETIME NULL',
             '2fa_attempts'         => 'TINYINT UNSIGNED NOT NULL DEFAULT 0',
+            // AI agent autonomy policy (modules/agent_tools.php): JSON with
+            // allow_posting / allow_campaign_pause / allow_budget_decrease /
+            // allow_resume. NULL = the executor's conservative defaults.
+            'agent_policy'         => 'LONGTEXT NULL',
             // "Don't show again" for the onboarding popup (permanent opt-out;
             // the session-scoped "Skip for later" lives in $_SESSION).
             'onboarding_popup_dismissed' => 'TINYINT UNSIGNED NOT NULL DEFAULT 0',
@@ -232,6 +236,43 @@ class SchemaGuard
             PRIMARY KEY (`id`),
             KEY `idx_admin_audit_actor` (`actor_id`),
             KEY `idx_admin_audit_target` (`target_user_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Workspace team roster (modules/team.php TeamManager +
+        // team-manage.php). The invite token is consumed by register.php /
+        // login.php; role ∈ viewer|editor|admin, status ∈
+        // pending|active|suspended. These tables were previously created
+        // only by hand on some deployments — the guard now guarantees them.
+        'team_members' => "CREATE TABLE IF NOT EXISTS `team_members` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `parent_user_id` INT NOT NULL,
+            `user_id` INT NULL,
+            `email` VARCHAR(191) NOT NULL,
+            `role` VARCHAR(40) NOT NULL DEFAULT 'viewer',
+            `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
+            `invite_token` VARCHAR(64) NULL,
+            `invited_at` DATETIME NULL,
+            `created_at` DATETIME NULL,
+            PRIMARY KEY (`id`),
+            KEY `idx_team_members_parent` (`parent_user_id`),
+            KEY `idx_team_members_user` (`user_id`),
+            KEY `idx_team_members_token` (`invite_token`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Legacy invitation table still consumed by register.php/login.php
+        // (?invite= tokens issued outside the workspace roster).
+        'team_invitations' => "CREATE TABLE IF NOT EXISTS `team_invitations` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `owner_id` INT NOT NULL,
+            `email` VARCHAR(191) NOT NULL,
+            `invite_token` VARCHAR(64) NOT NULL,
+            `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
+            `expires_at` DATETIME NULL,
+            `created_at` DATETIME NULL,
+            `accepted_at` DATETIME NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_team_invite_token` (`invite_token`),
+            KEY `idx_team_invitations_owner` (`owner_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
         // Meta instant-form submissions pulled from Zernio

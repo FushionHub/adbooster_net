@@ -13,6 +13,7 @@ $navItems = [
 
     // Users & Access
     ['icon' => 'ph-users-three',      'label' => 'Users',           'file' => 'users.php',           'section' => 'Users & Access'],
+    ['icon' => 'ph-scroll',           'label' => 'Audit Log',       'file' => 'audit-log.php',       'section' => 'Users & Access'],
     ['icon' => 'ph-buildings',        'label' => 'Agency Portals',  'file' => 'agency-approvals.php','section' => 'Users & Access'],
     ['icon' => 'ph-share-network',    'label' => 'Referrals',       'file' => 'referrals.php',       'section' => 'Users & Access'],
 

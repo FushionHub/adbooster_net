@@ -2,17 +2,24 @@
 
 require_once __DIR__ . '/config/site_setting_and_config.php';
 require_once __DIR__ . '/modules/referral_service.php';
+require_once __DIR__ . '/modules/team.php';
 
 $errors = [];
 $old = ['full_name' => '', 'email' => ''];
 
 $inviteToken = $_GET['invite'] ?? '';
 $inviteData  = null;
+$teamInvite  = null;
 if ($inviteToken !== '') {
+    // Two invitation sources: the legacy team_invitations flow and the
+    // workspace roster (team-manage.php). Either one admits the signup.
     $inviteData = db()->fetch(
         "SELECT * FROM team_invitations WHERE invite_token = ? AND status = 'pending' AND (expires_at IS NULL OR expires_at > NOW())",
         [$inviteToken]
     );
+    if (!$inviteData) {
+        $teamInvite = TeamManager::pendingByToken($inviteToken);
+    }
 }
 
 // Referral attribution tracking
@@ -28,7 +35,7 @@ if ($refCode !== '') {
 
 // Admins can close registration from Settings → Site Access. Team-invite
 // signups are always allowed so invited members can still join.
-$registrationClosed = (get_setting('registration_open', '1') === '0') && !$inviteData;
+$registrationClosed = (get_setting('registration_open', '1') === '0') && !$inviteData && !$teamInvite;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($registrationClosed) {
@@ -94,7 +101,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            if ($inviteData) {
+            if ($teamInvite) {
+                // Workspace roster invitation (team-manage.php): activate the
+                // member row, stamp the workspace onto the user, audit it.
+                TeamManager::acceptByToken($inviteToken, $userId);
+            } elseif ($inviteData) {
                 db()->update('users', [
                     'parent_user_id' => (int)$inviteData['owner_id'],
                     'account_type'   => 'team_member',

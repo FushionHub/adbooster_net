@@ -2,89 +2,99 @@
 
 require_once __DIR__ . '/config/site_setting_and_config.php';
 require_once __DIR__ . '/includes/auth_guard.php';
+require_once __DIR__ . '/modules/team.php';
 
 $userId  = current_user_id();
 $user    = current_user();
 $errors  = [];
 $success = '';
+$notice  = '';
+
+// Only the workspace owner administers the roster (enforced server-side;
+// the check is repeated for every POST action, not just the UI).
+if (!TeamManager::canManage($userId, $userId)) {
+    redirect(url('dashboard'));
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify()) {
         $errors[] = 'Invalid security token.';
     } else {
-        $action = $_POST['action'] ?? '';
+        $action   = (string)($_POST['action'] ?? '');
+        $memberId = (int)($_POST['member_id'] ?? 0);
 
-        if ($action === 'invite') {
-            $email = trim(strtolower($_POST['invite_email'] ?? ''));
-            $role  = $_POST['invite_role'] ?? 'viewer';
-            $validRoles = ['admin', 'editor', 'viewer'];
-
-            if ($email === '') {
-                $errors[] = 'Email address is required.';
-            } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $errors[] = 'Please enter a valid email address.';
-            } elseif (!in_array($role, $validRoles, true)) {
-                $errors[] = 'Invalid role selected.';
-            } elseif ($email === strtolower($user['email'])) {
-                $errors[] = 'You are already the workspace owner.';
-            } else {
-                $existingUser = db()->fetchOne("SELECT id FROM users WHERE email = ?", [$email]);
-                $existingMember = db()->fetchOne(
-                    "SELECT id FROM team_members WHERE parent_user_id = ? AND email = ?",
-                    [$userId, $email]
-                );
-
-                if ($existingMember) {
-                    $errors[] = 'This email is already part of your team or has a pending invitation.';
+        switch ($action) {
+            case 'invite':
+                $res = TeamManager::invite($userId, (string)($_POST['invite_email'] ?? ''), (string)($_POST['invite_role'] ?? 'viewer'));
+                if ($res['ok']) {
+                    $success = $res['status'] === 'active'
+                        ? 'Invitee already has an Adsbooster account — they were added to your team directly.'
+                        : 'Invitation created. Share the direct link below.';
+                    $notice = ($res['email_sent'] ?? false)
+                        ? 'The invitation email was sent.'
+                        : 'The invitation email could not be sent from this server — use the direct link below.';
                 } else {
-                    $token = bin2hex(random_bytes(32));
-                    db()->insert('team_members', [
-                        'parent_user_id' => $userId,
-                        'email'          => $email,
-                        'role'           => $role,
-                        'status'         => $existingUser ? 'active' : 'pending',
-                        'user_id'        => $existingUser['id'] ?? null,
-                        'invite_token'   => $token,
-                        'invited_at'     => date('Y-m-d H:i:s'),
-                        'created_at'     => date('Y-m-d H:i:s'),
-                    ]);
-
-                    $siteName = get_setting('site_name', 'Adsbooster.net');
-                    $inviterName = $user['full_name'] ?? 'Team Admin';
-                    $inviteLink = BASE_URL . "/register.php?invite=" . $token;
-
-                    $subject = "You've been invited to join the {$inviterName} team on {$siteName}";
-                    $body = "Hi,\n\n{$inviterName} has invited you to collaborate on {$siteName} as a " . ucfirst($role) . ".\n\nAccept your invite here: {$inviteLink}\n\n– The {$siteName} Team";
-                    @mail($email, $subject, $body);
-
-                    $success = "Invitation sent successfully to {$email}! You can also share the direct invite link below.";
+                    $errors[] = (string)($res['error'] ?? 'The invitation could not be created.');
                 }
-            }
-        } elseif ($action === 'remove') {
-            $memberId = (int)($_POST['member_id'] ?? 0);
-            if ($memberId > 0) {
-                $member = db()->fetchOne(
-                    "SELECT id FROM team_members WHERE id = ? AND parent_user_id = ?",
-                    [$memberId, $userId]
-                );
-                if ($member) {
-                    db()->delete('team_members', 'id = ?', [$memberId]);
+                break;
+
+            case 'set_role':
+                $res = TeamManager::setRole($userId, $memberId, (string)($_POST['role'] ?? ''));
+                if ($res['ok']) {
+                    $success = 'Member role updated.';
+                } else {
+                    $errors[] = (string)($res['error'] ?? 'The role could not be changed.');
+                }
+                break;
+
+            case 'suspend':
+                $res = TeamManager::setStatus($userId, $memberId, 'suspended');
+                if ($res['ok']) {
+                    $success = 'Member access suspended.';
+                } else {
+                    $errors[] = (string)($res['error'] ?? 'The member could not be suspended.');
+                }
+                break;
+
+            case 'reactivate':
+                $res = TeamManager::setStatus($userId, $memberId, 'active');
+                if ($res['ok']) {
+                    $success = 'Member access restored.';
+                } else {
+                    $errors[] = (string)($res['error'] ?? 'The member could not be reactivated.');
+                }
+                break;
+
+            case 'resend':
+                $res = TeamManager::resendInvite($userId, $memberId);
+                if ($res['ok']) {
+                    $success = 'A fresh invitation link was generated (the old link no longer works).';
+                    $notice = ($res['email_sent'] ?? false)
+                        ? 'The invitation email was re-sent.'
+                        : 'The email could not be sent from this server — use the direct link below.';
+                } else {
+                    $errors[] = (string)($res['error'] ?? 'The invitation could not be re-sent.');
+                }
+                break;
+
+            case 'remove':
+                $res = TeamManager::remove($userId, $memberId);
+                if ($res['ok']) {
                     $success = 'Team member access removed.';
+                } else {
+                    $errors[] = (string)($res['error'] ?? 'The member could not be removed.');
                 }
-            }
+                break;
         }
     }
 }
 
-$members = [];
-try {
-    $members = db()->fetchAll(
-        "SELECT tm.*, u.full_name as user_name FROM team_members tm LEFT JOIN users u ON u.id = tm.user_id WHERE tm.parent_user_id = ? ORDER BY tm.created_at DESC",
-        [$userId]
-    );
-} catch (\Throwable $e) {
-    $members = [];
-}
+$members = TeamManager::roster($userId);
+$trail   = TeamManager::auditTrail($userId, 20);
+$activeMembers = count(array_filter($members, static fn ($m) => $m['status'] === 'active'));
+$pendingMembers = count(array_filter($members, static fn ($m) => $m['status'] === 'pending'));
+
+$lastLink = null; // freshly created/resent link, shown once
 
 $pageTitle = 'Team & Workspace Collaborators — ' . get_setting('site_name', 'Adsbooster.net');
 require_once __DIR__ . '/includes/app_header.php';
@@ -94,7 +104,7 @@ require_once __DIR__ . '/includes/app_header.php';
     <div class="page-header" style="margin-bottom:28px">
         <div>
             <h1 class="page-title">Team Management</h1>
-            <p class="page-subtitle">Invite team collaborators, assign role permissions, and control workspace access.</p>
+            <p class="page-subtitle">Invite collaborators, assign roles, and control workspace access. Every change is recorded in the audit trail below.</p>
         </div>
         <div>
             <a href="<?= url('dashboard') ?>" class="btn-outline-dark btn-sm">
@@ -104,8 +114,13 @@ require_once __DIR__ . '/includes/app_header.php';
     </div>
 
     <?php if ($success): ?>
-        <div class="alert alert-success" style="padding:14px 20px;border-radius:12px;margin-bottom:24px;">
+        <div class="alert alert-success" style="padding:14px 20px;border-radius:12px;margin-bottom:12px;">
             <i class="ph ph-check-circle me-1"></i> <?= e($success) ?>
+        </div>
+    <?php endif; ?>
+    <?php if ($notice): ?>
+        <div class="alert alert-warning" style="padding:14px 20px;border-radius:12px;margin-bottom:12px;">
+            <i class="ph ph-info me-1"></i> <?= e($notice) ?>
         </div>
     <?php endif; ?>
     <?php if (!empty($errors)): ?>
@@ -125,7 +140,7 @@ require_once __DIR__ . '/includes/app_header.php';
                 </div>
                 <div>
                     <span style="font-size:12px;color:var(--fg3);text-transform:uppercase;">Workspace Members</span>
-                    <h3 style="color:#fff;font-weight:700;margin:0;"><?= count($members) + 1 ?> Active</h3>
+                    <h3 style="color:#fff;font-weight:700;margin:0;"><?= (int)$activeMembers + 1 ?> active · <?= (int)$pendingMembers ?> pending</h3>
                 </div>
             </div>
         </div>
@@ -135,19 +150,19 @@ require_once __DIR__ . '/includes/app_header.php';
                     <i class="ph ph-shield-check" style="font-size:24px;"></i>
                 </div>
                 <div>
-                    <span style="font-size:12px;color:var(--fg3);text-transform:uppercase;">Access Protocol</span>
-                    <h3 style="color:#fff;font-weight:700;margin:0;">Role-Based (RBAC)</h3>
+                    <span style="font-size:12px;color:var(--fg3);text-transform:uppercase;">Roles</span>
+                    <h3 style="color:#fff;font-weight:700;margin:0;">Viewer · Editor · Admin</h3>
                 </div>
             </div>
         </div>
         <div class="col-md-4">
             <div class="card-dark" style="padding:20px;display:flex;align-items:center;gap:16px;">
                 <div style="width:48px;height:48px;border-radius:12px;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.3);display:flex;align-items:center;justify-content:center;color:#3b82f6;">
-                    <i class="ph ph-ticket" style="font-size:24px;"></i>
+                    <i class="ph ph-scroll" style="font-size:24px;"></i>
                 </div>
                 <div>
-                    <span style="font-size:12px;color:var(--fg3);text-transform:uppercase;">Team Plan Seats</span>
-                    <h3 style="color:#fff;font-weight:700;margin:0;">Unlimited Seats</h3>
+                    <span style="font-size:12px;color:var(--fg3);text-transform:uppercase;">Audit Trail</span>
+                    <h3 style="color:#fff;font-weight:700;margin:0;">Every change recorded</h3>
                 </div>
             </div>
         </div>
@@ -170,11 +185,11 @@ require_once __DIR__ . '/includes/app_header.php';
                     <input type="email" name="invite_email" class="form-control" placeholder="colleague@company.com" required style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
                 </div>
                 <div class="col-lg-4">
-                    <label class="form-label" style="font-size:13px;font-weight:600;color:var(--fg);">Role &amp; Permissions</label>
+                    <label class="form-label" style="font-size:13px;font-weight:600;color:var(--fg);">Role &amp; Access</label>
                     <select name="invite_role" class="form-select" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
-                        <option value="editor">Editor — Can build ads, schedule posts &amp; creatives</option>
-                        <option value="viewer">Viewer — Read-only analytics, reports &amp; calendar</option>
-                        <option value="admin">Admin — Full workspace management &amp; billing</option>
+                        <option value="editor" selected>Editor — build ads, schedule posts &amp; creatives</option>
+                        <option value="viewer">Viewer — read-only analytics, reports &amp; calendar</option>
+                        <option value="admin">Admin — full workspace management &amp; billing</option>
                     </select>
                 </div>
                 <div class="col-lg-2 d-flex align-items-end">
@@ -183,17 +198,18 @@ require_once __DIR__ . '/includes/app_header.php';
                     </button>
                 </div>
             </div>
+            <p class="mt-3 mb-0" style="font-size:12px;color:var(--fg3);">The invitee receives an email; if the server cannot deliver it, the direct invitation link appears here after you send. An invitee who already has an Adsbooster account is added to the team immediately.</p>
         </form>
     </div>
 
     <!-- Team Members Table -->
-    <div class="card-dark" style="padding:28px;">
+    <div class="card-dark" style="padding:28px;margin-bottom:32px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
             <div style="display:flex;align-items:center;gap:10px;">
                 <i class="ph ph-users" style="font-size:22px;color:var(--accent);"></i>
-                <h4 style="color:#fff;font-size:17px;font-weight:700;margin:0;">Active Collaborators &amp; Invitations</h4>
+                <h4 style="color:#fff;font-size:17px;font-weight:700;margin:0;">Collaborators &amp; Invitations</h4>
             </div>
-            <span class="badge-status badge-active"><?= count($members) + 1 ?> Total Members</span>
+            <span class="badge-status badge-active"><?= (int)$activeMembers + (int)$pendingMembers + 1 ?> Total Members</span>
         </div>
 
         <div class="table-responsive">
@@ -203,7 +219,7 @@ require_once __DIR__ . '/includes/app_header.php';
                         <th>Collaborator</th>
                         <th>Role</th>
                         <th>Status</th>
-                        <th>Invited Date</th>
+                        <th>Invited</th>
                         <th class="text-end">Actions</th>
                     </tr>
                 </thead>
@@ -225,7 +241,7 @@ require_once __DIR__ . '/includes/app_header.php';
                             </div>
                         </td>
                         <td>
-                            <span class="badge-platform" style="color:var(--accent);border-color:rgba(200,255,0,0.3);">Primary Owner</span>
+                            <span class="badge-platform" style="color:var(--accent);border-color:rgba(200,255,0,0.3);">Owner</span>
                         </td>
                         <td>
                             <span class="badge-status badge-active" style="display:inline-flex;align-items:center;gap:4px;">
@@ -233,19 +249,21 @@ require_once __DIR__ . '/includes/app_header.php';
                                 Active
                             </span>
                         </td>
-                        <td style="font-size:13px;color:var(--fg2);"><?= date('M d, Y', strtotime($user['created_at'] ?? 'now')) ?></td>
-                        <td class="text-end" style="color:var(--fg3);font-size:12px;">Default Admin</td>
+                        <td style="font-size:13px;color:var(--fg2);"><?= dt($user['created_at'] ?? 'now', 'M d, Y') ?></td>
+                        <td class="text-end" style="color:var(--fg3);font-size:12px;">—</td>
                     </tr>
 
                     <!-- Invited Members -->
-                    <?php foreach ($members as $m): 
+                    <?php foreach ($members as $m):
                         $initial = strtoupper(substr($m['user_name'] ?? $m['email'], 0, 1));
                         $inviteLink = BASE_URL . "/register.php?invite=" . ($m['invite_token'] ?? '');
+                        $isPending = $m['status'] === 'pending';
+                        $isSuspended = $m['status'] === 'suspended';
                     ?>
                         <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
                             <td>
                                 <div style="display:flex;align-items:center;gap:12px;">
-                                    <div style="width:40px;height:40px;border-radius:10px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.12);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;">
+                                    <div style="width:40px;height:40px;border-radius:10px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.12);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;<?= $isSuspended ? 'opacity:0.5;' : '' ?>">
                                         <?= $initial ?>
                                     </div>
                                     <div>
@@ -257,28 +275,70 @@ require_once __DIR__ . '/includes/app_header.php';
                                 </div>
                             </td>
                             <td>
-                                <span class="badge-platform" style="text-transform:capitalize;">
-                                    <?= htmlspecialchars($m['role']) ?>
-                                </span>
+                                <?php if (!$isPending): ?>
+                                <form method="POST" style="margin:0;display:flex;gap:6px;align-items:center;">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="set_role">
+                                    <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
+                                    <select name="role" class="form-select form-select-sm" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;min-width:110px;">
+                                        <?php foreach (TeamManager::ROLES as $r): ?>
+                                            <option value="<?= e($r) ?>" <?= $m['role'] === $r ? 'selected' : '' ?>><?= e(ucfirst($r)) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <button type="submit" class="btn-outline-dark btn-sm" title="Save role"><i class="ph ph-check"></i></button>
+                                </form>
+                                <?php else: ?>
+                                <span class="badge-platform" style="text-transform:capitalize;"><?= e($m['role']) ?></span>
+                                <?php endif; ?>
                             </td>
                             <td>
-                                <?php if ($m['status'] === 'active'): ?>
-                                    <span class="badge-status badge-active">Active</span>
-                                <?php else: ?>
+                                <?php if ($isPending): ?>
                                     <span class="badge-status badge-inactive">Pending Acceptance</span>
+                                <?php elseif ($isSuspended): ?>
+                                    <span class="badge-status badge-inactive" style="color:#f43f5e;">Suspended</span>
+                                <?php else: ?>
+                                    <span class="badge-status badge-active">Active</span>
                                 <?php endif; ?>
                             </td>
                             <td style="font-size:13px;color:var(--fg2);">
                                 <?= dt($m['invited_at'] ?? $m['created_at'], 'M d, Y') ?>
                             </td>
                             <td class="text-end">
-                                <div style="display:inline-flex;gap:8px;">
-                                    <?php if ($m['status'] === 'pending' && !empty($m['invite_token'])): ?>
+                                <div style="display:inline-flex;gap:8px;align-items:center;">
+                                    <?php if ($isPending && !empty($m['invite_token'])): ?>
                                         <button type="button" class="btn-outline-dark btn-sm" onclick="copyInviteLink('<?= e($inviteLink) ?>')" title="Copy Invite Link">
                                             <i class="ph ph-link"></i> Copy Link
                                         </button>
+                                        <form method="POST" style="margin:0;">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="resend">
+                                            <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
+                                            <button type="submit" class="btn-outline-dark btn-sm" title="Generate a fresh link and re-send the email">
+                                                <i class="ph ph-arrow-clockwise"></i> Resend
+                                            </button>
+                                        </form>
+                                    <?php elseif (!$isPending): ?>
+                                        <?php if ($isSuspended): ?>
+                                        <form method="POST" style="margin:0;">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="reactivate">
+                                            <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
+                                            <button type="submit" class="btn-outline-dark btn-sm" title="Restore access" style="color:#34d399;border-color:rgba(52,211,153,0.3);">
+                                                <i class="ph ph-play"></i> Reactivate
+                                            </button>
+                                        </form>
+                                        <?php else: ?>
+                                        <form method="POST" style="margin:0;">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="suspend">
+                                            <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
+                                            <button type="submit" class="btn-outline-dark btn-sm" title="Suspend workspace access" style="color:#f59e0b;border-color:rgba(245,158,11,0.3);">
+                                                <i class="ph ph-pause"></i> Suspend
+                                            </button>
+                                        </form>
+                                        <?php endif; ?>
                                     <?php endif; ?>
-                                    <form method="POST" style="margin:0;" onsubmit="return confirm('Remove collaborator <?= e($m['email']) ?>?')">
+                                    <form method="POST" style="margin:0;" onsubmit="return confirm('Remove <?= e($m['email']) ?> from your workspace?')">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="action" value="remove">
                                         <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
@@ -293,6 +353,38 @@ require_once __DIR__ . '/includes/app_header.php';
                 </tbody>
             </table>
         </div>
+    </div>
+
+    <!-- Audit Trail -->
+    <div class="card-dark" style="padding:28px;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
+            <i class="ph ph-scroll" style="font-size:22px;color:var(--accent);"></i>
+            <h4 style="color:#fff;font-size:17px;font-weight:700;margin:0;">Workspace Audit Trail</h4>
+        </div>
+        <?php if (!$trail): ?>
+            <p class="mb-0" style="color:var(--fg3);font-size:13px;">No team changes recorded yet. Invites, role changes, suspensions and removals will appear here.</p>
+        <?php else: ?>
+            <div class="table-responsive">
+                <table class="table table-dark table-sm align-middle small mb-0" style="--bs-table-bg: transparent; color:var(--fg);">
+                    <thead>
+                        <tr style="border-bottom:1px solid rgba(255,255,255,0.08);font-size:12px;color:var(--fg3);text-transform:uppercase;">
+                            <th>When</th><th>Action</th><th>Target</th><th>By</th><th>Details</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($trail as $t): ?>
+                        <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
+                            <td style="white-space:nowrap;"><?= dt($t['created_at'], 'M d, H:i') ?></td>
+                            <td><span class="badge-platform" style="text-transform:capitalize;"><?= e(str_replace('_', ' ', (string)$t['action'])) ?></span></td>
+                            <td><?= e((string)($t['target_email'] ?? '—')) ?></td>
+                            <td><?= e((string)($t['actor_name'] ?? ('#' . ($t['actor_id'] ?? 'system')))) ?></td>
+                            <td style="color:var(--fg3);"><?= e((string)($t['details'] ?? '')) ?></td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
     </div>
 </div>
 

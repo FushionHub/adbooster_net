@@ -1,6 +1,7 @@
 <?php declare(strict_types=1);
 require_once __DIR__ . '/../includes/admin_guard.php';
 require_once __DIR__ . '/../config/site_setting_and_config.php';
+require_once __DIR__ . '/../modules/team.php';
 
 $pageTitle = 'User Management';
 
@@ -35,6 +36,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // auth guards only admit 'active', so the user can never return —
             // pending queue jobs are cancelled, and live campaigns paused.
             db()->update('users', ['status' => 'deleted'], 'id=?', [$uId]);
+            TeamManager::auditAdminAction((int)current_user_id(), 'user_deleted', [
+                'target_user_id' => $uId,
+                'target_email'   => (string)$target['email'],
+            ]);
             try {
                 db()->update('ad_campaigns', ['status' => 'paused'], 'user_id = ? AND status IN (\x27active\x27, \x27pending\x27)', [$uId]);
             } catch (\Throwable $ig) { /* paused campaign cleanup is best-effort */ }
@@ -72,6 +77,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $amountNgn = (float)($_POST['amount'] ?? 0);
             if ($amountNgn !== 0.0) {
                 db()->update('users', ['ad_credits' => max(0, (float)$user['ad_credits'] + $amountNgn)], 'id=?', [$uId]);
+                TeamManager::auditAdminAction((int)current_user_id(), 'ad_credits_adjusted', [
+                    'target_user_id' => $uId,
+                    'target_email'   => (string)$user['email'],
+                    'amount_ngn'     => $amountNgn,
+                    'balance_after'  => max(0, (float)$user['ad_credits'] + $amountNgn),
+                ]);
                 set_flash('success', sprintf('%s%.0f ₦ of ad credits applied for %s.', $amountNgn > 0 ? '+' : '', $amountNgn, $user['email']));
             }
             break;
@@ -80,6 +91,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $amount = (int)($_POST['amount'] ?? 0);
             if ($amount !== 0) {
                 db()->update('users', ['ai_credits' => max(0, (int)$user['ai_credits'] + $amount)], 'id=?', [$uId]);
+                TeamManager::auditAdminAction((int)current_user_id(), 'ai_credits_adjusted', [
+                    'target_user_id' => $uId,
+                    'target_email'   => (string)$user['email'],
+                    'amount'         => $amount,
+                    'balance_after'  => max(0, (int)$user['ai_credits'] + $amount),
+                ]);
                 set_flash('success', sprintf('%+d AI credits for %s.', $amount, $user['email']));
             }
             break;
@@ -109,12 +126,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         case 'suspend':
             db()->update('users', ['status' => 'suspended'], 'id=?', [$uId]);
+            TeamManager::auditAdminAction((int)current_user_id(), 'user_suspended', [
+                'target_user_id' => $uId,
+                'target_email'   => (string)$user['email'],
+            ]);
             set_flash('success', "User #{$uId} suspended.");
             break;
 
         case 'activate':
             db()->update('users', ['status' => 'active'], 'id=?', [$uId]);
+            TeamManager::auditAdminAction((int)current_user_id(), 'user_reactivated', [
+                'target_user_id' => $uId,
+                'target_email'   => (string)$user['email'],
+            ]);
             set_flash('success', "User #{$uId} activated.");
+            break;
+
+        case 'set_role':
+            // Platform-role changes: super admin only, never on self, and a
+            // super admin account cannot be demoted here. The authorization
+            // helper is the single escalation guard (unit tested).
+            $newRole = strtolower(trim((string)($_POST['platform_role'] ?? '')));
+            $verdict = TeamManager::assertPlatformRoleChange(
+                (string)(current_user_role() ?? ''),
+                (string)($user['role'] ?? 'user'),
+                $newRole,
+                (int)$uId === (int)current_user_id()
+            );
+            if (!$verdict['ok']) {
+                set_flash('error', (string)($verdict['error'] ?? 'Role change refused.'));
+                break;
+            }
+            db()->update('users', ['role' => $newRole, 'is_admin' => in_array($newRole, ['admin', 'superadmin'], true) ? 1 : 0], 'id=?', [$uId]);
+            TeamManager::auditAdminAction((int)current_user_id(), 'platform_role_changed', [
+                'target_user_id' => $uId,
+                'target_email'   => (string)$user['email'],
+                'from_role'      => (string)($user['role'] ?? 'user'),
+                'to_role'        => $newRole,
+            ]);
+            set_flash('success', "Platform role for {$user['email']} set to {$newRole}.");
             break;
 
         case 'verify_seller':
@@ -474,6 +524,30 @@ require_once __DIR__ . '/sidebar.php';
                                             </div>
                                         </form>
                                     </div>
+
+                                    <?php if (is_superadmin() && (int)$u['id'] !== (int)current_user_id()): ?>
+                                    <!-- Platform role (super admin only — audited) -->
+                                    <div class="col-12">
+                                        <div class="form-label-admin mb-2"><i class="ph-bold ph-shield-star me-1"></i> Platform Role
+                                            <span class="text-muted" style="font-size:0.7rem;">super admin only · every change is audited</span>
+                                        </div>
+                                        <form method="POST" class="row g-2">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="act" value="set_role">
+                                            <input type="hidden" name="user_id" value="<?= $u['id'] ?>">
+                                            <div class="col-md-6">
+                                                <select name="platform_role" class="form-control-admin w-100">
+                                                    <?php foreach (['user', 'admin', 'superadmin'] as $pr): ?>
+                                                        <option value="<?= $pr ?>" <?= ($u['role'] ?? 'user') === $pr ? 'selected' : '' ?>><?= ucfirst($pr) ?></option>
+                                                    <?php endforeach; ?>
+                                                </select>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <button type="submit" class="btn-admin btn-admin-blue w-100" onclick="return confirm('Change the platform role of <?= e($u['email']) ?>? This is recorded in the audit log.')">Update Role</button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                    <?php endif; ?>
 
                                     <!-- Credits -->
                                     <div class="col-md-6">
