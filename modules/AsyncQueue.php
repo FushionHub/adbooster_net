@@ -40,6 +40,7 @@ class AsyncQueue
         'zernio_google_business_post', // Google Business publishing via Zernio V2
         'zernio_review_reply',   // Google Business review reply via Zernio V2
         'zernio_poll_leads',     // lead-form submissions pull via Zernio V2
+        'zernio_webhook_event',  // inbound Zernio webhook event application (state truth sync)
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -523,6 +524,9 @@ class AsyncQueue
                 return;
             case 'zernio_poll_leads':
                 self::handleZernioPollLeads($payload, $log);
+                return;
+            case 'zernio_webhook_event':
+                self::handleZernioWebhookEvent($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -1544,6 +1548,217 @@ class AsyncQueue
                 error_log('Lead notification email failed: ' . $mailErr->getMessage());
             }
         }
+    }
+
+    /**
+     * Apply an inbound Zernio webhook event to local state.
+     *
+     * The RECEIVER (api/v1/zernio-webhook.php) has already verified the
+     * Standard Webhooks signature, stored the event row with its event id in
+     * a UNIQUE index (at-least-once delivery ⇒ idempotency) and enqueued this
+     * job with just {event_id} — the full payload is re-read from the event
+     * row, so retries never re-carry oversized bodies.
+     *
+     * Only documented event families are applied; everything else is marked
+     * `skipped` with a note (never silently dropped, never guessed at).
+     */
+    private static function handleZernioWebhookEvent(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/zernio_webhook.php';
+
+        $eventId = trim((string)($payload['event_id'] ?? ''));
+        if ($eventId === '') {
+            throw new \RuntimeException('zernio_webhook_event payload missing event_id.');
+        }
+        $event = db()->fetchOne(
+            "SELECT * FROM zernio_webhook_events WHERE event_id = ?",
+            [$eventId]
+        );
+        if (!$event) {
+            $log("[Worker] Webhook event {$eventId} has no stored row — nothing to apply.");
+            return;
+        }
+        if (in_array((string)$event['status'], ['processed', 'skipped'], true)) {
+            $log("[Worker] Webhook event {$eventId} already " . $event['status'] . ' — idempotent skip.');
+            return;
+        }
+
+        $type = (string)$event['type'];
+        $data = json_decode((string)($event['payload'] ?? '{}'), true);
+        $data = is_array($data) ? $data : [];
+        // v2 envelope: {id, type, apiVersion, createdAt, data:{object, …}} —
+        // the resource the event is about lives at data.object (docs:
+        // "data.object is the resource, as the v2 API returns it").
+        $object = is_array($data['data']['object'] ?? null) ? $data['data']['object'] : [];
+        $note = '';
+
+        if (!ZernioWebhook::isHandled($type)) {
+            db()->update('zernio_webhook_events', [
+                'status'          => 'skipped',
+                'processing_note' => mb_substr('event family not applied: ' . $type, 0, 255),
+                'processed_at'    => date('Y-m-d H:i:s'),
+            ], 'event_id = ?', [$eventId]);
+            $log("[Worker] Webhook event {$eventId} ({$type}) skipped — family not applied.");
+            return;
+        }
+
+        try {
+            switch (true) {
+                case $type === 'post.published' || $type === 'post.platform.published':
+                    $note = self::applyWebhookPostPublished($object, $log);
+                    break;
+
+                case $type === 'post.failed' || $type === 'post.platform.failed':
+                    $reason = trim((string)($data['reason'] ?? ($object['statusReason'] ?? ($object['error'] ?? ''))));
+                    $note = self::applyWebhookPostFailed($object, $reason !== '' ? $reason : 'reported failed by the platform webhook', $log);
+                    break;
+
+                case $type === 'post.platform.deleted':
+                    $note = self::applyWebhookPostDeleted($object, $log);
+                    break;
+
+                case in_array($type, ['account.connected', 'account.recovered', 'account.disconnected', 'account.restricted'], true):
+                    $note = self::applyWebhookAccountStatus($type, $object, $log);
+                    break;
+            }
+
+            db()->update('zernio_webhook_events', [
+                'status'          => 'processed',
+                'processing_note' => mb_substr($note, 0, 255),
+                'processed_at'    => date('Y-m-d H:i:s'),
+            ], 'event_id = ?', [$eventId]);
+            $log("[Worker] Webhook event {$eventId} ({$type}) applied: {$note}");
+        } catch (\Throwable $e) {
+            db()->update('zernio_webhook_events', [
+                'status'          => 'failed',
+                'processing_note' => mb_substr($e->getMessage(), 0, 255),
+                'processed_at'    => date('Y-m-d H:i:s'),
+            ], 'event_id = ?', [$eventId]);
+            throw $e; // let the queue's retry/backoff handle transient DB issues
+        }
+    }
+
+    /** post.published / post.platform.published → flip the local row to published. */
+    private static function applyWebhookPostPublished(array $object, callable $log): string
+    {
+        $postId = trim((string)($object['id'] ?? ''));
+        if ($postId === '') {
+            return 'no post id in payload';
+        }
+        $row = db()->fetchOne(
+            "SELECT id, user_id, status FROM scheduled_posts WHERE gateway_post_id = ? LIMIT 1",
+            [$postId]
+        );
+        if (!$row) {
+            return 'post not managed by Adsbooster';
+        }
+        if ((string)$row['status'] === 'published') {
+            return 'row already published';
+        }
+        // The gateway (or the platform, via post.platform.*) says published —
+        // that is provider truth and syncs over the local pipeline state.
+        db()->update('scheduled_posts', [
+            'status'        => 'published',
+            'publish_error' => null,
+            'updated_at'    => date('Y-m-d H:i:s'),
+        ], 'id = ?', [(int)$row['id']]);
+        $log("[Worker] Webhook: post #{$row['id']} marked published from {$row['status']} (gateway {$postId}).");
+        return "row #{$row['id']} {$row['status']} → published";
+    }
+
+    /** post.failed / post.platform.failed → record the platform reason. */
+    private static function applyWebhookPostFailed(array $object, string $reason, callable $log): string
+    {
+        $postId = trim((string)($object['id'] ?? ''));
+        if ($postId === '') {
+            return 'no post id in payload';
+        }
+        $row = db()->fetchOne(
+            "SELECT id, status FROM scheduled_posts WHERE gateway_post_id = ? LIMIT 1",
+            [$postId]
+        );
+        if (!$row) {
+            return 'post not managed by Adsbooster';
+        }
+        if ((string)$row['status'] === 'published') {
+            // Never un-publish a confirmed row on a late failure event for an
+            // earlier attempt — the worker's confirmed state wins.
+            return 'row already published; late failure event ignored';
+        }
+        db()->update('scheduled_posts', [
+            'status'        => 'failed',
+            'publish_error' => mb_substr($reason, 0, 1000),
+            'updated_at'    => date('Y-m-d H:i:s'),
+        ], 'id = ?', [(int)$row['id']]);
+        $log("[Worker] Webhook: post #{$row['id']} marked failed ({$reason}).");
+        return "row #{$row['id']} → failed ({$reason})";
+    }
+
+    /** post.platform.deleted → tell the owner their live post was removed. */
+    private static function applyWebhookPostDeleted(array $object, callable $log): string
+    {
+        $postId = trim((string)($object['id'] ?? ''));
+        if ($postId === '') {
+            return 'no post id in payload';
+        }
+        $row = db()->fetchOne(
+            "SELECT id, user_id, platform FROM scheduled_posts WHERE gateway_post_id = ? LIMIT 1",
+            [$postId]
+        );
+        if (!$row) {
+            return 'post not managed by Adsbooster';
+        }
+        try {
+            require_once __DIR__ . '/notifier.php';
+            Notifier::user(
+                (int)$row['user_id'],
+                'post_deleted_on_platform',
+                [
+                    'platform' => (string)$row['platform'],
+                    'post_id'  => (int)$row['id'],
+                    'time'     => date('c'),
+                ]
+            );
+        } catch (\Throwable $mailErr) {
+            error_log('Webhook deletion notification failed: ' . $mailErr->getMessage());
+        }
+        $log("[Worker] Webhook: post #{$row['id']} was deleted on the platform — owner notified.");
+        return "row #{$row['id']} deleted on platform; owner notified";
+    }
+
+    /** account.connected/disconnected/recovered/restricted → connection status sync. */
+    private static function applyWebhookAccountStatus(string $type, array $object, callable $log): string
+    {
+        $accountId = trim((string)($object['id'] ?? ($object['accountId'] ?? '')));
+        if ($accountId === '') {
+            return 'no account id in payload';
+        }
+        $newStatus = match ($type) {
+            'account.connected', 'account.recovered' => 'connected',
+            'account.disconnected'                   => 'expired',
+            'account.restricted'                     => 'error',
+            default                                  => null,
+        };
+        if ($newStatus === null) {
+            return 'unmapped account status';
+        }
+        $rows = db()->fetchAll(
+            "SELECT id, user_id, status, platform_name FROM connected_accounts WHERE external_account_id = ?",
+            [$accountId]
+        );
+        if ($rows === []) {
+            return 'account not connected in Adsbooster';
+        }
+        $changed = 0;
+        foreach ($rows as $row) {
+            if ((string)$row['status'] === $newStatus) {
+                continue;
+            }
+            db()->update('connected_accounts', ['status' => $newStatus], 'id = ?', [(int)$row['id']]);
+            $changed++;
+            $log("[Worker] Webhook: connected account {$accountId} ({$row['platform_name']}) {$row['status']} → {$newStatus}.");
+        }
+        return $changed > 0 ? "{$changed} connection row(s) → {$newStatus}" : 'rows already in target status';
     }
 
     // ------------------------------------------------------------------

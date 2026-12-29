@@ -1075,7 +1075,13 @@ if (PHP_SAPI !== 'cli') {
                    || str_contains($_mmScript, '/login')
                    || str_contains($_mmScript, 'exit-impersonate');
         $_mmAdminOk = is_logged_in() && current_user_role() === 'admin';
-        if (!$_mmIsAdmin && !$_mmIsLogin && !$_mmAdminOk) {
+        // Machine-to-machine receivers stay up during maintenance: platform
+        // webhooks (payment providers, Zernio events) answer 503 here and
+        // their senders would dead-letter instead of waiting us out.
+        $_mmIsMachine = str_contains($_mmScript, 'zernio-webhook')
+                     || str_contains($_mmScript, 'payment_webhook')
+                     || str_contains($_mmScript, 'capi-bridge');
+        if (!$_mmIsAdmin && !$_mmIsLogin && !$_mmAdminOk && !$_mmIsMachine) {
             http_response_code(503);
             header('Retry-After: 300');
             header('Content-Type: text/html; charset=utf-8');

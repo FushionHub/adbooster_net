@@ -182,6 +182,58 @@ class SchemaGuard
             KEY `idx_tracking_events_user` (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
+        // Zernio INBOUND webhook events (api/v1/zernio-webhook.php). Every
+        // delivery is stored with its event id in a UNIQUE index BEFORE any
+        // processing, so Zernio's at-least-once delivery (retries and
+        // redeliveries) can never double-apply a state change. Processing
+        // itself happens on the queue worker, not in the request loop.
+        'zernio_webhook_events' => "CREATE TABLE IF NOT EXISTS `zernio_webhook_events` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `event_id` VARCHAR(191) NOT NULL,
+            `type` VARCHAR(100) NOT NULL,
+            `payload` LONGTEXT NULL,
+            `status` ENUM('received','processed','skipped','failed') NOT NULL DEFAULT 'received',
+            `processing_note` VARCHAR(255) NULL,
+            `received_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `processed_at` DATETIME NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_zwh_event_id` (`event_id`),
+            KEY `idx_zwh_type_status` (`type`, `status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Workspace team audit trail (modules/team.php TeamManager): every
+        // invite, role change, suspension, removal and acceptance is
+        // recorded with the acting user so access history is auditable.
+        'team_audit_log' => "CREATE TABLE IF NOT EXISTS `team_audit_log` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `owner_id` INT NOT NULL,
+            `actor_id` INT NULL,
+            `action` VARCHAR(40) NOT NULL,
+            `target_member_id` BIGINT UNSIGNED NULL,
+            `target_email` VARCHAR(191) NULL,
+            `details` VARCHAR(500) NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_team_audit_owner` (`owner_id`),
+            KEY `idx_team_audit_actor` (`actor_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Platform admin audit trail (admin/users.php sensitive actions +
+        // admin/audit-log.php viewer): user suspensions, deletions, credit
+        // top-ups and platform-role changes with the acting admin and IP.
+        'admin_audit_log' => "CREATE TABLE IF NOT EXISTS `admin_audit_log` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `actor_id` INT NULL,
+            `action` VARCHAR(40) NOT NULL,
+            `target_user_id` INT NULL,
+            `details` VARCHAR(500) NULL,
+            `ip` VARCHAR(45) NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_admin_audit_actor` (`actor_id`),
+            KEY `idx_admin_audit_target` (`target_user_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
         // Meta instant-form submissions pulled from Zernio
         // (GET /v2/lead-forms/{formId}/leads by cron/queue_worker). One row
         // per gateway lead, deduplicated on gateway_lead_id. PII lives in

@@ -683,6 +683,65 @@ class ThirdPartyGateway
                 ],
             ];
         }
+
+        // Inbound webhook subscriptions -----------------------------------
+        if ($ep === 'webhooks' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if ($ep === 'webhooks' && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => [
+                    'id'         => 'wh_' . $id,
+                    'name'       => (string)($body['name'] ?? ''),
+                    'url'        => (string)($body['url'] ?? ''),
+                    'events'     => (array)($body['events'] ?? []),
+                    'isActive'   => false,
+                    'simulated'  => true,
+                    // A sandbox secret is never issued: with placeholder keys
+                    // nothing is registered and deliveries can never happen.
+                    'message'    => 'Subscription held by Zernio (Simulated Sandbox) — no endpoint was registered and no secret was issued.',
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'webhooks/') && $m === 'DELETE') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['id' => basename($ep), 'deleted' => true, 'simulated' => true],
+            ];
+        }
+        if (preg_match('~/webhooks/[^/]+/deliveries$~', $ep) && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if (str_ends_with($ep, '/tests') && str_contains($ep, '/webhooks/') && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'delivered'    => false,
+                    'errorMessage' => 'Simulated sandbox — no test event was delivered to the receiver.',
+                    'simulated'    => true,
+                ],
+            ];
+        }
         if (str_starts_with($ep, 'posts/') && $m === 'DELETE') {
             return [
                 'success'     => true,
@@ -1515,6 +1574,104 @@ class ThirdPartyGateway
         $merged['job'] = $job;
         $res['data'] = $merged;
         return $res;
+    }
+
+    // =========================================================================
+    // INBOUND WEBHOOK SUBSCRIPTIONS (Zernio → Adsbooster)
+    //    V2 /webhooks management + delivery inspection. The RECEIVER lives in
+    //    api/v1/zernio-webhook.php (Standard Webhooks signature verification,
+    //    dedupe on the event id, processing on the queue worker).
+    // =========================================================================
+
+    /** Every webhook endpoint registered on the team. GET /v2/webhooks. */
+    public static function listZernioWebhooks(): array
+    {
+        return self::makeV2Request('webhooks', 'GET');
+    }
+
+    /**
+     * Create the inbound subscription. POST /v2/webhooks → 201.
+     *
+     * The answer carries the signing `secret` exactly once (write-only
+     * resource; re-readable only via GET /webhooks/{id}/credentials): the
+     * caller must persist it through the credential chain immediately and
+     * must never log or re-render it.
+     *
+     * $opts keys: profileIds[], accountIds[] (scoping), customHeaders (map).
+     */
+    public static function createZernioWebhook(string $name, string $url, array $events, array $opts = []): array
+    {
+        $name   = trim($name);
+        $url    = trim($url);
+        $events = array_values(array_unique(array_filter(array_map(
+            static fn ($e): string => strtolower(trim((string)$e)),
+            $events
+        ))));
+        if ($name === '' || $events === []) {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A name and at least one event are required.']];
+        }
+        if (!filter_var($url, FILTER_VALIDATE_URL) || !str_starts_with(strtolower($url), 'https://')) {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'The receiver URL must be a valid https:// address.']];
+        }
+        $body = ['name' => $name, 'url' => $url, 'events' => $events, 'isActive' => true];
+        foreach (['profileIds', 'accountIds'] as $listKey) {
+            $list = array_values(array_filter(array_map('strval', (array)($opts[$listKey] ?? []))));
+            if ($list !== []) {
+                $body[$listKey] = $list;
+            }
+        }
+        if (is_array($opts['customHeaders'] ?? null) && ($opts['customHeaders']) !== []) {
+            $body['customHeaders'] = $opts['customHeaders'];
+        }
+        return self::makeV2Request('webhooks', 'POST', $body, [
+            'headers' => ['Idempotency-Key: zernio_webhook_create_' . bin2hex(random_bytes(8))],
+        ]);
+    }
+
+    /** Delete the inbound subscription. DELETE /v2/webhooks/{id}. */
+    public static function deleteZernioWebhook(string $webhookId): array
+    {
+        $webhookId = trim($webhookId);
+        if ($webhookId === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A webhook id is required.']];
+        }
+        return self::makeV2Request('webhooks/' . rawurlencode($webhookId), 'DELETE');
+    }
+
+    /**
+     * Delivery attempts for one endpoint (each row = one attempt).
+     * GET /v2/webhooks/{id}/deliveries — last 24 h by default; pass
+     * fromDate to reach further back.
+     */
+    public static function getZernioWebhookDeliveries(string $webhookId, array $opts = []): array
+    {
+        $webhookId = trim($webhookId);
+        if ($webhookId === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A webhook id is required.']];
+        }
+        $query = ['limit' => max(1, min(100, (int)($opts['limit'] ?? 20)))];
+        foreach (['cursor', 'fromDate', 'toDate'] as $key) {
+            $value = trim((string)($opts[$key] ?? ''));
+            if ($value !== '') {
+                $query[$key] = $value;
+            }
+        }
+        return self::makeV2Request('webhooks/' . rawurlencode($webhookId) . '/deliveries', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * Send the webhook.test event to the endpoint.
+     * POST /v2/webhooks/{id}/tests → 200 {delivered, errorMessage?}.
+     * `delivered: false` with an error message is an HONEST result — the
+     * endpoint did not accept the event; never reported as success.
+     */
+    public static function testZernioWebhook(string $webhookId): array
+    {
+        $webhookId = trim($webhookId);
+        if ($webhookId === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A webhook id is required.']];
+        }
+        return self::makeV2Request('webhooks/' . rawurlencode($webhookId) . '/tests', 'POST', []);
     }
 
     /**
