@@ -755,13 +755,13 @@ curl -X GET "<?= BASE_URL ?>/api/v1/directory.php?category=Retail&limit=5" \
 · Cache-Control: public, max-age=30</div>
                     </div>
                     <div class="col-md-6">
-                        <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Response (200 OK)</div>
+                        <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Response (200 OK) — illustrative values; every figure is computed live from the platform's own tables</div>
                         <div class="code-block">{
   "success": true,
   "generated": "2026-11-01T16:05:13+00:00",
   "homepage": {
     "campaigns": "1.2K", "users": "2.4K",
-    "platforms": 8, "success_rate": "94%",
+    "platforms": 6, "success_rate": "87%",
     "monitoring": "24/7"
   },
   "analytics": {

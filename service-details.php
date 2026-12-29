@@ -105,7 +105,7 @@ $pageTitle = 'Service Details - Adsbooster.net'; require_once __DIR__ . '/includ
                             <div class="tw-mt-8 d-flex flex-column tw-gap-12">
                                 <div class="">
                                     <h2 class="h4 tw-mb-3 splitTextStyleOne">Omnichannel Multi-Network Advertising</h2>
-                                    <p class="text-neutral-600">Adsbooster enables you to launch and manage ad campaigns across Meta, Instagram, TikTok, Google Ads, and Snapchat from a single powerful dashboard. Our AI-powered tools generate winning creatives, auto-schedule posts, and deliver real-time performance analytics to maximize your return on ad spend.</p>
+                                    <p class="text-neutral-600">Adsbooster enables you to launch and manage ad campaigns across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft, Pinterest and more from a single powerful dashboard. AI-assisted copy, auto-scheduled posts and real-time performance analytics help you maximize your return on ad spend.</p>
                                 </div>
                                 <div class="">
                                     <h2 class="h5 tw-mb-3 splitTextStyleOne">Autonomous Growth &amp; Real-Time Performance Doctor</h2>

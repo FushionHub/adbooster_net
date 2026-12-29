@@ -23,7 +23,7 @@
                 <div class="col-lg-4 col-md-4 col-12" data-aos="fade-up" data-aos-duration="800" data-aos-delay="400">
                     <span class="d-block fw-semibold tw-text-xl text-decoration-underline text-white">How to find
                         us?</span>
-                    <p class="tw-mt-8 fw-normal tw-text-lg text-white-75 mb-0"><?= e(get_setting('site_address', 'Run ads across Meta, Instagram, TikTok, Google Ads, and Snapchat from one dashboard.')) ?></p>
+                    <p class="tw-mt-8 fw-normal tw-text-lg text-white-75 mb-0"><?= e(get_setting('site_address', 'Run ads across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more from one dashboard.')) ?></p>
                 </div>
                 <div class="col-lg-4 col-md-3 col-12 text-md-end text-start" data-aos="fade-up" data-aos-duration="800" data-aos-delay="600">
                     <ul class="d-flex align-items-center justify-content-md-end tw-gap-305 mb-0" style="list-style:none;padding:0;">

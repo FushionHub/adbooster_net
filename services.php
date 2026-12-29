@@ -42,7 +42,7 @@ $pageTitle = 'Services - Adsbooster.net'; require_once __DIR__ . '/includes/head
                                 </h2>
                                 <p
                                     class="text-neutral-600 group-hover-text-white tw-duration-300 text-main-two-600 tw-mt-6">
-                                    Launch and orchestrate high-yield ad campaigns across Meta, TikTok, Google Ads, and Snapchat simultaneously from one unified budget.
+                                    Launch and orchestrate high-yield ad campaigns across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more from one unified budget.
                                 </p>
                                 <div class="tw-mt-9">
                                     <a href="<?= url('create-ad') ?>"

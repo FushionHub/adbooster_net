@@ -34,46 +34,25 @@ require_once __DIR__ . '/includes/header.php';
       <div class="col-xl-5" data-aos="fade-up" data-aos-duration="800" data-aos-delay="0">
         <div class="bg-blue-light tw-py-10 tw-p-48-px tw-rounded-xl position-relative overflow-hidden">
           <div class="d-flex align-items-center tw-gap-4">
-            <img src="<?= ASSETS_URL ?>/images/icons/google-icon.png" alt="Google Icon">
+            <span class="d-inline-flex align-items-center justify-content-center tw-w-14 tw-h-14 rounded-circle bg-main-600 bg-opacity-10">
+              <i class="ph-fill ph-seal-check text-main-600 tw-text-2xl"></i>
+            </span>
             <div class="">
-              <div class="d-flex align-items-center tw-gap-1">
-                <span class="tw-text-lg tw-leading-none text-yellow">
-                  <i class="ph-fill ph-star"></i>
-                </span>
-                <span class="tw-text-lg tw-leading-none text-yellow">
-                  <i class="ph-fill ph-star"></i>
-                </span>
-                <span class="tw-text-lg tw-leading-none text-yellow">
-                  <i class="ph-fill ph-star"></i>
-                </span>
-                <span class="tw-text-lg tw-leading-none text-yellow">
-                  <i class="ph-fill ph-star"></i>
-                </span>
-                <span class="tw-text-lg tw-leading-none text-yellow">
-                  <i class="ph-fill ph-star"></i>
-                </span>
-              </div>
-              <span class="text-neutral-500 d-block tw-mt-2">Review 4.9/5.0</span>
+              <span class="fw-semibold text-heading d-block">Verified advertiser reviews</span>
+              <span class="text-neutral-500 d-block tw-mt-1">Only approved, on-platform reviews are shown.</span>
             </div>
           </div>
               <div class="d-flex align-items-center tw-gap-705 flex-sm-nowrap flex-wrap tw-mt-15">
-            <div class="d-flex align-items-center">
-              <div
-                class="pointer-events-auto tw-w-17 tw-h-17 rounded-circle overflow-hidden tw-duration-300 hover-scale-14 tw-hover-z-4 border border-white border-2 position-relative z-0">
-                <img src="<?= ASSETS_URL ?>/images/thumbs/client-img1.png" alt="Client Image" class="w-100 h-100 object-fit-cover">
-              </div>
-              <div
-                class="pointer-events-auto tw-w-17 tw-h-17 rounded-circle overflow-hidden tw-duration-300 hover-scale-14 tw-hover-z-4 border border-white border-2 position-relative tw--ms-20-px z-1">
-                <img src="<?= ASSETS_URL ?>/images/thumbs/client-img2.png" alt="Client Image" class="w-100 h-100 object-fit-cover">
-              </div>
-              <div
-                class="pointer-events-auto tw-w-17 tw-h-17 rounded-circle overflow-hidden tw-duration-300 hover-scale-14 tw-hover-z-4 border border-white border-2 position-relative tw--ms-20-px z-1">
-                <img src="<?= ASSETS_URL ?>/images/thumbs/client-img3.png" alt="Client Image" class="w-100 h-100 object-fit-cover">
-              </div>
-            </div>
-            <p class="fw-normal text-neutral-600 max-w-200-px text-balance">
-              Ad credits, AI creatives and referrals — all manageable from one account.
-            </p>
+            <a href="<?= url('reviews') ?>"
+              class="d-inline-flex align-items-center tw-gap-3 text-decoration-none">
+              <span class="d-inline-flex align-items-center justify-content-center tw-w-17 tw-h-17 rounded-circle border border-neutral-200 bg-white">
+                <i class="ph-fill ph-star text-main-600 tw-text-xl"></i>
+              </span>
+              <span class="fw-normal text-neutral-600 max-w-200-px text-balance">
+                <span class="d-block fw-bold text-heading">Read real reviews</span>
+                From verified advertisers →
+              </span>
+            </a>
           </div>
 
           <img src="<?= ASSETS_URL ?>/images/shapes/chaka-rounded-two.png" alt="Shape"
@@ -85,10 +64,10 @@ require_once __DIR__ . '/includes/header.php';
           <div class="text-center" data-aos="fade-up" data-aos-duration="800" data-aos-delay="150">
             <h2 class="h6 fw-medium text-heading tw-mb-1">Ad Networks Supported</h2>
             <h2 class="fw-medium text-main-600 counter text-120-px cursor-big">
-              7
+              13
             </h2>
             <p class="text-neutral-600 tw-text-lg max-w-280-px mx-auto">
-              Meta, Instagram, TikTok, Google Ads, Snapchat, X and LinkedIn — one dashboard for all of them.
+              Meta, Google, TikTok, LinkedIn, Pinterest, X, Reddit, OpenAI, Microsoft, Amazon, Apple, The Trade Desk and Snapchat — one dashboard for all of them.
             </p>
           </div>
           <div class="d-lg-block d-none aos-init aos-animate" data-aos="fade-up" data-aos-duration="800"
@@ -125,16 +104,12 @@ require_once __DIR__ . '/includes/header.php';
             class="tw-rounded-xl bg-white tw-p-6 d-flex align-items-center tw-gap-8 justify-content-between shadow position-absolute tw-end-0 bottom-0 tw-mb-12"
             data-aos="fade-up" data-aos-duration="800" data-aos-delay="500">
             <div class="tw-ps-6">
-              <h2 class="h1 text-main-600">98%</h2>
-              <p class="text-neutral-600">Clients satisfied and repeating</p>
+              <h2 class="h1 text-main-600">13</h2>
+              <p class="text-neutral-600">Ad networks through one gateway</p>
             </div>
             <div class="position-relative">
               <img src="<?= ASSETS_URL ?>/images/thumbs/about-two-img2.png" alt="Image"
                 class="tw-rounded-xl w-100 h-100 object-fit-cover">
-              <a href="https://www.youtube.com/watch?v=MFLVmAE4cqg"
-                class="play-button tw-w-14 tw-h-14 d-inline-flex justify-content-center align-items-center bg-main-two-600 text-heading hover-text-heading rounded-circle tw-text-xl position-absolute tw-start-50 tw--translate-middle top-50 z-1 border border-black hover-bg-white">
-                <i class="ph-fill ph-play"></i>
-              </a>
             </div>
           </div>
         </div>
@@ -255,8 +230,8 @@ require_once __DIR__ . '/includes/header.php';
           <div class="col-sm-6" data-aos="fade-up" data-aos-duration="800" data-aos-delay="200">
             <div
               class="tw-rounded-xl bg-white-54 tw-p-40-px text-center h-100 d-flex flex-column justify-content-center align-items-center">
-              <h2 class="h1 counter cursor-big">30%</h2>
-              <p class="text-heading fw-medium">Saving With Yearly Billing</p>
+              <h2 class="h1 counter cursor-big">16</h2>
+              <p class="text-heading fw-medium">Publishing Platforms, One API</p>
             </div>
           </div>
         </div>
@@ -327,7 +302,7 @@ require_once __DIR__ . '/includes/header.php';
                 Cross-Network Ad Campaigns
               </h2>
               <p class="tw-text-lg text-neutral-500 tw-mt-4 max-w-510-px line-clamp-3">
-                Launch and manage ad campaigns across Meta, Instagram, TikTok, Google Ads, and Snapchat from a single dashboard.
+                Launch and manage ad campaigns across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more from a single dashboard.
               </p>
               <div class="tw-mt-12">
                 <a href="<?= url('create-ad') ?>"
@@ -360,7 +335,7 @@ require_once __DIR__ . '/includes/header.php';
                 Cross-Network Ad Campaigns
               </h2>
               <p class="tw-text-lg text-neutral-500 tw-mt-4 max-w-510-px line-clamp-3">
-                Launch and manage ad campaigns across Meta, Instagram, TikTok, Google Ads, and Snapchat from a single dashboard.
+                Launch and manage ad campaigns across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more from a single dashboard.
               </p>
               <div class="tw-mt-12">
                 <a href="<?= url('create-ad') ?>"
@@ -393,7 +368,7 @@ require_once __DIR__ . '/includes/header.php';
                 Cross-Network Ad Campaigns
               </h2>
               <p class="tw-text-lg text-neutral-500 tw-mt-4 max-w-510-px line-clamp-3">
-                Launch and manage ad campaigns across Meta, Instagram, TikTok, Google Ads, and Snapchat from a single dashboard.
+                Launch and manage ad campaigns across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more from a single dashboard.
               </p>
               <div class="tw-mt-12">
                 <a href="<?= url('create-ad') ?>"
@@ -426,7 +401,7 @@ require_once __DIR__ . '/includes/header.php';
                 Cross-Network Ad Campaigns
               </h2>
               <p class="tw-text-lg text-neutral-500 tw-mt-4 max-w-510-px line-clamp-3">
-                Launch and manage ad campaigns across Meta, Instagram, TikTok, Google Ads, and Snapchat from a single dashboard.
+                Launch and manage ad campaigns across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more from a single dashboard.
               </p>
               <div class="tw-mt-12">
                 <a href="<?= url('create-ad') ?>"
@@ -619,7 +594,7 @@ require_once __DIR__ . '/includes/header.php';
               <span class="tw-h-1 bg-main-two-600 w-50 position-absolute tw-start-0 bottom-0"></span>
             </div>
             <p class="text-white tw-text-lg tw-mt-6">
-              Reach your audience on Meta, Instagram, TikTok, Google Ads, and Snapchat with one unified advertising platform.
+              Reach your audience on Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more with one unified advertising platform.
             </p>
           </div>
           <div class="d-flex flex-column tw-gap-10">

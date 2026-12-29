@@ -5,6 +5,11 @@ declare(strict_types=1);
 $pageTitle = 'Adsbooster.net - Multi-Network Advertising Platform';
 $pageDescription = 'A multi-network advertising and social-media automation platform with AI content generation, scheduled posting, marketplace, and more.';
 require_once __DIR__ . '/includes/header.php';
+
+// Live aggregate counters (PublicStats engine, 60s cache) — fetched once,
+// used by the hero and the achievements section below.
+require_once __DIR__ . '/modules/public_stats.php';
+$publicStats = PublicStats::homepage();
 ?>
 <section class="banner-new-two py-140 bg-black-new position-relative overflow-hidden z-1">
     <div class="position-absolute top-0 end-0 z-n1">
@@ -27,7 +32,7 @@ require_once __DIR__ . '/includes/header.php';
                 <h1 class="text-main-600 text-222-px letter-spacing--10-px max-w-1140-px tw-leading-none text-to-left-top md-text-to-left-none text-hover-animation-scale">ADVERTISE EVERYWHERE</h1>
             </div>
             <div class="" data-aos="fade-up" data-aos-duration="1000" data-aos-delay="600">
-                <p class="tw-text-lg fw-medium text-white max-w-400-px">Launch ads across Meta, Instagram, TikTok, Google Ads & Snapchat from one dashboard. AI-powered creatives, auto-scheduling, and real-time analytics.</p>
+                <p class="tw-text-lg fw-medium text-white max-w-400-px">Launch ads across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more from one dashboard. Server-side conversion tracking, instant lead forms and auto-scheduling included.</p>
                 <div class="tw-mt-8">
                     <a href="<?= url('register') ?>"
                         class="btn btn-main hover-style-four group group-item button--stroke active-scale-094 tw-duration-100 d-inline-flex align-items-center justify-content-center tw-gap-205 group active--translate-y-2 pointer-events-auto rounded-pill text-heading"
@@ -46,32 +51,21 @@ require_once __DIR__ . '/includes/header.php';
             <div class="d-flex flex-column tw-gap-10 tw-pt-15">
                 <div class="text-start">
                     <h2 class="text-white h1 counter">
-                        94%
+                        <?= e($publicStats['platforms']) ?>
                     </h2>
-                    <p class="text-white fw-normal tw-text-xl">Success Rate</p>
+                    <p class="text-white fw-normal tw-text-xl">Platforms &amp; Networks Live</p>
                 </div>
                 <div class="d-flex align-items-center tw-gap-705 flex-sm-nowrap flex-wrap">
-                    <div class="d-flex align-items-center pointer-events-auto">
-                        <div
-                            class="pointer-events-auto tw-w-17 tw-h-17 rounded-circle overflow-hidden tw-duration-300 hover-scale-14 tw-hover-z-4 border border-white border-2 position-relative z-0">
-                            <img src="<?= ASSETS_URL ?>/images/thumbs/client-img1.png" alt="Client Image"
-                                class="w-100 h-100 object-fit-cover">
-                        </div>
-                        <div
-                            class="pointer-events-auto tw-w-17 tw-h-17 rounded-circle overflow-hidden tw-duration-300 hover-scale-14 tw-hover-z-4 border border-white border-2 position-relative tw--ms-20-px z-1">
-                            <img src="<?= ASSETS_URL ?>/images/thumbs/client-img2.png" alt="Client Image"
-                                class="w-100 h-100 object-fit-cover">
-                        </div>
-                        <div
-                            class="pointer-events-auto tw-w-17 tw-h-17 rounded-circle overflow-hidden tw-duration-300 hover-scale-14 tw-hover-z-4 border border-white border-2 position-relative tw--ms-20-px z-1">
-                            <img src="<?= ASSETS_URL ?>/images/thumbs/client-img3.png" alt="Client Image"
-                                class="w-100 h-100 object-fit-cover">
-                        </div>
-                    </div>
-                    <p class="fw-normal text-white max-w-200-px text-balance">
-                        <span class="d-block tw-text-lg fw-bold counter">45355+</span>
-                        Happy Customers
-                    </p>
+                    <a href="<?= url('reviews') ?>"
+                        class="d-inline-flex align-items-center tw-gap-3 text-white text-decoration-none hover-text-main-600">
+                        <span class="d-inline-flex align-items-center justify-content-center tw-w-17 tw-h-17 rounded-circle border border-white border-2 bg-white-06">
+                            <i class="ph-fill ph-star text-main-600 tw-text-xl"></i>
+                        </span>
+                        <span class="fw-normal max-w-200-px text-balance">
+                            <span class="d-block tw-text-lg fw-bold">Verified reviews</span>
+                            Read what advertisers say →
+                        </span>
+                    </a>
                 </div>
             </div>
             <div class="">
@@ -91,12 +85,12 @@ require_once __DIR__ . '/includes/header.php';
         <div class="">
             <div class="border-top border-neutral-600 d-flex flex-md-row flex-column">
                 <div class="d-flex align-items-center tw-gap-9 tw-pt-15 counter-content flex-shrink-0">
-                    <h2 class="text-222-px fw-bold counter text-main-600 tw-leading-none">5</h2>
-                    <p class="text-white text-uppercase tw-text-xl writing-mode-lr">Platforms<br>supported</p>
+                    <h2 class="text-222-px fw-bold counter text-main-600 tw-leading-none">13</h2>
+                    <p class="text-white text-uppercase tw-text-xl writing-mode-lr">Ad networks<br>supported</p>
                 </div>
                 <div class="flex-grow-1 tw-pt-6 align-self-end">
                     <p class="text-white-8 fw-normal tw-text-xl">
-                        Create, launch, and manage ad campaigns across Meta, Instagram, TikTok, Google Ads, and Snapchat — all from a single platform. Our AI generates winning creatives while you focus on growing your business.
+                        Create, launch, and manage ad campaigns across Meta, Google, TikTok, LinkedIn, Pinterest, X, Reddit, OpenAI, Microsoft, Amazon, Apple, The Trade Desk and Snapchat — all from a single platform, with Click-to-WhatsApp messaging ads on top.
                     </p>
                     <div class="tw-mt-11">
                         <a href="<?= url('create-ad') ?>"
@@ -131,13 +125,13 @@ require_once __DIR__ . '/includes/header.php';
             <div class="col-lg-4">
                 <div class="bg-white-06 tw-py-70-px tw-px-50-px tw-rounded-xl">
                     <div class="d-flex align-items-center justify-content-between tw-gap-6">
-                        <h2 class="h1 text-white counter">5</h2>
+                        <h2 class="h1 text-white counter">13</h2>
                         <img src="<?= ASSETS_URL ?>/images/icons/arrow-chart-icon.png" alt="Chart Icon">
                     </div>
-                    <span class="h5 text-white text-uppercase fw-medium tw-mt-2">Ad platforms integrated.</span>
+                    <span class="h5 text-white text-uppercase fw-medium tw-mt-2">Ad networks integrated.</span>
                     <div class="tw-pt-12">
                         <span class="tw-w-104-px tw-h-px bg-main-600"></span>
-                        <p class="text-white-8 tw-text-lg tw-mt-4">Connect your Meta, Instagram, TikTok, Google Ads, and Snapchat accounts. Launch and manage all your ad campaigns from a single, AI-powered dashboard.</p>
+                        <p class="text-white-8 tw-text-lg tw-mt-4">Connect your Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft, Pinterest, Amazon, Apple, OpenAI, The Trade Desk and Snapchat ad accounts. Launch and manage every campaign from a single dashboard.</p>
                     </div>
                 </div>
             </div>

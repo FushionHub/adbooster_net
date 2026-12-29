@@ -108,7 +108,7 @@ function _navSubActive(string $page): string {
         "name": "Adsbooster.net Ad & Social Cloud",
         "applicationCategory": "MarketingApplication",
         "operatingSystem": "Web, Cloud, Windows, macOS, iOS, Android",
-        "description": "Comprehensive ad launch platform for Meta, Instagram, TikTok, Google Ads, and Snapchat with creative A/B testing and AI generation.",
+        "description": "Comprehensive ad launch platform for Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft, Pinterest and more, with server-side conversion tracking and AI text generation.",
         "offers": {
           "@type": "AggregateOffer",
           "lowPrice": "29.00",

@@ -338,7 +338,7 @@ if (time() > $promptDismissed) {
                 <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:<?= count($adAccounts) > 0 ? 'var(--blue)' : 'var(--fg3)' ?>;"><?= count($adAccounts) ?> ad accounts</span>
             </div>
             <p style="margin:0 0 14px;font-size:12.5px;color:var(--fg3);line-height:1.5">
-                Launch, monitor, and auto-optimize campaigns across Meta, TikTok, Google Ads, and Snapchat.
+                Launch, monitor, and auto-optimize campaigns across Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft and more.
             </p>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px">
                 <?php
