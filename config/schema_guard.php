@@ -351,38 +351,6 @@ class SchemaGuard
 
     private static bool $done = false;
 
-    /**
-     * Persistent cache: probing information_schema on EVERY request is
-     * brutally slow on shared hosting (each information_schema scan can take
-     * 100ms–seconds on a contended server, and ensure() issues ~2×declared
-     * tables/columns of them per boot). The probe result is therefore cached
-     * on disk, keyed by a fingerprint of the COLUMNS/BACKFILL maps — a new
-     * deployment (any edit to those maps) naturally invalidates the cache
-     * and re-probes exactly once.
-     */
-    private static function cachePath(): string
-    {
-        $dir = __DIR__ . '/../cache';
-        if (!is_dir($dir) || !is_writable($dir)) {
-            $dir = sys_get_temp_dir() . '/adsbooster-cache';
-            if (!is_dir($dir)) {
-                @mkdir($dir, 0775, true);
-            }
-        }
-        // One verdict per database: the source database and the test
-        // database have different shapes, and a shared cache file let one
-        // database's "already migrated" answer skip the other's migrations.
-        $dbName = 'default';
-        try {
-            $row = db()->fetchOne('SELECT DATABASE() AS d');
-            $dbName = trim((string)($row['d'] ?? ''));
-        } catch (\Throwable $e) {
-            $dbName = 'default';
-        }
-        $slug = preg_replace('/[^A-Za-z0-9_-]/', '_', $dbName) ?: 'default';
-        return $dir . '/schema_guard_' . $slug . '.json';
-    }
-
     private static function fingerprint(): string
     {
         // TABLES is part of the fingerprint: a table added to the map must
@@ -391,8 +359,16 @@ class SchemaGuard
     }
 
     /**
-     * Ensure every declared column exists. Runs the live probe a single time
-     * per deployment; subsequent requests short-circuit to the cached answer.
+     * Ensure every declared column exists. Runs the live probe once per
+     * database instance; subsequent boots short-circuit on a marker row
+     * stored IN the database itself.
+     *
+     * The old fast path cached the verdict on the filesystem — a database
+     * restored, re-cloned or re-provisioned underneath the same fingerprint
+     * then silently skipped its migrations (a fresh test clone missed every
+     * guard table while cache/schema_guard.json still said "applied"). The
+     * marker lives with the schema it describes, so the truth and the cache
+     * can never diverge.
      *
      * @return array{added:string[], skipped:bool, error:?string}
      */
@@ -403,29 +379,36 @@ class SchemaGuard
         }
         self::$done = true;
 
-        // Fast path: a cached verdict for the current fingerprint skips all
-        // information_schema work.
         $fp = self::fingerprint();
-        $cacheFile = self::cachePath();
-        if (is_readable($cacheFile)) {
-            $cache = @json_decode((string)file_get_contents($cacheFile), true);
-            if (is_array($cache) && ($cache['fp'] ?? '') === $fp) {
-                return [
-                    'added'   => (array)($cache['added'] ?? []),
-                    'skipped' => true,
-                    'error'   => null,
-                ];
-            }
-        }
 
         $added = [];
         try {
             $pdo = db()->getConnection();
 
+            // Authoritative fast path: the marker table records the last
+            // fingerprint this database actually completed. A fresh or
+            // restored database has no marker row and always re-probes.
+            try {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS `_schema_guard_state` (
+                        `fingerprint` CHAR(40) NOT NULL,
+                        `applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY (`fingerprint`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+                );
+                $row = $pdo->query('SELECT fingerprint FROM `_schema_guard_state` WHERE fingerprint = ' . $pdo->quote($fp) . ' LIMIT 1')->fetch(\PDO::FETCH_ASSOC);
+                if (is_array($row) && ($row['fingerprint'] ?? '') === $fp) {
+                    return ['added' => [], 'skipped' => true, 'error' => null];
+                }
+            } catch (\Throwable $markerError) {
+                // A database where the marker cannot be created (locked-down
+                // user, non-MySQL driver) simply re-probes on every boot.
+            }
+
             // Tables FIRST: CREATE TABLE IF NOT EXISTS is idempotent, and a
             // table created in this same pass must then receive its declared
             // columns below (the column loop would otherwise skip it and the
-            // disk cache would hide the gap until the fingerprint changed).
+            // marker would hide the gap until the fingerprint changed).
             foreach (self::TABLES as $table => $createSql) {
                 if (self::tableExists($pdo, $table)) {
                     continue;
@@ -470,18 +453,14 @@ class SchemaGuard
             // Bundle.social → Zernio removal renames).
             self::migratePricingPlans($pdo);
             self::migrateBundleRemoval($pdo);
+
+            // Success: record the fingerprint IN this database. A run that
+            // failed midway never writes the marker, so the next boot
+            // idempotently finishes the job.
+            $pdo->exec("REPLACE INTO `_schema_guard_state` (fingerprint) VALUES (" . $pdo->quote($fp) . ")");
         } catch (\Throwable $e) {
             error_log('SchemaGuard: ' . $e->getMessage());
             return ['added' => $added, 'skipped' => false, 'error' => $e->getMessage()];
-        }
-
-        // Persist the successful verdict (once per deployment).
-        if ($added === []) {
-            @file_put_contents(
-                self::cachePath(),
-                json_encode(['fp' => $fp, 'added' => [], 'ts' => time()]),
-                LOCK_EX
-            );
         }
 
         return ['added' => $added, 'skipped' => false, 'error' => null];
@@ -676,6 +655,27 @@ class SchemaGuard
         if (!self::tableExists($pdo, 'pricing_plans')
             || !self::columnExists($pdo, 'pricing_plans', 'price_ngn')) {
             return;
+        }
+
+        // ── 0. Naira amounts overflow the legacy USD column ──────────────
+        // `price` was DECIMAL(10,2) — max 99,999,999.99 — from the days the
+        // sheet was USD-canonical. A naira price like the Scale plan's
+        // ₦230,950,000 overflowed it: a lenient server clamped the row to
+        // the column max, after which the divergence guard below could
+        // never converge and the whole migration failed on every boot
+        // ("Out of range value for column 'price' at row 4"). Widen once;
+        // re-running stays a no-op.
+        $priceColumn = $pdo->query(
+            "SELECT COLUMN_TYPE, IS_NULLABLE
+               FROM information_schema.COLUMNS
+              WHERE TABLE_SCHEMA = DATABASE()
+                AND TABLE_NAME = 'pricing_plans'
+                AND COLUMN_NAME = 'price'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        if (is_array($priceColumn) && stripos((string)($priceColumn['COLUMN_TYPE'] ?? ''), 'decimal(10,2)') !== false) {
+            $nullable = ($priceColumn['IS_NULLABLE'] ?? 'YES') === 'NO' ? 'NOT NULL' : 'NULL';
+            $pdo->exec("ALTER TABLE `pricing_plans` MODIFY `price` DECIMAL(14,2) {$nullable}");
+            error_log('SchemaGuard: widened pricing_plans.price to DECIMAL(14,2) — naira amounts overflowed the USD-era column');
         }
 
         // ── 1. Legacy price sheet + credit bundles were USD-canonical ─────

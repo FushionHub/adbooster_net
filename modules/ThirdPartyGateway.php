@@ -14,7 +14,10 @@ declare(strict_types=1);
  *     campaign PATCH|GET|DELETE /v2/campaigns/{id},
  *     metrics GET /v2/metrics/campaigns and /v2/metrics/posts,
  *     ad accounts GET /v2/ad-accounts,
- *     conversions POST /v2/tracking/conversions,
+ *     tracking events POST /v2/tracking/events (profileId + Idempotency-Key),
+ *     forwarding rules POST /v2/tracking/forwarding-rules,
+ *     reviews GET /v2/replies POST /v2/reviews/{id}/replies,
+ *     destinations GET /v2/accounts/{id}/destinations,
  *     calendar POST|DELETE /v2/calendars/events)
  *
  * Bundle.social was REMOVED as a provider (architecture decision, 2026):
@@ -696,6 +699,58 @@ class ThirdPartyGateway
                     'pagination' => ['nextCursor' => null, 'hasMore' => false],
                     'simulated'  => true,
                 ],
+            ];
+        }
+
+        // Google Business destinations + reviews --------------------------
+        if (preg_match('#^accounts/[^/]+/destinations$#', $ep) && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [[
+                        'id'            => 'sim_location_' . $id,
+                        'name'          => 'Sandbox location (simulated)',
+                        'isDefault'     => true,
+                        'kind'          => 'location',
+                        'address'       => '1 Simulated St',
+                        'category'      => 'Local business',
+                        'websiteUrl'    => null,
+                        'placeId'       => null,
+                        'isVerified'    => true,
+                        'averageRating' => null,
+                        'totalReviewCount' => null,
+                    ]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if ($ep === 'reviews' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [[
+                        'id'          => 'sim_account:sim_review_' . $id,
+                        'platform'    => 'googlebusiness',
+                        'locationId'  => 'locations/sim_location_' . $id,
+                        'rating'      => 5,
+                        'text'        => 'Sandbox review (simulated) — never shown as real.',
+                        'reviewer'    => ['displayName' => 'Simulated reviewer'],
+                        'hasReply'    => false,
+                        'createdAt'   => date('c'),
+                    ]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'reviews/') && str_ends_with($ep, '/replies') && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => ['id' => basename($ep, '/replies'), 'simulated' => true, 'message' => 'Review reply held in Zernio sandbox; nothing was posted to Google.'],
             ];
         }
 
@@ -3227,10 +3282,262 @@ class ThirdPartyGateway
     }
 
     /**
-     * Publish one Google Business Profile update through Zernio V2.
-     * This method is called only by the CLI queue worker.
+     * List the locations a connected Google Business account manages
+     * (GET /v2/accounts/{accountId}/destinations): id, name, isDefault,
+     * isVerified, address, category, websiteUrl, placeId — and with
+     * include=rating, averageRating and totalReviewCount. READ-ONLY.
      */
-    public static function createGoogleBusinessPost(string $accountId, string $content, string $idempotencyKey): array
+    public static function listAccountDestinations(string $accountId, array $query = []): array
+    {
+        $accountId = trim($accountId);
+        if ($accountId === '') {
+            return ['success' => false, 'status_code' => 400, 'error' => 'An account id is required.', 'data' => null];
+        }
+        return self::makeV2Request('accounts/' . rawurlencode($accountId) . '/destinations', 'GET', [], [
+            'query' => $query + ['limit' => 100],
+        ]);
+    }
+
+    /**
+     * Read a Google Business location's stored copy (GET
+     * /v2/accounts/{accountId}/locations/{locationId}: hours, description,
+     * phone, website, categories) with the time of the last read. READ-ONLY.
+     */
+    public static function getGoogleBusinessLocation(string $accountId, string $locationId): array
+    {
+        $accountId = trim($accountId);
+        $locationId = trim($locationId);
+        if ($accountId === '' || $locationId === '') {
+            return ['success' => false, 'status_code' => 400, 'error' => 'An account id and location id are required.', 'data' => null];
+        }
+        return self::makeV2Request(
+            'accounts/' . rawurlencode($accountId) . '/locations/' . rawurlencode($locationId),
+            'GET'
+        );
+    }
+
+    /**
+     * List reviews (GET /v2/reviews) for one connected account — genuine
+     * platform reviews for Google Business (platform=googlebusiness),
+     * Facebook and the App Store. READ-ONLY.
+     *
+     * @param array{
+     *   account_id?:string, platform?:string, locations?:string,
+     *   sort?:string, limit?:int, cursor?:string, updated_since?:string,
+     *   min_rating?:int, has_reply?:bool
+     * } $filters
+     */
+    public static function listReviews(array $filters = []): array
+    {
+        $query = [];
+        foreach ([
+            'account_id'    => 'accountId',
+            'platform'      => 'platform',
+            'locations'     => 'locations',
+            'sort'          => 'sort',
+            'cursor'        => 'cursor',
+            'updated_since' => 'updatedSince',
+        ] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        if (isset($filters['min_rating']) && (int)$filters['min_rating'] > 0) {
+            $query['minRating'] = (int)$filters['min_rating'];
+        }
+        if (isset($filters['has_reply'])) {
+            $query['hasReply'] = $filters['has_reply'] ? 'true' : 'false';
+        }
+        if (!isset($query['platform']) && isset($query['accountId'])) {
+            // Default the platform when an account is scoped: Google Business
+            // reviews are the Adsbooster use case.
+            $query['platform'] = 'googlebusiness';
+        }
+        return self::makeV2Request('reviews', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * Reply to one review (POST /v2/reviews/{reviewId}/replies {text}).
+     * WORKER-ONLY: the async boundary forbids mutations from request
+     * handlers — enqueue a zernio_review_reply job instead.
+     */
+    public static function replyToReview(string $reviewId, string $text): array
+    {
+        $reviewId = trim($reviewId);
+        $text = trim($text);
+        if ($reviewId === '' || $text === '') {
+            return [
+                'success'     => false,
+                'status_code' => 400,
+                'error'       => 'A review id and reply text are required.',
+                'data'        => ['error' => 'A review id and reply text are required.'],
+            ];
+        }
+        if (mb_strlen($text) > 4000) {
+            return [
+                'success'     => false,
+                'status_code' => 400,
+                'error'       => 'Google caps review replies near 4,096 characters; keep the reply within 4,000.',
+                'data'        => ['error' => 'Google caps review replies near 4,096 characters; keep the reply within 4,000.'],
+            ];
+        }
+        return self::makeV2Request('reviews/' . rawurlencode($reviewId) . '/replies', 'POST', ['text' => $text], [
+            'headers' => ['Idempotency-Key: reply-' . bin2hex(random_bytes(12))],
+        ]);
+    }
+
+    /**
+     * Build the platformOptions object for a Google Business Profile post
+     * (pure, unit tested). Contract per docs.zernio.com/platforms/
+     * google-business/events-offers: topicType STANDARD|EVENT|OFFER|ALERT;
+     * EVENT/OFFER need an event with title + schedule (dates as
+     * {year,month,day} objects so no timezone shifts a business date);
+     * callToAction type enum with url required except CALL; offer takes
+     * couponCode / redeemOnlineUrl / termsConditions. Returns
+     * [null, string] on invalid input (the error message).
+     *
+     * @param array<string,mixed> $options Raw form input.
+     * @return array{0:?array<string,mixed>,1:string} [platformOptions, error]
+     */
+    public static function buildGoogleBusinessPlatformOptions(array $options): array
+    {
+        $topicType = strtoupper(trim((string)($options['topic_type'] ?? 'STANDARD')));
+        $allowedTopics = ['STANDARD', 'EVENT', 'OFFER', 'ALERT'];
+        if (!in_array($topicType, $allowedTopics, true)) {
+            return [null, 'Unknown Google Business post type.'];
+        }
+
+        $platformOptions = ['topicType' => $topicType];
+
+        // Location: the id from GET /accounts/{id}/destinations, already in
+        // 'locations/{id}' shape. Empty = the account's default location.
+        $locationId = trim((string)($options['location_id'] ?? ''));
+        if ($locationId !== '') {
+            $platformOptions['locationId'] = $locationId;
+        }
+
+        // Event/Offer schedule. Google rejects EVENT/OFFER without an event
+        // object, so validate before submitting (no silent 400s).
+        if ($topicType === 'EVENT' || $topicType === 'OFFER') {
+            $title = trim((string)($options['event_title'] ?? ''));
+            $start = trim((string)($options['event_start'] ?? ''));
+            $end = trim((string)($options['event_end'] ?? ''));
+            if ($title === '') {
+                return [null, 'An event or offer needs a title.'];
+            }
+            $startTs = strtotime($start);
+            $endTs = strtotime($end);
+            if ($startTs === false || $endTs === false) {
+                return [null, 'Give the event a valid start and end date.'];
+            }
+            if ($endTs < strtotime('today', $startTs)) {
+                return [null, 'The event end date cannot be before its start date.'];
+            }
+            $schedule = [
+                'startDate' => ['year' => (int)date('Y', $startTs), 'month' => (int)date('n', $startTs), 'day' => (int)date('j', $startTs)],
+            ];
+            $startTime = trim((string)($options['event_start_time'] ?? ''));
+            $endTime = trim((string)($options['event_end_time'] ?? ''));
+            $sameDay = date('Y-m-d', $startTs) === date('Y-m-d', $endTs);
+            if ($startTime !== '' || $endTime !== '') {
+                $startHm = $startTime !== '' ? self::hoursMinutes($startTime) : null;
+                $endHm = $endTime !== '' ? self::hoursMinutes($endTime) : null;
+                if (($startTime !== '' && $startHm === null) || ($endTime !== '' && $endHm === null)) {
+                    return [null, 'Event times must be valid 24-hour clock times (e.g. 09:30).'];
+                }
+                if ($startHm !== null) {
+                    $schedule['startTime'] = $startHm;
+                }
+                if ($endHm !== null) {
+                    $schedule['endTime'] = $endHm;
+                }
+            } elseif ($sameDay) {
+                return [null, 'A same-day event needs a start and end time.'];
+            }
+            $schedule['endDate'] = ['year' => (int)date('Y', $endTs), 'month' => (int)date('n', $endTs), 'day' => (int)date('j', $endTs)];
+            $platformOptions['event'] = ['title' => mb_substr($title, 0, 200), 'schedule' => $schedule];
+
+            if ($topicType === 'OFFER') {
+                $offer = [];
+                foreach ([
+                    'offer_coupon'  => 'couponCode',
+                    'offer_url'     => 'redeemOnlineUrl',
+                    'offer_terms'   => 'termsConditions',
+                ] as $key => $field) {
+                    $value = trim((string)($options[$key] ?? ''));
+                    if ($value !== '') {
+                        if ($field === 'redeemOnlineUrl' && !filter_var($value, FILTER_VALIDATE_URL)) {
+                            return [null, 'The redeem link must be a valid URL.'];
+                        }
+                        $offer[$field] = mb_substr($value, 0, $field === 'termsConditions' ? 1000 : 100);
+                    }
+                }
+                if ($offer !== []) {
+                    $platformOptions['offer'] = $offer;
+                }
+            }
+        }
+
+        // Call-to-action button: type enum; the URL is required for every
+        // action except CALL (which dials the listing's own phone number).
+        $ctaType = strtoupper(trim((string)($options['cta_type'] ?? '')));
+        $ctaUrl = trim((string)($options['cta_url'] ?? ''));
+        if ($ctaType !== '') {
+            $allowedCta = ['LEARN_MORE', 'BOOK', 'ORDER', 'SHOP', 'SIGN_UP', 'CALL'];
+            if (!in_array($ctaType, $allowedCta, true)) {
+                return [null, 'Unknown call-to-action button.'];
+            }
+            if ($ctaUrl !== '' && !filter_var($ctaUrl, FILTER_VALIDATE_URL)) {
+                return [null, 'The call-to-action link must be a valid URL.'];
+            }
+            if ($ctaUrl === '' && $ctaType !== 'CALL') {
+                return [null, 'The "' . $ctaType . '" button needs a link URL (only CALL dials without one).'];
+            }
+            $cta = ['type' => $ctaType];
+            if ($ctaUrl !== '') {
+                $cta['url'] = $ctaUrl;
+            }
+            $platformOptions['callToAction'] = $cta;
+        } elseif ($ctaUrl !== '') {
+            return [null, 'A link was given without a call-to-action button type.'];
+        }
+
+        $language = trim((string)($options['language_code'] ?? ''));
+        if ($language !== '' && preg_match('/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/', $language)) {
+            $platformOptions['languageCode'] = $language;
+        }
+
+        return [$platformOptions, ''];
+    }
+
+    /** '9:30' / '09:30' / '0930' → ['hours'=>9,'minutes'=>30], or null. */
+    private static function hoursMinutes(string $time): ?array
+    {
+        if (!preg_match('/^(\d{1,2}):?(\d{2})?$/', $time, $m)) {
+            return null;
+        }
+        $hours = (int)$m[1];
+        $minutes = (int)($m[2] ?? 0);
+        if ($hours > 23 || $minutes > 59) {
+            return null;
+        }
+        return ['hours' => $hours, 'minutes' => $minutes];
+    }
+
+    /**
+     * Publish one Google Business Profile update through Zernio V2
+     * (POST /v2/posts, platform googlebusiness) with the documented
+     * platformOptions (topic type, event/offer schedule, CTA button,
+     * target location). Called only by the CLI queue worker.
+     *
+     * @param array<string,mixed> $platformOptions Built by
+     *   buildGoogleBusinessPlatformOptions().
+     */
+    public static function createGoogleBusinessPost(string $accountId, string $content, string $idempotencyKey, array $platformOptions = []): array
     {
         $accountId = trim($accountId);
         $content = trim($content);
@@ -3259,6 +3566,7 @@ class ThirdPartyGateway
                 new \Zernio\V2\Model\CreatePostRequestPlatformsInner([
                     'platform' => 'googlebusiness',
                     'account_id' => $accountId,
+                    'platform_options' => $platformOptions !== [] ? $platformOptions : new \stdClass(),
                 ]),
             ],
         ]);

@@ -38,6 +38,7 @@ class AsyncQueue
         'zernio_set_budget',     // paid campaign budget change via Zernio
         'zernio_send_conversion', // server-side conversion-event delivery via Zernio
         'zernio_google_business_post', // Google Business publishing via Zernio V2
+        'zernio_review_reply',   // Google Business review reply via Zernio V2
         'zernio_poll_leads',     // lead-form submissions pull via Zernio V2
     ];
 
@@ -516,6 +517,9 @@ class AsyncQueue
                 return;
             case 'zernio_google_business_post':
                 self::handleZernioGoogleBusinessPost($payload, $log);
+                return;
+            case 'zernio_review_reply':
+                self::handleZernioReviewReply($payload, $log);
                 return;
             case 'zernio_poll_leads':
                 self::handleZernioPollLeads($payload, $log);
@@ -1387,7 +1391,12 @@ class AsyncQueue
             throw new \RuntimeException('The Google Business Profile is no longer connected to this user.');
         }
 
-        $result = ThirdPartyGateway::createGoogleBusinessPost($accountId, $content, $idempotencyKey);
+        $result = ThirdPartyGateway::createGoogleBusinessPost(
+            $accountId,
+            $content,
+            $idempotencyKey,
+            is_array($payload['platform_options'] ?? null) ? $payload['platform_options'] : []
+        );
         if (!empty($result['data']['simulated'])) {
             throw new \RuntimeException('SIMULATED: Zernio sandbox accepted no real Google Business post; publication was held.');
         }
@@ -1399,6 +1408,52 @@ class AsyncQueue
         $responseData = is_array($result['data'] ?? null) ? $result['data'] : [];
         $postId = (string)($responseData['id'] ?? ($responseData['post']['id'] ?? ''));
         $log('[Worker] Google Business update accepted by Zernio' . ($postId !== '' ? ' (post ' . $postId . ')' : '') . '.');
+    }
+
+    /**
+     * Reply to one Google Business review through the documented V2
+     * endpoint (POST /v2/reviews/{reviewId}/replies {text}). Enqueued from
+     * the request handler; the mutation itself only ever happens here, out
+     * of the request loop (async boundary).
+     *
+     * Simulated answers are terminal-failed with an honest SIMULATED note —
+     * a sandbox reply is never reported as posted to Google.
+     */
+    private static function handleZernioReviewReply(array $payload, callable $log): void
+    {
+        $userId = (int)($payload['user_id'] ?? 0);
+        $accountId = trim((string)($payload['account_id'] ?? ''));
+        $reviewId = trim((string)($payload['review_id'] ?? ''));
+        $replyText = trim((string)($payload['reply_text'] ?? ''));
+        if ($userId <= 0 || $accountId === '' || $reviewId === '' || $replyText === '') {
+            throw new \RuntimeException('zernio_review_reply payload is incomplete.');
+        }
+
+        // Ownership: the reply may only go through a Google Business account
+        // still connected to this user — never an arbitrary review id.
+        $account = db()->fetchOne(
+            "SELECT id FROM connected_accounts
+              WHERE user_id = ? AND gateway_provider = 'zernio'
+                AND account_type = 'organic_profile'
+                AND platform_name = 'google_business'
+                AND external_account_id = ? AND status = 'connected'
+              LIMIT 1",
+            [$userId, $accountId]
+        );
+        if (!$account) {
+            throw new \RuntimeException('The Google Business Profile is no longer connected to this user.');
+        }
+
+        $result = ThirdPartyGateway::replyToReview($reviewId, $replyText);
+        if (!empty($result['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: Zernio sandbox accepted no real review reply; nothing was posted to Google.');
+        }
+        if (empty($result['success']) || (int)($result['status_code'] ?? 0) < 200 || (int)($result['status_code'] ?? 0) >= 300) {
+            $error = (string)($result['data']['error'] ?? $result['error'] ?? 'Zernio refused the review reply.');
+            throw new \RuntimeException($error);
+        }
+
+        $log('[Worker] Review reply posted through Zernio (review ' . mb_substr($reviewId, 0, 24) . '…).');
     }
 
     /**
