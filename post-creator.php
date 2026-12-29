@@ -53,6 +53,26 @@ $prefilledMediaType = 'image';
 $prefilledThumb = $prefilledMedia;
 $targetPlatform = trim($_GET['platform'] ?? '');
 
+// Duplicate an existing post (Post history → Duplicate): prefill caption,
+// media and media type from the user's OWN row — never another user's.
+$duplicateId = (int)($_GET['duplicate'] ?? 0);
+if ($duplicateId > 0 && $prefilledCaption === '' && $prefilledMedia === '') {
+    $src = db()->fetchOne(
+        "SELECT caption, media_url, media_type FROM scheduled_posts WHERE id = ? AND user_id = ?",
+        [$duplicateId, $userId]
+    );
+    if ($src) {
+        $prefilledCaption = trim((string)($src['caption'] ?? ''));
+        $prefilledMedia = trim((string)($src['media_url'] ?? ''));
+        $prefilledMediaType = match ((string)($src['media_type'] ?? '')) {
+            'ugc_video', 'reel' => 'video',
+            'text', 'text_only' => 'text',
+            default => 'image',
+        };
+        $prefilledThumb = $prefilledMedia;
+    }
+}
+
 // Handle AI Generation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'generate_ai') {
     if (!csrf_verify()) {

@@ -1,5 +1,6 @@
 <?php declare(strict_types=1);
 require_once __DIR__ . '/config/site_setting_and_config.php';
+require_once __DIR__ . '/modules/ThirdPartyGateway.php';
 
 $pageTitle = 'Edit Post — ' . get_setting('site_name', 'Adsbooster.net');
 
@@ -61,6 +62,58 @@ $errors = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify()) {
         $errors[] = 'Invalid security token. Please try again.';
+    } elseif (($_POST['action'] ?? '') === 'edit_published') {
+        // Published-post editing: POST /v2/posts/{id}/edits — per-platform,
+        // applies asynchronously on the platform. The gateway refusals are
+        // surfaced honestly; a sandbox answer is reported as a hold, never
+        // as a landed edit. The local record keeps the original caption.
+        $newContent = trim((string)($_POST['published_caption'] ?? ''));
+        $gid = trim((string)($post['gateway_post_id'] ?? ''));
+        $pubPlatform = (string)$post['platform'];
+        $pubPlatform = $pubPlatform === 'meta' ? 'facebook' : $pubPlatform; // V2 platform naming
+        if ($gid === '') {
+            $errors[] = 'This post is not registered on the gateway, so its published content cannot be edited here.';
+        } elseif ($newContent === '') {
+            $errors[] = 'Enter the new content for the published post.';
+        } else {
+            $account = db()->fetchOne(
+                "SELECT external_account_id FROM connected_accounts
+                  WHERE user_id = ? AND gateway_provider = 'zernio' AND account_type = 'organic_profile'
+                    AND platform_name = ? AND status = 'connected'
+                  ORDER BY created_at DESC LIMIT 1",
+                [$userId, $pubPlatform]
+            );
+            if (!$account) {
+                $account = db()->fetchOne(
+                    "SELECT external_account_id FROM connected_accounts
+                      WHERE user_id = ? AND gateway_provider = 'zernio' AND account_type = 'organic_profile'
+                        AND status = 'connected' ORDER BY created_at DESC LIMIT 1",
+                    [$userId]
+                );
+            }
+            if (!$account) {
+                $errors[] = 'No connected account is available to submit the edit through. Reconnect the platform first.';
+            } else {
+                $res = ThirdPartyGateway::editPublishedOrganicPost(
+                    $gid,
+                    $pubPlatform,
+                    (string)$account['external_account_id'],
+                    $newContent
+                );
+                if (!empty($res['data']['simulated'])) {
+                    set_flash('warning', 'The edit was held by the gateway sandbox (placeholder API key) — nothing was changed on the platform.');
+                } elseif (!empty($res['success'])) {
+                    set_flash('success', 'Edit submitted — the platform applies it asynchronously and may re-review the post.');
+                    redirect(url('post-history'));
+                } else {
+                    $errors[] = 'The platform refused the edit: ' . mb_substr(
+                        (string)($res['error'] ?? ($res['data']['error'] ?? 'unknown gateway error')),
+                        0,
+                        300
+                    );
+                }
+            }
+        }
     } else {
         $caption = trim($_POST['caption'] ?? '');
         $platform = trim($_POST['platform'] ?? '');
@@ -255,6 +308,33 @@ $statusBadge = ($post['status'] ?? '') === 'scheduled' ? 'badge-active' : 'badge
         </div>
     </div>
 </div>
+
+<?php if (($post['status'] ?? '') === 'published' && trim((string)($post['gateway_post_id'] ?? '')) !== ''): ?>
+<!-- Published-post editing (V2 POST /posts/{id}/edits): per-platform,
+     applies asynchronously. Platforms decide which posts may be edited —
+     a refusal is shown, never a fake success. -->
+<div class="card-dark" style="margin-top:24px">
+    <h6 style="margin-bottom:6px"><i class="ph ph-pencil-simple-line" style="margin-right:6px"></i>Edit the published post</h6>
+    <p style="font-size:13px;color:var(--fg2);margin-bottom:16px">
+        Submit new content for the copy already live on <?= e(ucfirst((string)$post['platform'])) ?>.
+        The platform applies edits asynchronously and may re-review the post; some platforms refuse edits
+        on older posts — a refusal is shown here as-is. Your Adsbooster record keeps the original caption.
+    </p>
+    <form method="POST" action="<?= url('edit-post') ?>?id=<?= (int)$postId ?>">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="edit_published">
+        <div style="margin-bottom:14px">
+            <label for="published_caption" class="form-label">New content</label>
+            <textarea id="published_caption" name="published_caption" rows="5" class="form-control" required
+                      placeholder="The replacement copy for the live post…"><?= e((string)($post['caption'] ?? '')) ?></textarea>
+        </div>
+        <div style="display:flex;gap:12px">
+            <button type="submit" class="btn-accent"><i class="ph ph-paper-plane-tilt"></i>Submit edit to platform</button>
+            <a href="<?= url('post-history') ?>" class="btn-outline-dark">Back to history</a>
+        </div>
+    </form>
+</div>
+<?php endif; ?>
 
 <style>
 @media(max-width:767.98px){div[style*="grid-template-columns:2fr 1fr"]{grid-template-columns:1fr !important}div[style*="grid-template-columns:1fr 1fr"]{grid-template-columns:1fr !important}}
