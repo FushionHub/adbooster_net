@@ -71,12 +71,13 @@ Last updated: 2026-12-27
 - [ ] Structured logging + health endpoints (status page probes exist; add queue-worker/cron liveness).
 - [ ] Security: secrets scan of git history, HTTP security headers audit, dependency audit in CI.
 
-## Phase 4 — Zernio product functionality `[ ]`
-- [ ] Social account connections (V2), publishing, scheduling, editing, publishing history (external posts), media uploads.
-- [ ] Advertising: campaigns, budgets, status, analytics through V2; Meta destinations (Website / WhatsApp / Messenger / IG Direct / Lead Forms); Microsoft Ads; network matrix per docs (no fake capabilities — unavailable networks show honest "unavailable" state).
-- [ ] Conversions API + server-side tracking (tracking sites/tags, event delivery, dashboard).
-- [ ] Google Business Profile (connect, posts, listing, reviews, location analytics).
-- [ ] WhatsApp CTWA attribution (ctwa_clid capture, idempotent conversion forwarding).
+## Phase 4 — Zernio product functionality `[~]`
+- [x] Social account connections (V2), publishing, scheduling, editing (scheduled rows + published posts via `POST /v2/posts/{id}/edits`), publishing history (`post-history.php` incl. externally-discovered posts, honestly labelled), media uploads (direct).
+- [x] Advertising: campaigns, budgets, status, analytics through V2; Meta destinations (Website / Facebook Page / Instagram profile / WhatsApp / Messenger / Instagram Direct / Call / Instant Lead Forms — `modules/ad_destination.php` contract); full 13-network ad matrix (Snapchat Ads confirmed SUPPORTED by the docs — the prompt's guess was wrong); pre-submission `…/validations` checks; LinkedIn + Meta lead forms with `leads.php` inbox and CSV export.
+- [~] Conversions API + server-side tracking — event delivery via `POST /v2/tracking/events` with click-id/`ctwa_clid` attribution, destinations + forwarding rules landed (commit `fb43379`); remaining: dedicated conversion dashboard surface (events currently visible through campaign + tracking surfaces).
+- [~] Google Business Profile — connect (OAuth), locations listing, typed posts (update/offer/event), reviews + review replies through the async queue (commit `aaa0b51`); remaining: location-level analytics display.
+- [x] WhatsApp CTWA attribution — `ctwa_clid` capture, idempotent event forwarding (sandbox-held, never fabricated).
+- [ ] Zernio inbound webhooks (event subscription + verified processing) — the app's own outbound webhook system exists; V2 webhook subscription is unimplemented.
 
 ## Phase 5 — AI agent system `[ ]`
 - [ ] Provider abstraction: Groq (existing), Gemini (add — spec names Groq+Gemini), NVIDIA NIM retained as fallback; configurable model selection.
