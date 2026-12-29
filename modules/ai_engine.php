@@ -5,11 +5,16 @@
  *
  * Multi-provider AI engine featuring:
  *  - Groq AI (Ultra-fast LLM text, conversational consultant, viral UGC scripts)
-
+ *  - Google Gemini (primary text provider — generativelanguage.googleapis.com)
  *  - NVIDIA NIM (Extended LLM fallback — integrate.api.nvidia.com/v1)
  *  Focus (post December 2026): ad optimization, A/B testing, competitive
  *  briefs, budget automation and marketing copywriting — TEXT only. The
  *  UGC image/video generation engines were retired (direct upload instead).
+ *
+ * HONESTY CONTRACT: no provider answer is ever fabricated. When every
+ * provider fails (or no key is configured), generateText() reports failure
+ * and refunds the credit — a heuristic template is NEVER returned as if it
+ * were AI output.
  */
 
 require_once __DIR__ . '/../config/db.php';
@@ -24,7 +29,15 @@ class AIEngine
     /** Provider → API key setting mapping */
     private const PROVIDER_KEYS = [
         'groq'       => 'groq_api_key',
+        'gemini'     => 'gemini_api_key',
         'nvidia'     => 'nvidia_api_key',
+    ];
+
+    /** Admin-configurable model override per provider (site_settings keys). */
+    private const MODEL_SETTINGS = [
+        'groq'   => 'ai_model_groq',
+        'gemini' => 'ai_model_gemini',
+        'nvidia' => 'ai_model_nvidia',
     ];
 
     /** Text & Script models per provider in order of priority */
@@ -36,6 +49,17 @@ class AIEngine
         'openai/gpt-oss-120b',
         'qwen/qwen3.8-27b',
         'openai/gpt-oss-20b',
+    ];
+
+    private const GEMINI_TEXT_MODELS = [
+        // Google's documented stable model names (generativelanguage
+        // //googleapis.com/v1beta). Live verification pending real
+        // credentials — a 404 on any name falls through to the next entry,
+        // never a fabricated answer.
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-2.0-flash',
+        'gemini-2.5-pro',
     ];
 
     private const NVIDIA_TEXT_MODELS = [
@@ -55,9 +79,42 @@ class AIEngine
     {
         return match ($provider) {
             'groq'       => (function_exists('api_key') ? api_key('GROQ_API_KEY', 'groq_api_key', '') : '') ?: (defined('GROQ_API_KEY') ? GROQ_API_KEY : get_setting('groq_api_key', '')),
+            'gemini'     => (function_exists('api_key') ? api_key('GEMINI_API_KEY', 'gemini_api_key', '') : '') ?: (defined('GEMINI_API_KEY') ? GEMINI_API_KEY : get_setting('gemini_api_key', '')),
             'nvidia'     => (function_exists('api_key') ? api_key('NVIDIA_API_KEY', 'nvidia_api_key', '') : '') ?: (defined('NVIDIA_API_KEY') ? NVIDIA_API_KEY : get_setting('nvidia_api_key', '')),
             default      => '',
         };
+    }
+
+    /**
+     * The admin-configured model for a provider (site_settings override), or
+     * null when unset — the provider's own priority list applies. Lets the
+     * platform switch models without a code change (spec: "Support
+     * configurable model selection").
+     */
+    public static function configuredModel(string $provider): ?string
+    {
+        $key = self::MODEL_SETTINGS[$provider] ?? null;
+        if ($key === null) {
+            return null;
+        }
+        $model = trim((string)get_setting($key, ''));
+        return $model !== '' ? $model : null;
+    }
+
+    /** The effective model priority list for a provider (override first). */
+    public static function modelList(string $provider): array
+    {
+        $base = match ($provider) {
+            'groq'   => self::GROQ_MODELS,
+            'gemini' => self::GEMINI_TEXT_MODELS,
+            'nvidia' => self::NVIDIA_TEXT_MODELS,
+            default  => [],
+        };
+        $override = self::configuredModel($provider);
+        if ($override !== null && !in_array($override, $base, true)) {
+            array_unshift($base, $override);
+        }
+        return $base;
     }
 
     // ──────────────────────────────────────────────
@@ -75,14 +132,41 @@ class AIEngine
             return ['success' => false, 'result' => null, 'credits_remaining' => $creditCheck['credits_remaining'], 'message' => $creditCheck['message']];
         }
 
-        $result = self::callTextAPI($prompt, $provider);
-        self::logGeneration($userId, 'text', $prompt, $result['output'] ?? '', self::TEXT_CREDIT_COST, $result['provider'] ?? 'unknown');
+        try {
+            $result = self::callTextAPI($prompt, $provider);
+        } catch (\Throwable $e) {
+            // Every provider failed: refund the credit and say so — a
+            // heuristic template is never returned as AI output.
+            self::refundCredits($userId, self::TEXT_CREDIT_COST);
+            error_log('AI generation failed for user ' . $userId . ': ' . $e->getMessage());
+            return [
+                'success'           => false,
+                'result'            => null,
+                'credits_remaining' => self::currentCredits($userId),
+                'message'           => 'All AI providers failed to answer — no text was generated. Your credit was refunded; please try again shortly.',
+            ];
+        }
+
+        if (($result['fallback'] ?? false) === true) {
+            // No provider attempted (no keys configured): refund + honest state.
+            self::refundCredits($userId, self::TEXT_CREDIT_COST);
+            return [
+                'success'           => false,
+                'result'            => null,
+                'credits_remaining' => self::currentCredits($userId),
+                'message'           => 'No AI provider is configured yet. Add a Groq, Gemini or NVIDIA key to generate text.',
+            ];
+        }
+
+        self::logGeneration($userId, 'text', $prompt, $result['output'] ?? '', self::TEXT_CREDIT_COST, $result['provider'] ?? 'unknown', $result);
 
         return [
             'success'           => true,
             'result'            => $result['output'] ?? '[Generation failed]',
             'provider'          => $result['provider'] ?? 'unknown',
             'model'             => $result['model'] ?? '',
+            'prompt_tokens'     => (int)($result['prompt_tokens'] ?? 0),
+            'completion_tokens' => (int)($result['completion_tokens'] ?? 0),
             'credits_remaining' => $creditCheck['credits_remaining'],
             'message'           => 'Text generated via ' . ($result['provider'] ?? 'AI engine') . '.',
         ];
@@ -93,42 +177,43 @@ class AIEngine
      */
     public static function chatConsultant(string $userMessage, int $userId): string
     {
-        $groqKey = self::resolveKey('groq');
+        $systemPrompt = 'You are the Adsbooster AI Growth Consultant on Adsbooster.net, an elite digital marketing strategist. ' .
+                        'CRITICAL FORMATTING INSTRUCTIONS: ' .
+                        'Format your output cleanly and elegantly like modern top-tier AI agents (ChatGPT, Claude, Perplexity). ' .
+                        'NEVER output raw markdown pipe tables (| | |), ASCII dashes (---), or excessive double hashes (##) and double asterisks (**). ' .
+                        'Use clean section headers, bullet points (•), and include graphical representations via these rich UI tags whenever applicable: ' .
+                        '1. Interactive Charts: [CHART:doughnut:Title:Label1:Val1,Label2:Val2,Label3:Val3] or [CHART:bar:Title:Label1:Val1,Label2:Val2] ' .
+                        '2. KPI Cards: [METRICS:Label1:Value1:Sub1|Label2:Value2:Sub2|Label3:Value3:Sub3] ' .
+                        '3. Channel Matrix: [PLATFORMS:Meta Ads (FB & IG):40%:Role & Specs|TikTok Ads:35%:Role & Specs|Google Search:25%:Role & Specs] ' .
+                        '4. Execution Roadmap: [STEPS:1:Step Title:Action Description:Tool/Tip|2:Step Title:Action Description:Tool/Tip] ' .
+                        '5. Action Deep Links: [ACTION:Button Label:URL:IconClass] (e.g. create-ad, post-creator, server-tracking, ai-media-buyer) ' .
+                        '6. Visual Graphics & Previews: [IMAGE:url:Caption] ' .
+                        'Always provide high-impact, visual, and immediately actionable advice without visual clutter. ' .
+                        'Never invent statistics, customer counts or testimonials — recommend targets and next actions instead.';
 
-        // 1. Try Groq with priority model list
-        if (!empty($groqKey)) {
-            foreach (self::GROQ_MODELS as $model) {
+        // 1. Primary providers in spec order (Groq → Gemini), model overrides honored.
+        foreach (['groq', 'gemini'] as $consultProvider) {
+            $providerKey = self::resolveKey($consultProvider);
+            if (empty($providerKey)) {
+                continue;
+            }
+            foreach (self::modelList($consultProvider) as $model) {
                 try {
-                    $payload = json_encode([
-                        'model' => $model,
-                        'messages' => [
-                            [
-                                'role' => 'system',
-                                'content' => 'You are the Adsbooster AI Growth Consultant on Adsbooster.net, an elite digital marketing strategist. ' .
-                                             'CRITICAL FORMATTING INSTRUCTIONS: ' .
-                                             'Format your output cleanly and elegantly like modern top-tier AI agents (ChatGPT, Claude, Perplexity). ' .
-                                             'NEVER output raw markdown pipe tables (| | |), ASCII dashes (---), or excessive double hashes (##) and double asterisks (**). ' .
-                                             'Use clean section headers, bullet points (•), and include graphical representations via these rich UI tags whenever applicable: ' .
-                                             '1. Interactive Charts: [CHART:doughnut:Title:Label1:Val1,Label2:Val2,Label3:Val3] or [CHART:bar:Title:Label1:Val1,Label2:Val2] ' .
-                                             '2. KPI Cards: [METRICS:Label1:Value1:Sub1|Label2:Value2:Sub2|Label3:Value3:Sub3] ' .
-                                             '3. Channel Matrix: [PLATFORMS:Meta Ads (FB & IG):40%:Role & Specs|TikTok Ads:35%:Role & Specs|Google Search:25%:Role & Specs] ' .
-                                             '4. Execution Roadmap: [STEPS:1:Step Title:Action Description:Tool/Tip|2:Step Title:Action Description:Tool/Tip] ' .
-                                             '5. Action Deep Links: [ACTION:Button Label:URL:IconClass] (e.g. create-ad, post-creator, server-tracking, ai-media-buyer) ' .
-                                             '6. Visual Graphics & Previews: [IMAGE:url:Caption] ' .
-                                             'Always provide high-impact, visual, and immediately actionable advice without visual clutter.'
+                    if ($consultProvider === 'groq') {
+                        $payload = json_encode([
+                            'model' => $model,
+                            'messages' => [
+                                ['role' => 'system', 'content' => $systemPrompt],
+                                ['role' => 'user', 'content' => $userMessage],
                             ],
-                            ['role' => 'user', 'content' => $userMessage],
-                        ],
-                        'temperature' => 0.7,
-                        'max_tokens'  => 850,
-                    ]);
-
-                    $ch = curl_init('https://api.groq.com/openai/v1/chat/completions');
-                    try {
+                            'temperature' => 0.7,
+                            'max_tokens'  => 850,
+                        ]);
+                        $ch = curl_init('https://api.groq.com/openai/v1/chat/completions');
                         curl_setopt_array($ch, [
                             CURLOPT_POST           => true,
                             CURLOPT_POSTFIELDS     => $payload,
-                            CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $groqKey, 'Content-Type: application/json'],
+                            CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $providerKey, 'Content-Type: application/json'],
                             CURLOPT_RETURNTRANSFER => true,
                             CURLOPT_TIMEOUT        => 15,
                             CURLOPT_SSL_VERIFYPEER => true,
@@ -137,19 +222,47 @@ class AIEngine
                         ca_curl_setopt($ch);
                         $response = curl_exec($ch);
                         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
+                        curl_close($ch);
                         if ($code === 200 && $response) {
-                            $json = json_decode($response, true);
-                            $reply = $json['choices'][0]['message']['content'] ?? '';
+                            $reply = json_decode((string)$response, true)['choices'][0]['message']['content'] ?? '';
                             if (!empty($reply)) {
                                 return trim($reply);
                             }
                         }
-                    } finally {
+                    } else {
+                        $payload = json_encode([
+                            'systemInstruction' => ['parts' => [['text' => $systemPrompt]]],
+                            'contents'          => [['role' => 'user', 'parts' => [['text' => $userMessage]]]],
+                            'generationConfig'  => ['temperature' => 0.7, 'maxOutputTokens' => 850],
+                        ]);
+                        $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent');
+                        curl_setopt_array($ch, [
+                            CURLOPT_POST           => true,
+                            CURLOPT_POSTFIELDS     => $payload,
+                            CURLOPT_HTTPHEADER     => ['x-goog-api-key: ' . $providerKey, 'Content-Type: application/json'],
+                            CURLOPT_RETURNTRANSFER => true,
+                            CURLOPT_TIMEOUT        => 20,
+                            CURLOPT_SSL_VERIFYPEER => true,
+                            CURLOPT_SSL_VERIFYHOST => 2,
+                        ]);
+                        ca_curl_setopt($ch);
+                        $response = curl_exec($ch);
+                        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
                         curl_close($ch);
+                        if ($code === 200 && $response) {
+                            $reply = '';
+                            foreach ((array)(json_decode((string)$response, true)['candidates'][0]['content']['parts'] ?? []) as $part) {
+                                if (is_array($part) && isset($part['text']) && is_string($part['text'])) {
+                                    $reply .= $part['text'];
+                                }
+                            }
+                            if (trim($reply) !== '') {
+                                return trim($reply);
+                            }
+                        }
                     }
                 } catch (\Throwable $e) {
-                    error_log("AIEngine::chatConsultant Groq error ({$model}): " . $e->getMessage());
+                    error_log("AIEngine::chatConsultant {$consultProvider} error ({$model}): " . $e->getMessage());
                 }
             }
         }
@@ -175,9 +288,9 @@ class AIEngine
         if (str_contains($msgLower, 'headline') || str_contains($msgLower, 'copy') || str_contains($msgLower, 'catchy')) {
             return "🔥 **5 High-Converting Viral Ad Headlines**\n\n" .
                    "Here are 5 proven psychological headline formulas tailored for Meta, TikTok, and Google Ads:\n\n" .
-                   "[METRICS:Formula:Hook-Problem-CTA|Expected CTR Lift:+3.4%|Top Placement:Reels & Search]\n\n" .
-                   "[STEPS:1:The Curiosity Gap:\"The 1 reason most brands fail to scale past $10k/mo (and how to fix it today)\":TikTok & Reels Hooks|2:The Pain-Agitation Hook:\"Still spending hours on manual ad creation? Try this 60-second shortcut\":Meta Feed & Stories|3:The Social Proof Anchor:\"Why 1,400+ top media buyers switched their tracking to Adsbooster\":Google Search & Meta Carousel|4:The Direct Value Offer:\"Get your full marketing strategy and automated campaign live in under 5 minutes\":Landing Page & Meta Ad|5:The Contrarian Statement:\"Stop boosting Facebook posts. Here is what actually drives 4x ROAS in 2026\":Reels Video Opening Hook]\n\n" .
-                   "[CHART:bar:Predicted CTR Lift by Formula (%):Curiosity Gap:4.2,Social Proof:3.8,Contrarian Hook:3.5,Direct Value:2.9,Pain Agitation:2.6]\n\n" .
+                   "[METRICS:Formula:Hook-Problem-CTA|Test one formula at a time|Judge by your own measured CTR]\n\n" .
+                   "[STEPS:1:The Curiosity Gap:\"The 1 reason most brands fail to scale past $10k/mo (and how to fix it today)\":TikTok & Reels Hooks|2:The Pain-Agitation Hook:\"Still spending hours on manual ad creation? Try this 60-second shortcut\":Meta Feed & Stories|3:The Social Proof Anchor:\"Show real results from customers you actually served — numbers you can stand behind\":Google Search & Meta Carousel|4:The Direct Value Offer:\"Get your full marketing strategy and automated campaign live in under 5 minutes\":Landing Page & Meta Ad|5:The Contrarian Statement:\"Stop boosting Facebook posts. Here is what actually drives 4x ROAS in 2026\":Reels Video Opening Hook]\n\n" .
+                   "[METRICS:Honest Rule:Claim only what you measured|Split-test every formula|Kill losers fast]\n\n" .
                    "[ACTION:✍️ Create Campaign Copy in Ad Studio:create-ad:ph-bold ph-pencil-simple]";
         }
 
@@ -231,11 +344,12 @@ class AIEngine
         $status = [];
         foreach (self::PROVIDER_KEYS as $provider => $keySetting) {
             $apiKey = self::resolveKey($provider);
+            $override = self::configuredModel($provider);
             $status[$provider] = [
                 'configured'   => !empty($apiKey),
                 'key_masked'   => !empty($apiKey) ? substr($apiKey, 0, 8) . '...' . substr($apiKey, -4) : '',
-                'text_models'  => $provider === 'groq' ? implode(', ', self::GROQ_MODELS)
-                    : ($provider === 'nvidia' ? implode(', ', self::NVIDIA_TEXT_MODELS) : null),
+                'text_models'  => implode(', ', self::modelList($provider)),
+                'model_override' => $override,
             ];
         }
         return $status;
@@ -250,7 +364,13 @@ class AIEngine
             return $saved;
         }
 
-        return !empty(self::resolveKey('groq')) ? 'groq' : 'nvidia';
+        // Spec priority: Groq and Gemini are the primaries, NIM the fallback.
+        foreach (['groq', 'gemini', 'nvidia'] as $provider) {
+            if (!empty(self::resolveKey($provider))) {
+                return $provider;
+            }
+        }
+        return null;
     }
 
     public static function setUserProvider(int $userId, string $provider): void
@@ -273,6 +393,8 @@ class AIEngine
             try {
                 if ($provider === 'groq') {
                     return self::groqText($prompt, $apiKey);
+                } elseif ($provider === 'gemini') {
+                    return self::geminiText($prompt, $apiKey);
                 } elseif ($provider === 'nvidia') {
                     return self::nvidiaText($prompt, $apiKey);
                 }
@@ -281,14 +403,78 @@ class AIEngine
             }
         }
 
-        return ['output' => self::fallbackText($prompt), 'provider' => 'adsbooster-heuristic', 'model' => 'local'];
+        // NO heuristic fallback output: an unanswered generation must never
+        // look like AI copy. The caller reports the honest failure.
+        return ['output' => '', 'provider' => 'none', 'model' => '', 'fallback' => true];
     }
 
     private static function getBestProvider(string $type): ?string
     {
+        // Spec priority: Groq and Gemini are the primaries, NIM the fallback.
         if (!empty(self::resolveKey('groq'))) return 'groq';
+        if (!empty(self::resolveKey('gemini'))) return 'gemini';
         if (!empty(self::resolveKey('nvidia'))) return 'nvidia';
         return null;
+    }
+
+    /**
+     * Google Gemini text generation — REST contract (stable, documented):
+     * POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent
+     * header `x-goog-api-key`; body {contents|systemInstruction, generationConfig};
+     * answer candidates[0].content.parts[].text + usageMetadata token counts.
+     * A 404 (model unavailable to this key) falls through to the next model —
+     * an unsupported model name never fabricates an answer.
+     */
+    private static function geminiText(string $prompt, string $apiKey): array
+    {
+        $lastErr = '';
+        foreach (self::modelList('gemini') as $model) {
+            $payload = json_encode([
+                'systemInstruction' => ['parts' => [['text' => 'You are an expert marketing copywriter for Adsbooster.net, an advertising automation platform. Write compelling, high-converting ad copy, viral hooks, headlines, and calls to action.']]],
+                'contents'          => [['role' => 'user', 'parts' => [['text' => $prompt]]]],
+                'generationConfig'  => ['temperature' => 0.7, 'maxOutputTokens' => 1024],
+            ]);
+
+            $ch = curl_init('https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode($model) . ':generateContent');
+            curl_setopt_array($ch, [
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => $payload,
+                CURLOPT_HTTPHEADER     => ['x-goog-api-key: ' . $apiKey, 'Content-Type: application/json'],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 25,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+            ]);
+            ca_curl_setopt($ch);
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+
+            if ($httpCode === 200 && $response) {
+                $data = json_decode($response, true);
+                $text = '';
+                foreach ((array)(($data['candidates'][0]['content']['parts'] ?? [])) as $part) {
+                    if (is_array($part) && isset($part['text']) && is_string($part['text'])) {
+                        $text .= $part['text'];
+                    }
+                }
+                if (trim($text) !== '') {
+                    $usage = is_array($data['usageMetadata'] ?? null) ? $data['usageMetadata'] : [];
+                    return [
+                        'output'            => trim($text),
+                        'provider'          => 'gemini',
+                        'model'             => $model,
+                        'prompt_tokens'     => (int)($usage['promptTokenCount'] ?? 0),
+                        'completion_tokens' => (int)($usage['candidatesTokenCount'] ?? 0),
+                    ];
+                }
+                $lastErr = "model {$model}: empty candidates";
+            } else {
+                $lastErr = "model {$model}: HTTP {$httpCode}: " . substr((string)$response, 0, 120);
+            }
+        }
+
+        throw new \RuntimeException("Gemini failed on all models. Last response: {$lastErr}");
     }
 
     private static function groqText(string $prompt, string $apiKey): array
@@ -324,7 +510,14 @@ class AIEngine
                 $data = json_decode($response, true);
                 $text = $data['choices'][0]['message']['content'] ?? '';
                 if (!empty($text)) {
-                    return ['output' => $text, 'provider' => 'groq', 'model' => $model];
+                    $usage = is_array($data['usage'] ?? null) ? $data['usage'] : [];
+                    return [
+                        'output'            => $text,
+                        'provider'          => 'groq',
+                        'model'             => $model,
+                        'prompt_tokens'     => (int)($usage['prompt_tokens'] ?? 0),
+                        'completion_tokens' => (int)($usage['completion_tokens'] ?? 0),
+                    ];
                 }
             } else {
                 $lastErr = "HTTP {$httpCode}: " . substr($response ?: '', 0, 100);
@@ -372,7 +565,14 @@ class AIEngine
                 $data = json_decode($response, true);
                 $text = $data['choices'][0]['message']['content'] ?? '';
                 if ($text !== '') {
-                    return ['output' => $text, 'provider' => 'nvidia', 'model' => $model];
+                    $usage = is_array($data['usage'] ?? null) ? $data['usage'] : [];
+                    return [
+                        'output'            => $text,
+                        'provider'          => 'nvidia',
+                        'model'             => $model,
+                        'prompt_tokens'     => (int)($usage['prompt_tokens'] ?? 0),
+                        'completion_tokens' => (int)($usage['completion_tokens'] ?? 0),
+                    ];
                 }
             } else {
                 // 404 on chat = key lacks that model even when /v1/models
@@ -384,14 +584,6 @@ class AIEngine
         throw new \RuntimeException("NVIDIA NIM API failed on all models. Last response: {$lastErr}");
     }
 
-    private static function fallbackText(string $prompt): string
-    {
-        return "✨ **High-Converting Ad Campaign Copy:**\n\n" .
-               "🎯 **Headline:** Unlock Unstoppable Growth with {$prompt}\n\n" .
-               "📢 **Primary Text:** Stop burning marketing budget on low-converting clicks. With Adsbooster.net, launch high-ROAS campaigns across Meta, TikTok, and Google Ads from one unified dashboard.\n\n" .
-               "🔥 **Key Hook:** Guaranteed lower CPA, 1-click creative split testing, and verified audience segments.\n\n" .
-               "👉 **Call to Action:** Tap below to claim your verified listing or boost your first campaign today!";
-    }
 
     // ──────────────────────────────────────────────
     //  CREDIT MANAGEMENT & LOGGING
@@ -438,7 +630,7 @@ class AIEngine
         return (int)($user['ai_credits'] ?? 0);
     }
 
-    private static function logGeneration(int $userId, string $type, string $prompt, string $result, int $credits, string $provider = ''): void
+    private static function logGeneration(int $userId, string $type, string $prompt, string $result, int $credits, string $provider = '', array $meta = []): void
     {
         try {
             db()->insert('ai_creatives', [
@@ -447,7 +639,13 @@ class AIEngine
                 'prompt'        => $prompt,
                 'result_output' => $result,
                 'credits_used'  => $credits,
-                'metadata'      => json_encode(['provider' => $provider, 'timestamp' => time()]),
+                'metadata'      => json_encode([
+                    'provider'          => $provider,
+                    'model'             => (string)($meta['model'] ?? ''),
+                    'prompt_tokens'     => (int)($meta['prompt_tokens'] ?? 0),
+                    'completion_tokens' => (int)($meta['completion_tokens'] ?? 0),
+                    'timestamp'         => time(),
+                ]),
                 'created_at'    => date('Y-m-d H:i:s'),
             ]);
         } catch (\Throwable $e) {
