@@ -40,7 +40,7 @@ $port = (int)(getenv('SMOKE_HTTP_PORT') ?: 18099);
 $root = dirname(__DIR__);
 
 try {
-    $pdo = new PDO("mysql:host={$dbHost};port={$dbPort};dbname={$dbName}", $dbUser, $dbPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo = new PDO("mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset=utf8mb4", $dbUser, $dbPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 } catch (Throwable $e) {
     echo "SKIP: test database unreachable ({$dbName}@{$dbHost}:{$dbPort}): " . $e->getMessage() . "\n";
     exit(2);

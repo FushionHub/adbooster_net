@@ -108,7 +108,7 @@ and inherited everywhere: PHP renders, MySQL session `time_zone` pinning
 > Full guide with troubleshooting and cPanel specifics:
 > [`docs/installation.md`](docs/installation.md).
 
-**You need:** PHP 8.3+ (with `curl`, `pdo_mysql`, `mbstring`), MySQL 8 / MariaDB,
+**You need:** PHP 8.3.38+ or 8.4.29+ (with `curl`, `pdo_mysql`, `mbstring`), MySQL 8 / MariaDB,
 and a once-per-minute cron.
 
 ```bash

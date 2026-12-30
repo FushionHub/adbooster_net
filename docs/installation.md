@@ -10,7 +10,7 @@ programming knowledge.
 
 | Requirement | Why |
 |---|---|
-| **PHP 8.3 or newer** (8.4 works too) | The language the platform runs on |
+| **PHP 8.3.38+ or 8.4.29+** | The language the platform runs on (8.2 and older are EOL — do not deploy on them) |
 | **MySQL 8.0+ or MariaDB 10.3+** | Where all data is stored |
 | **Apache** (Laragon/XAMPP/cPanel provide it) | Serves the website |
 | The project files | Clone or download the repository |
@@ -65,7 +65,8 @@ icons should turn green.
 | **Zernio key** | Your Zernio account | Connecting social profiles & ad accounts, organic publishing, paid ads, calendar |
 | **Paystack / Flutterwave keys** | Their dashboards | Real payments |
 | **Groq key** *(optional)* | console.groq.com | Fast AI ad copywriting (text only) |
-| **Groq key** *(optional)* | console.groq.com | Premium AI copywriting |
+| **Gemini key** *(optional)* | aistudio.google.com | AI text provider (copywriting fallback; no image/video generation) |
+| **NVIDIA NIM key** *(optional)* | build.nvidia.com | AI text fallback provider |
 | **Firecrawl key** *(optional)* | firecrawl.dev | Store scraping / website import |
 
 > Without keys the platform still works — the studios use their free routes, and the
@@ -112,10 +113,11 @@ The platform tries its defaults first. If your database values differ, create a 
 ```php
 <?php
 return [
-    'host' => 'localhost',
-    'name' => 'dvbdrrml_adsbooster',   // your database name
-    'user' => 'dvbdrrml_admin',        // your database user
-    'pass' => 'YOUR-PASSWORD',         // your database password
+    'host'     => 'localhost',
+    'port'     => '3306',
+    'dbname'   => 'dvbdrrml_adsbooster',   // your database name
+    'username' => 'dvbdrrml_admin',        // your database user
+    'password' => 'YOUR-PASSWORD',         // your database password
 ];
 ```
 
