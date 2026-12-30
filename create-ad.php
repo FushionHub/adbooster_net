@@ -8,6 +8,7 @@ require_once __DIR__ . '/modules/ai_engine.php';
 require_once __DIR__ . '/modules/ThirdPartyGateway.php';
 require_once __DIR__ . '/modules/rate_sheet.php';
 require_once __DIR__ . '/modules/ad_destination.php';
+require_once __DIR__ . '/modules/team.php';
 
 $userId   = current_user_id();
 $userData = current_user();
@@ -165,6 +166,10 @@ $userAudiences = db()->fetchAll("SELECT * FROM audience_segments WHERE user_id =
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify()) {
         $errors[] = 'Invalid security token. Please refresh and try again.';
+    } elseif (!TeamManager::memberMay($userId, 'manage_ads')) {
+        // Workspace-role enforcement: team-member seats need the manage_ads
+        // capability (standalone owners always pass).
+        $errors[] = TeamManager::capabilityRefusal('manage_ads');
     } elseif (empty($_POST['compliance'])) {
         $errors[] = 'You must confirm ad policy compliance.';
     } else {
