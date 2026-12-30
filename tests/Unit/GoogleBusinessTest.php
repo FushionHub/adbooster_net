@@ -161,6 +161,47 @@ final class GoogleBusinessTest extends TestCase
         self::assertSame(400, $res['status_code']);
     }
 
+    public function testInsightsValidateAccountAndDateRange(): void
+    {
+        $this->assertFalse(ThirdPartyGateway::getLocationInsights('', '2026-01-01', '2026-01-31')['success']);
+        $this->assertFalse(ThirdPartyGateway::listLocationKeywords('')['success']);
+
+        $badFormat = ThirdPartyGateway::getLocationInsights('acc_1', '31-01-2026', '2026-01-31');
+        $this->assertFalse($badFormat['success']);
+        $this->assertSame(400, $badFormat['status_code']);
+
+        $backwards = ThirdPartyGateway::getLocationInsights('acc_1', '2026-02-01', '2026-01-01');
+        $this->assertFalse($backwards['success']);
+
+        $tooOld = ThirdPartyGateway::getLocationInsights('acc_1', date('Y-m-d', strtotime('-24 months')), date('Y-m-d', strtotime('-23 months')));
+        $this->assertFalse($tooOld['success'], 'insights go back at most 18 months');
+        $this->assertStringContainsString('18 months', (string)$tooOld['error']);
+    }
+
+    public function testInsightsAreSimulatedInSandboxAndFlagged(): void
+    {
+        putenv('ADBOOSTER_FORCE_SANDBOX=1');
+        try {
+            $ins = ThirdPartyGateway::getLocationInsights('acc_1', '2026-01-01', '2026-01-31');
+            $this->assertTrue($ins['success']);
+            $this->assertTrue((bool)($ins['data']['simulated'] ?? false));
+            $this->assertArrayHasKey('WEBSITE_CLICKS', $ins['data']['data'][0]['metrics'] ?? []);
+
+            $_GET['groupBy'] = 'keyword';
+            try {
+                $kw = ThirdPartyGateway::listLocationKeywords('acc_1', '2026-01-01', '2026-01-31');
+            } finally {
+                unset($_GET['groupBy']);
+            }
+            $this->assertTrue($kw['success']);
+            $this->assertTrue((bool)($kw['data']['simulated'] ?? false));
+            $this->assertSame('keyword', $kw['data']['data'][0]['breakdown'] ?? null);
+            $this->assertArrayHasKey('impressions', $kw['data']['data'][0]['metrics'] ?? []);
+        } finally {
+            putenv('ADBOOSTER_FORCE_SANDBOX');
+        }
+    }
+
     public function testReadsAreSimulatedInSandboxAndFlagged(): void
     {
         putenv('ADBOOSTER_FORCE_SANDBOX=1');

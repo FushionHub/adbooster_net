@@ -566,6 +566,49 @@ class ThirdPartyGateway
             ];
         }
 
+        // Google Business location insights ------------------------------
+        // Keyword mode (groupBy=keyword) answers keyword rows; plain mode
+        // answers the documented metric keys. Both flagged simulated.
+        if ($ep === 'metrics/insights' && $m === 'GET') {
+            $groupBy = (string)($_GET['groupBy'] ?? '');
+            if ($groupBy === 'keyword') {
+                return [
+                    'success'     => true,
+                    'status_code' => 200,
+                    'data'        => [
+                        'data'       => [[
+                            'date'             => date('Y-m-01'),
+                            'breakdown'        => 'keyword',
+                            'dimension'        => 'sandbox keyword (simulated)',
+                            'dimensionId'      => null,
+                            'metrics'          => ['impressions' => 42, 'impressions_threshold' => null],
+                        ]],
+                        'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                        'meta'       => ['entity' => 'insights', 'platform' => 'googlebusiness', 'granularity' => 'total', 'groupBy' => 'keyword'],
+                        'simulated'  => true,
+                    ],
+                ];
+            }
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [[
+                        'date'    => date('Y-m-d'),
+                        'metrics' => [
+                            'WEBSITE_CLICKS'                    => 0,
+                            'CALL_CLICKS'                       => 0,
+                            'BUSINESS_IMPRESSIONS_MOBILE_SEARCH' => 0,
+                            'BUSINESS_DIRECTION_REQUESTS'       => 0,
+                        ],
+                    ]],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'meta'       => ['entity' => 'insights', 'platform' => 'googlebusiness', 'granularity' => 'total', 'dataDelay' => 'Data may be delayed 2-3 days'],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+
         // Metrics --------------------------------------------------------
         if (str_starts_with($ep, 'metrics/')) {
             $spend = round(random_int(20, 250) + (random_int(10, 99) / 100), 2);
@@ -3515,6 +3558,92 @@ class ThirdPartyGateway
             $query['platform'] = 'googlebusiness';
         }
         return self::makeV2Request('reviews', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * Read a Google Business location's daily performance metrics
+     * (GET /v2/metrics/insights — impressions, website clicks, call clicks,
+     * direction requests, conversations, bookings, food orders). Google
+     * delivers this data 2–3 days late and exposes NO per-post analytics —
+     * location-level reads are all that exists (documented). READ-ONLY.
+     *
+     * @param string $granularity 'total' (one summed row) or 'day'
+     */
+    public static function getLocationInsights(string $accountId, string $fromDate = '', string $toDate = '', string $granularity = 'total'): array
+    {
+        $accountId = trim($accountId);
+        if ($accountId === '') {
+            return ['success' => false, 'status_code' => 400, 'error' => 'An account id is required.', 'data' => null];
+        }
+
+        $rangeError = self::validateInsightsRange($fromDate, $toDate);
+        if ($rangeError !== '') {
+            return ['success' => false, 'status_code' => 400, 'error' => $rangeError, 'data' => ['error' => $rangeError]];
+        }
+
+        $query = ['accountId' => $accountId];
+        if ($fromDate !== '') {
+            $query['fromDate'] = $fromDate;
+        }
+        if ($toDate !== '') {
+            $query['toDate'] = $toDate;
+        }
+        if ($granularity === 'day') {
+            $query['granularity'] = 'day';
+        }
+
+        return self::makeV2Request('metrics/insights', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * Read the search keywords that triggered impressions for a location
+     * (GET /v2/metrics/insights?groupBy=keyword). Google aggregates by
+     * month; keywords under Google's threshold report only the threshold
+     * (`impressions: null` + `impressions_threshold`) — never invented
+     * counts. READ-ONLY.
+     */
+    public static function listLocationKeywords(string $accountId, string $fromDate = '', string $toDate = ''): array
+    {
+        $accountId = trim($accountId);
+        if ($accountId === '') {
+            return ['success' => false, 'status_code' => 400, 'error' => 'An account id is required.', 'data' => null];
+        }
+
+        $rangeError = self::validateInsightsRange($fromDate, $toDate);
+        if ($rangeError !== '') {
+            return ['success' => false, 'status_code' => 400, 'error' => $rangeError, 'data' => ['error' => $rangeError]];
+        }
+
+        $query = ['accountId' => $accountId, 'groupBy' => 'keyword'];
+        if ($fromDate !== '') {
+            $query['fromDate'] = $fromDate;
+        }
+        if ($toDate !== '') {
+            $query['toDate'] = $toDate;
+        }
+
+        return self::makeV2Request('metrics/insights', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * Local validation for the insights date range (docs: ≥1 date,
+     * days go back at most 18 months). Returns '' when valid.
+     */
+    private static function validateInsightsRange(string $fromDate, string $toDate): string
+    {
+        foreach (['fromDate' => $fromDate, 'toDate' => $toDate] as $name => $value) {
+            if ($value !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+                return 'The insights ' . $name . ' must be a YYYY-MM-DD date.';
+            }
+        }
+        if ($fromDate !== '' && $toDate !== '' && $fromDate > $toDate) {
+            return 'The insights end date cannot be before its start date.';
+        }
+        $anchor = $toDate !== '' ? $toDate : $fromDate;
+        if ($anchor !== '' && strtotime($anchor) < strtotime('-18 months')) {
+            return 'Google Business insights go back at most 18 months.';
+        }
+        return '';
     }
 
     /**
