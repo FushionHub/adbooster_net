@@ -88,8 +88,8 @@ Last updated: 2026-12-27
 - [ ] Live provider verification (Groq/Gemini keys) — AWAITING LIVE CREDENTIALS; sandboxed/offline tests pass.
 - [x] No comments/DM/inbox automation features (explicitly out of scope per spec).
 
-## Phase 6 — Frontend transformation `[ ]`
-- [ ] Design system (reference-led: Linear/Stripe/Vercel-grade; use `ui-ux-pro-max` design-system generation + `frontend-ui-engineering` + `web-design-guidelines` review).
+## Phase 6 — Frontend transformation `[~]`
+- [x] Design system (shared UI layer `assets/css/adsbooster-ui.css` + `assets/js/adsbooster-ui.js` on every layout; tokens, focus system, scroll-reveal, count-up, tilt, chart draw-in, reduced-motion respected) + honest-content pass (fake-proof purge). Remaining: wholesale per-screen visual overhaul, incremental.
 - [ ] Pages: landing, auth, dashboards (user/admin/superadmin), post composer, campaigns, analytics, billing, AI agent UI, settings, developer console, status, legal — all wired to real backend data, real loading/empty/error states.
 
 ## Phase 7 — Super Admin & business management `[~]`
@@ -110,11 +110,13 @@ Last updated: 2026-12-27
 - [~] Frontend/browser tests for critical journeys — `database/smoke_http.php` boots the app on PHP's built-in server against the test DB and drives real HTTP journeys (public render 200s, guest 302s, CSRF login, authed dashboard/team/tracking): 20/20 proven. True browser automation (JS execution) remains open — no browser stack in this environment. API tests for V2 services cover the gateway contract offline (sandbox envelope + refusal paths); live read-plane verified 2026-12-30 (PRs #10/#11).
 - [x] Docs: README/install/dev-onboarding updated for the single-gateway architecture; `docs/ZERNIO_INTEGRATION.md`, `docs/SECURITY_AUDIT.md` and `docs/AI_AGENT_ARCHITECTURE.md` (Phase 5) created.
 
-## Phase 11 — Database audit `[~]` (MUST be last)
-- [~] Full table inventory **done** (`docs/DB_INVENTORY.md`: 90 tables, exact financial/identity counts, 1 FK total — integrity is app-enforced; guard-managed tables and the DB-side marker posture documented). Forward migrations are applied idempotently by SchemaGuard and repeatedly proven on dump-restored copies (test provisioning). Remaining for production: verified backup + restore test before the next live schema change — an owner-operated step, never destructive against live data.
+- [x] Full inventory done (`docs/DB_INVENTORY.md`: 90 tables, exact financial/identity counts, 1 FK total — integrity is app-enforced) **and** audit record (`docs/DATABASE_MIGRATION.md`: 78 dump tables → 90 current, 12 guard-created, **0 dropped**, backup checksum + clean isolated import verified, per-table consumer grep 89/90 referenced). One retirement candidate: `user_vcards` (0 rows, zero consumers — drop requires a separate authorized migration). Non-destructive throughout; original `livedbsqlfile.sql` untouched. Remaining owner step before any future live schema change: verified backup + restore test (checklist in DB_INVENTORY).
 
-## Phase 12 — Final production readiness `[ ]`
-- [ ] Full suite, critical workflows, authz boundaries, background jobs, DB integrity, performance, security, responsive review, deployment instructions.
+## Phase 12 — Final production readiness `[~]`
+- [x] Full suite 330 tests / 1,121 assertions OK; gateway smokes 36/36 + 5/5; HTTP journey smoke 20/20; repo-wide lint clean (CI enforces on every PR).
+- [x] Critical workflows exercised end-to-end (connect journeys, async ads/posts, destinations, lead forms, tracking, GBP, webhooks receiver incl. live signed-delivery e2e, AI agent tools incl. money-rule refusals, announcements incl. fan-out, consent records).
+- [x] AuthZ boundaries tested (journey-separated connect states, tenant scoping, platform-role escalation guard, workspace capability gates); background jobs (heartbeat, dead-letter alerts, status probes); DB integrity (Phase 11 audit); security (headers, secret scan, composer audit — CI green).
+- [ ] Remaining owner-gated items before production claims: live mutating-flow verification after per-user OAuth connects (no spend without approval), qualified legal review of policy text, authorized git-history purge + credential rotation for the pre-existing leaked dump, `user_vcards` drop migration. See `docs/ENGINEERING_REPORT.md` §9.
 
 ---
 
