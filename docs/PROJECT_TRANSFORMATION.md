@@ -94,7 +94,7 @@ Last updated: 2026-12-27
 
 ## Phase 7 — Super Admin & business management `[~]`
 - [x] Centralized role/permission enforcement — platform roles super-admin-only with self-lockout (`TeamManager::assertPlatformRoleChange`), workspace role capability map (`TeamManager::roleAllows`), owner-only roster administration, both audit trails (`team_audit_log`, `admin_audit_log`) + `admin/audit-log.php` (commit `c9f9daa`). Remaining: per-surface workspace-role checks on owner resources.
-- [ ] Announcements system end-to-end (targeting, scheduling, history).
+- [x] Announcements system end-to-end: kinds (announcement, maintenance, feature_release, security_notice, general alongside legacy product updates), audience targeting (all / admins / superadmins / one pricing plan — server-side, fail-closed), visibility windows (starts_at/ends_at), per-user read state with sidebar unread badge, one-time bell-notification fan-out for announcement/maintenance/security kinds, full history in admin (reads + bell-sent shown) — `modules/product_updates.php`, `admin/product-updates.php`, `updates.php` (9 integration tests).
 
 ## Phase 8 — Cron, queues & reliability `[~]`
 - [x] Terminal-failure classification (`AsyncQueue::isPermanentFailure`), retry semantics honest.

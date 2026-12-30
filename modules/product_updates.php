@@ -32,6 +32,142 @@ class ProductUpdates
     public const STATUSES = ['planned', 'in_progress', 'shipped', 'declined'];
     public const FEEDBACK_STATUSES = ['open', 'planned', 'in_progress', 'shipped', 'declined'];
 
+    // ── Announcements (superadmin-published, targeted, scheduled) ───────
+    // kind distinguishes changelog items from platform announcements.
+    // 'product_update' is the legacy default for every pre-existing row.
+    public const KINDS = ['product_update', 'announcement', 'maintenance', 'feature_release', 'security_notice', 'general'];
+    public const KIND_LABELS = [
+        'product_update'  => 'Product update',
+        'announcement'    => 'Announcement',
+        'maintenance'     => 'Maintenance notice',
+        'feature_release' => 'Feature release',
+        'security_notice' => 'Security notice',
+        'general'         => 'General notice',
+    ];
+    /** Kinds that fan out a bell notification when they become visible. */
+    public const NOTIFYING_KINDS = ['announcement', 'maintenance', 'security_notice'];
+
+    /** Audience targeting values stored on product_updates.audience. */
+    public const AUDIENCES = ['all', 'admins', 'superadmins', 'plan'];
+    public const AUDIENCE_LABELS = [
+        'all'         => 'All users',
+        'admins'      => 'Admins & superadmins',
+        'superadmins' => 'Superadmins only',
+        'plan'        => 'One pricing plan',
+    ];
+
+    public static function normalizeKind(mixed $kind): string
+    {
+        $kind = strtolower(trim((string)$kind));
+        return in_array($kind, self::KINDS, true) ? $kind : 'product_update';
+    }
+
+    public static function normalizeAudience(mixed $audience): string
+    {
+        $audience = strtolower(trim((string)$audience));
+        return in_array($audience, self::AUDIENCES, true) ? $audience : 'all';
+    }
+
+    public static function kindLabel(array $row): string
+    {
+        return self::KIND_LABELS[self::normalizeKind($row['kind'] ?? 'product_update')] ?? 'Product update';
+    }
+
+    public static function isAnnouncement(array $row): bool
+    {
+        return self::normalizeKind($row['kind'] ?? 'product_update') !== 'product_update';
+    }
+
+    /**
+     * Does this user see this update? Audience rules (fail-closed for
+     * unknown audiences), guests (null user) see only 'all'.
+     */
+    public static function audienceMatches(array $row, ?array $user): bool
+    {
+        $audience = self::normalizeAudience($row['audience'] ?? 'all');
+        if ($audience === 'all') {
+            return true;
+        }
+        if (!$user) {
+            return false;
+        }
+        $role = strtolower(trim((string)($user['role'] ?? '')));
+        $legacy = strtolower(trim((string)($user['user_role'] ?? '')));
+        $isSuper = $role === 'superadmin' || $legacy === 'super_admin' || $legacy === 'superadmin';
+        switch ($audience) {
+            case 'admins':
+                return $isSuper || $role === 'admin';
+            case 'superadmins':
+                return $isSuper;
+            case 'plan':
+                $planId = (int)($row['audience_plan_id'] ?? 0);
+                return $planId > 0 && (int)($user['plan_id'] ?? 0) === $planId;
+        }
+        return false;
+    }
+
+    /** Visible now = inside the [starts_at, ends_at) window (nulls open). */
+    public static function isVisibleNow(array $row, ?int $nowTs = null): bool
+    {
+        $now = $nowTs ?? time();
+        $starts = !empty($row['starts_at']) ? strtotime((string)$row['starts_at']) : false;
+        if ($starts !== false && $starts > $now) {
+            return false;
+        }
+        $ends = !empty($row['ends_at']) ? strtotime((string)$row['ends_at']) : false;
+        if ($ends !== false && $ends <= $now) {
+            return false;
+        }
+        return true;
+    }
+
+    /** Record that a user has seen an announcement (idempotent). */
+    public static function markRead(int $updateId, int $userId): void
+    {
+        if ($updateId <= 0 || $userId <= 0) {
+            return;
+        }
+        try {
+            db()->query(
+                "INSERT IGNORE INTO announcement_reads (update_id, user_id, read_at) VALUES (?, ?, NOW())",
+                [$updateId, $userId]
+            );
+        } catch (\Throwable $e) {
+            error_log('announcement markRead failed: ' . $e->getMessage());
+        }
+    }
+
+    /** Visible announcements this user has not marked read yet. */
+    public static function unreadAnnouncementCount(int $userId): int
+    {
+        if ($userId <= 0) {
+            return 0;
+        }
+        try {
+            $user = db()->fetchOne("SELECT id, role, user_role, plan_id FROM users WHERE id = ?", [$userId]);
+            if (!$user) {
+                return 0;
+            }
+            $rows = db()->fetchAll(
+                "SELECT pu.id, pu.kind, pu.audience, pu.audience_plan_id, pu.starts_at, pu.ends_at
+                   FROM product_updates pu
+                  WHERE pu.kind IN ('announcement','maintenance','feature_release','security_notice','general')
+                    AND (pu.starts_at IS NULL OR pu.starts_at <= NOW())
+                    AND (pu.ends_at IS NULL OR pu.ends_at > NOW())
+                    AND NOT EXISTS (SELECT 1 FROM announcement_reads ar WHERE ar.update_id = pu.id AND ar.user_id = ?)",
+                [$userId]
+            );
+            $n = 0;
+            foreach ($rows as $r) {
+                if (self::audienceMatches($r, $user)) $n++;
+            }
+            return $n;
+        } catch (\Throwable $e) {
+            error_log('announcement unread count failed: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
     // ── Timeline (public) ─────────────────────────────────────────────
 
     /**
@@ -47,12 +183,30 @@ class ProductUpdates
             "SELECT pu.*,
                     (SELECT COUNT(*) FROM update_votes v WHERE v.update_id = pu.id) AS vote_count
              FROM product_updates pu
+             WHERE (pu.starts_at IS NULL OR pu.starts_at <= NOW())
+               AND (pu.ends_at IS NULL OR pu.ends_at > NOW())
              ORDER BY pu.is_pinned DESC,
                       FIELD(pu.status, 'in_progress', 'planned', 'shipped', 'declined'),
                       pu.progress_pct DESC,
                       pu.created_at DESC
              LIMIT 100"
         );
+
+        // Audience filtering (server-side, fail-closed) + read state.
+        $user = null;
+        $myReads = [];
+        if ($userId > 0) {
+            try {
+                $user = db()->fetchOne("SELECT id, role, user_role, plan_id FROM users WHERE id = ?", [$userId]);
+                foreach (db()->fetchAll(
+                    "SELECT update_id FROM announcement_reads WHERE user_id = ?",
+                    [$userId]
+                ) as $rd) {
+                    $myReads[(int)$rd['update_id']] = true;
+                }
+            } catch (\Throwable $e) { /* reads are cosmetic — never break the page */ }
+        }
+        $rows = array_values(array_filter($rows, static fn ($r) => self::audienceMatches($r, $user)));
 
         $myVotes = [];
         if ($userId > 0 && $rows) {
@@ -69,8 +223,11 @@ class ProductUpdates
         foreach ($rows as &$r) {
             $r['vote_count'] = (int)($r['vote_count'] ?? 0);
             $r['voted_by_me'] = isset($myVotes[(int)$r['id']]);
+            $r['read_by_me'] = isset($myReads[(int)$r['id']]);
+            $r['is_announcement'] = self::isAnnouncement($r);
             $r['progress_pct'] = max(0, min(100, (int)($r['progress_pct'] ?? 0)));
         }
+        unset($r);
         return $rows;
     }
 
@@ -110,13 +267,34 @@ class ProductUpdates
 
     public static function saveUpdate(int $id, array $data): int
     {
+        $bodyHtml = (string)($data['body_html'] ?? '');
+        if (function_exists('sanitize_html')) {
+            $bodyHtml = sanitize_html($bodyHtml);
+        }
+
+        $startsAt = self::normalizeWindowDate($data['starts_at'] ?? null);
+        $endsAt = self::normalizeWindowDate($data['ends_at'] ?? null);
+        if ($startsAt !== null && $endsAt !== null && strtotime($endsAt) <= strtotime($startsAt)) {
+            throw new \InvalidArgumentException('The end of the visibility window must be after its start.');
+        }
+        $audience = self::normalizeAudience($data['audience'] ?? 'all');
+        $planId = max(0, (int)($data['audience_plan_id'] ?? 0));
+        if ($audience === 'plan' && $planId <= 0) {
+            throw new \InvalidArgumentException('Choose a pricing plan for the plan-targeted audience.');
+        }
+
         $row = [
             'version'     => trim((string)($data['version'] ?? '')) ?: null,
             'title'       => trim((string)($data['title'] ?? '')),
-            'body_html'   => (string)($data['body_html'] ?? ''),
+            'body_html'   => $bodyHtml,
             'status'      => in_array($data['status'] ?? '', self::STATUSES, true) ? $data['status'] : 'planned',
             'progress_pct' => max(0, min(100, (int)($data['progress_pct'] ?? 0))),
             'is_pinned'   => !empty($data['is_pinned']) ? 1 : 0,
+            'kind'             => self::normalizeKind($data['kind'] ?? 'product_update'),
+            'audience'         => $audience,
+            'audience_plan_id' => $audience === 'plan' ? $planId : null,
+            'starts_at'        => $startsAt,
+            'ends_at'          => $endsAt,
         ];
         if ($row['title'] === '') {
             throw new \InvalidArgumentException('Title is required.');
@@ -131,15 +309,89 @@ class ProductUpdates
         if ($id > 0) {
             $row['updated_at'] = date('Y-m-d H:i:s');
             db()->update('product_updates', $row, 'id = ?', [$id]);
-            return $id;
+            $savedId = $id;
+        } else {
+            $row['created_at'] = date('Y-m-d H:i:s');
+            $savedId = (int)db()->insert('product_updates', $row);
         }
-        $row['created_at'] = date('Y-m-d H:i:s');
-        return (int)db()->insert('product_updates', $row);
+
+        // Bell fan-out exactly once, when the announcement is (now) visible.
+        $saved = db()->fetchOne("SELECT * FROM product_updates WHERE id = ?", [$savedId]);
+        if ($saved) {
+            self::notifyAudience($saved);
+        }
+        return $savedId;
+    }
+
+    /** Accept datetime-local / date input; null when empty, throw on garbage. */
+    private static function normalizeWindowDate(mixed $value): ?string
+    {
+        $v = trim((string)($value ?? ''));
+        if ($v === '') {
+            return null;
+        }
+        $ts = strtotime($v);
+        if ($ts === false) {
+            throw new \InvalidArgumentException("Invalid date '{$v}'.");
+        }
+        return date('Y-m-d H:i:s', $ts);
+    }
+
+    /**
+     * Fan a visible notifying-kind announcement out to the notifications
+     * bell of its audience — once (notified_at guards re-runs). Scheduled
+     * future announcements notify when a later save makes them visible;
+     * they never notify early.
+     *
+     * @return int number of users notified (0 when already notified/hidden)
+     */
+    public static function notifyAudience(array $row): int
+    {
+        if (!in_array(self::normalizeKind($row['kind'] ?? ''), self::NOTIFYING_KINDS, true)) {
+            return 0;
+        }
+        if (!empty($row['notified_at']) || !self::isVisibleNow($row)) {
+            return 0;
+        }
+        $audience = self::normalizeAudience($row['audience'] ?? 'all');
+        $sql = "SELECT id FROM users WHERE status = 'active'";
+        $params = [];
+        if ($audience === 'admins') {
+            $sql .= " AND (role IN ('admin','superadmin') OR user_role IN ('superadmin','super_admin'))";
+        } elseif ($audience === 'superadmins') {
+            $sql .= " AND (role = 'superadmin' OR user_role IN ('superadmin','super_admin'))";
+        } elseif ($audience === 'plan') {
+            $planId = (int)($row['audience_plan_id'] ?? 0);
+            if ($planId <= 0) {
+                return 0;
+            }
+            $sql .= " AND plan_id = ?";
+            $params[] = $planId;
+        }
+        $targets = db()->fetchAll($sql, $params);
+        if ($targets === []) {
+            return 0;
+        }
+        $body = trim(strip_tags((string)($row['body_html'] ?? '')));
+        $body = $body !== '' ? mb_substr($body, 0, 280) : self::kindLabel($row);
+        foreach ($targets as $t) {
+            db()->insert('notifications', [
+                'user_id'    => (int)$t['id'],
+                'title'      => mb_substr((string)($row['title'] ?? 'Platform announcement'), 0, 190),
+                'body'       => $body,
+                'type'       => self::normalizeKind($row['kind'] ?? 'general'),
+                'is_read'    => 0,
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
+        }
+        db()->update('product_updates', ['notified_at' => date('Y-m-d H:i:s')], 'id = ?', [(int)$row['id']]);
+        return count($targets);
     }
 
     public static function deleteUpdate(int $id): void
     {
         db()->delete('update_votes', 'update_id = ?', [$id]);
+        db()->delete('announcement_reads', 'update_id = ?', [$id]);
         db()->delete('product_updates', 'id = ?', [$id]);
     }
 

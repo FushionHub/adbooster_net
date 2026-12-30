@@ -41,7 +41,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_verify()) {
     redirect(url('admin/product-updates'));
 }
 
-$updates = db()->fetchAll("SELECT * FROM product_updates ORDER BY is_pinned DESC, created_at DESC LIMIT 100");
+$updates = db()->fetchAll(
+    "SELECT pu.*, (SELECT COUNT(*) FROM announcement_reads ar WHERE ar.update_id = pu.id) AS read_count
+       FROM product_updates pu ORDER BY pu.is_pinned DESC, pu.created_at DESC LIMIT 100"
+);
+$plans = [];
+try {
+    $plans = db()->fetchAll("SELECT id, name FROM pricing_plans WHERE status = 'active' ORDER BY id ASC");
+} catch (\Throwable $e) { /* plans are optional targeting */ }
 $queue = ProductUpdates::feedbackQueue();
 $editing = null;
 if (!empty($_GET['edit'])) {
@@ -95,6 +102,46 @@ require_once __DIR__ . '/sidebar.php';
                                value="<?= (int)($editing['progress_pct'] ?? 0) ?>">
                     </div>
                 </div>
+                <div class="row g-2 mb-2">
+                    <div class="col-4">
+                        <label class="form-label-admin">Kind</label>
+                        <select name="kind" class="form-select-admin w-100">
+                            <?php foreach (ProductUpdates::KIND_LABELS as $k => $label): ?>
+                                <option value="<?= e($k) ?>" <?= ($editing['kind'] ?? 'product_update') === $k ? 'selected' : '' ?>><?= e($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label-admin">Audience</label>
+                        <select name="audience" class="form-select-admin w-100" id="puAudience">
+                            <?php foreach (ProductUpdates::AUDIENCE_LABELS as $a => $label): ?>
+                                <option value="<?= e($a) ?>" <?= ($editing['audience'] ?? 'all') === $a ? 'selected' : '' ?>><?= e($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-4" id="puPlanWrap" style="<?= ($editing['audience'] ?? 'all') === 'plan' ? '' : 'display:none' ?>">
+                        <label class="form-label-admin">Pricing plan</label>
+                        <select name="audience_plan_id" class="form-select-admin w-100">
+                            <option value="0">— choose plan —</option>
+                            <?php foreach ($plans as $pl): ?>
+                                <option value="<?= (int)$pl['id'] ?>" <?= (int)($editing['audience_plan_id'] ?? 0) === (int)$pl['id'] ? 'selected' : '' ?>><?= e($pl['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label-admin">Visible from (optional)</label>
+                        <input type="datetime-local" name="starts_at" class="form-control-admin w-100"
+                               value="<?= !empty($editing['starts_at']) ? e(date('Y-m-d\TH:i', strtotime((string)$editing['starts_at']))) : '' ?>">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label-admin">Visible until (optional)</label>
+                        <input type="datetime-local" name="ends_at" class="form-control-admin w-100"
+                               value="<?= !empty($editing['ends_at']) ? e(date('Y-m-d\TH:i', strtotime((string)$editing['ends_at']))) : '' ?>">
+                    </div>
+                </div>
+                <p class="text-muted mb-2" style="font-size:.74rem;">Leave the window empty for “always visible”. Announcements, maintenance and security notices also land in each recipient’s notification bell.</p>
                 <label class="form-label-admin">Details (HTML — lists render as the changelog body)</label>
                 <textarea name="body_html" class="form-control-admin w-100" rows="8" placeholder="&lt;ul&gt;&lt;li&gt;Fixed…&lt;/li&gt;&lt;li&gt;Added…&lt;/li&gt;&lt;/ul&gt;"><?= htmlspecialchars((string)($editing['body_html'] ?? '')) ?></textarea>
                 <div class="form-check mt-2">
@@ -119,7 +166,16 @@ require_once __DIR__ . '/sidebar.php';
                             <?= e(str_replace('_', ' ', $u['status'])) ?>
                         </span>
                         <span style="color:#e5e7eb;font-size:.85rem;"><?= e($u['title']) ?></span>
-                        <span class="text-muted" style="font-size:.72rem;">· <?= (int)($u['vote_count'] ?? 0) ?> votes</span>
+                        <span class="text-muted" style="font-size:.72rem;">
+                            · <?= e(ProductUpdates::kindLabel($u)) ?>
+                            · <?= e(ProductUpdates::AUDIENCE_LABELS[ProductUpdates::normalizeAudience($u['audience'] ?? 'all')] ?? 'All users') ?>
+                            <?php if (!empty($u['starts_at']) || !empty($u['ends_at'])): ?>
+                                · <?= !empty($u['starts_at']) ? e(dt((string)$u['starts_at'])) : 'now' ?> – <?= !empty($u['ends_at']) ? e(dt((string)$u['ends_at'])) : 'open-ended' ?>
+                            <?php endif; ?>
+                            · <?= (int)($u['vote_count'] ?? 0) ?> votes
+                            <?php if (ProductUpdates::isAnnouncement($u)): ?>· <?= (int)($u['read_count'] ?? 0) ?> read<?php endif; ?>
+                            <?php if (!empty($u['notified_at'])): ?>· bell sent<?php endif; ?>
+                        </span>
                     </div>
                     <div class="d-flex gap-1 flex-shrink-0">
                         <a class="btn-admin btn-admin-outline" href="?edit=<?= (int)$u['id'] ?>"><i class="ph-bold ph-pencil-simple"></i></a>
@@ -195,6 +251,9 @@ require_once __DIR__ . '/sidebar.php';
 <script>
 document.getElementById('puStatus')?.addEventListener('change', function () {
     document.getElementById('puProgressWrap').style.display = this.value === 'in_progress' ? '' : 'none';
+});
+document.getElementById('puAudience')?.addEventListener('change', function () {
+    document.getElementById('puPlanWrap').style.display = this.value === 'plan' ? '' : 'none';
 });
 </script>
 
