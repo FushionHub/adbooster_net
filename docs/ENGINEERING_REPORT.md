@@ -8,7 +8,7 @@
 
 AdBooster was transformed from a partially-working, partially-honest monolith into a Zernio V2-native advertising SaaS. Bundle.social is fully removed; **100 % of external platform traffic flows through the Zernio V2 gateway** (`https://api.zernio.com/v2`) via the official PHP SDK plus a thin HTTP adapter for operations the SDK lacks. The advertising surface covers the **documented 13-network matrix** with Meta destinations (Website, WhatsApp/CTWA, Messenger, Instagram Direct, Call, Instant Lead Forms), server-side conversion tracking on the documented `/v2/tracking/events` path with click-id + `ctwa_clid` attribution, Google Business Profile (locations, typed posts, genuine reviews with async replies), inbound Zernio webhooks, team administration with a real audit trail, and a fake-social-proof purge.
 
-**Verification reality:** every claim below was exercised against the isolated test database and the gateway sandbox (`ADBOOSTER_FORCE_SANDBOX=1`, placeholder keys). **No live Zernio billing-enabled key exists in this environment** — the only real key on record answers HTTP 402 (account paused) — so every gateway-mutating feature is labelled *IMPLEMENTED, AWAITING LIVE CREDENTIALS* rather than "working live". Nothing simulated was ever persisted as real.
+**Verification reality:** every claim below was exercised against the isolated test database and the gateway sandbox (`ADBOOSTER_FORCE_SANDBOX=1`, placeholder keys). A live key was supplied on 2026-12-30 and probed read-only against `api.zernio.com/v2`: the gateway correctly detected live mode and received Zernio's real error envelope — but the key itself was **rejected with HTTP 401 ("Invalid, revoked or expired API key")** on every endpoint. So the V2 auth/transport/error plumbing is live-verified, while data-plane verification remains *BLOCKED BY EXTERNAL DEPENDENCY* pending a valid (unrevoked, billing-enabled) key. Every gateway-mutating feature therefore stays labelled *IMPLEMENTED, AWAITING LIVE CREDENTIALS*. Nothing simulated was ever persisted as real; the supplied key was stored only in the local isolated test database and never committed.
 
 **Final automated state:** `phpunit` **313 tests / 1,057 assertions OK** · `smoke_gateways` **36/36** · `smoke_simulated_guards` **5/5** · repo-wide `php -l` clean (every PHP file, verified).
 
@@ -52,7 +52,7 @@ Implemented and exercised in sandbox: profiles (per-user), connections (organic 
 | AI (Groq/NVIDIA text-only + Gemini text provider) | **IMPLEMENTED AND TESTED** (committed `b436f23`); image/video generation stays removed by design |
 | **Tool-calling AI agent** (Groq + Gemini loops, 11 tenant-scoped tools, executor-enforced money rules — no launch tool, budget decreases only, per-user autonomy policy, full run/tool audit) | **IMPLEMENTED AND TESTED** (`60e69d1`, `tests/Integration/AgentToolsTest.php`); live model round-trips AWAITING LIVE CREDENTIALS |
 | Billing (Paystack/Flutterwave, credits, invoices, referrals) | Preserved; credit top-ups now audited; no pricing/policy changes |
-| Live end-to-end verification against api.zernio.com | **BLOCKED BY EXTERNAL DEPENDENCY** — no billing-enabled Zernio key (existing key returns 402 Account Paused) |
+| Live end-to-end verification against api.zernio.com | **BLOCKED BY EXTERNAL DEPENDENCY** — key supplied 2026-12-30 probed read-only: live mode + real V2 error envelope confirmed, but key rejected HTTP 401 (invalid/revoked/expired). A valid billing-enabled key is required; do not retry variants of a rejected key |
 
 ## 5. Fake reviews / fabricated metrics removed (verified by grep sweep)
 
@@ -80,15 +80,16 @@ Removed/replaced with real data or true product facts:
 
 ## 8. Tests executed (final)
 
-- `DB_PORT=3307 php vendor/bin/phpunit` → **OK (293 tests, 979 assertions)** — includes 24 new tests this transformation: tracking-events contract + click-id/ctwa mapping + sandbox holds; GBP platformOptions (event/offer/CTA validation), review-reply refusals, sandbox flagging, worker SIMULATED holds; team invite/role/suspend/remove/resend/accept flows with audit rows, cross-workspace scoping, platform-role escalation guard.
+- `DB_PORT=3307 php vendor/bin/phpunit` → **OK (313 tests, 1,057 assertions)** — includes the transformation's new coverage: meta destinations + lead forms, 13-network matrix, tracking-events contract + click-id/ctwa mapping + KPI buckets + sandbox holds, GBP platformOptions/insights/reviews, team flows with audit rows, platform-role escalation guard, webhook receiver, AI-agent tools (money rules), worker heartbeat/alerts.
 - `DB_PORT=3307 php database/smoke_gateways.php` → **36/36** (async queue, gateway round-trips, honest refusal + simulated-hold assertions).
 - `DB_PORT=3307 php database/smoke_simulated_guards.php` → **5/5** (fail-closed sandbox guards under forced sandbox).
-- `php -l` on every touched file → clean.
+- `php -l` on every touched file → clean; final repo-wide sweep: **every PHP file lints clean**.
+- **Live API verification (2026-12-30):** read-only probes (profiles, accounts, ad-accounts, operations) against `api.zernio.com/v2` with the supplied key → gateway detected `mode: live`, Zernio answered its real V2 error envelope (**HTTP 401 Invalid, revoked or expired API key**) on every endpoint. Transport/auth/error-mapping plumbing is thereby live-verified; no data-plane claims are made. No mutations or spend were attempted.
 - Frontend: full browser-journey automation was **not** run in this environment (no running Apache/Laragon stack) — pages were lint- and data-path-verified; browser tests remain on the pre-provision checklist.
 
 ## 9. Remaining issues (honest)
 
-1. **Live gateway verification** — blocked on a billing-enabled Zernio key (402 today). Every external feature is sandbox-tested; the simulated-hold discipline means nothing fake was persisted.
+1. **Live gateway verification** — blocked on a valid key: the key supplied 2026-12-30 was rejected HTTP 401 (invalid/revoked/expired) on all read-only probes, while the previous key answered 402 (paused). Issue a fresh billing-enabled key in the Zernio dashboard; every external feature is sandbox-tested meanwhile and the simulated-hold discipline means nothing fake was persisted.
 2. **Workspace capability enforcement per surface** — team roles are stored/audited and `TeamManager::roleAllows()` is the single map, but individual owner-resource pages do not yet check the member's role (workspace switching was out of scope for a safe, non-breaking change).
 3. **Full frontend redesign** — the design system (`assets/adsbooster-ui.css`) and honest content pass landed; a page-by-page visual overhaul of all ~150 screens remains open work.
 4. **Legal substance** — redesigned documents need qualified legal review before production.
