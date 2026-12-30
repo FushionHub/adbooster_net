@@ -465,7 +465,15 @@ class ServerTrackingEngine
             //    the gateway says the account can have one created.
             $destinationId = self::firstDestinationId($row);
             if ($destinationId === '') {
-                $destRes = ThirdPartyGateway::listTrackingDestinations(['accountId' => $loginId]);
+                // Live API answers 400 "adAccountId is required" when only a
+                // login id is given — pass both ids when the network id is
+                // known (verified live 2026-12-30; accountId-only form kept
+                // for logins whose network id is null).
+                $destQuery = ['accountId' => $loginId];
+                if ($networkId !== '') {
+                    $destQuery['adAccountId'] = $networkId;
+                }
+                $destRes = ThirdPartyGateway::listTrackingDestinations($destQuery);
                 if (!empty($destRes['data']['simulated'])) {
                     $report['simulated'] = true;
                     $report['message'] = 'Sandbox answer: nothing was turned on. Connect a live Zernio key to configure ad-account routing.';
