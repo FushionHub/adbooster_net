@@ -76,7 +76,7 @@ class SeoMeta
         );
         $defaultKeywords = (string)get_setting(
             'seo_keywords',
-            'advertising automation, meta ads, tiktok ads, google ads, social media scheduler, AI ad creative, UGC ads, CAPI tracking, ads API'
+            'advertising automation, meta ads, tiktok ads, google ads, social media scheduler, AI ad creative, CAPI tracking, ads API'
         );
 
         // Page-level title set by the PHP page itself (best signal).
