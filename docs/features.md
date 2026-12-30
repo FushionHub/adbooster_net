@@ -40,7 +40,6 @@ The first time you sign in, a three-step welcome popup appears:
    the popup again next session, or tick **Don't show again** to make it disappear
    permanently. A small floating "Finish setup" chip stays in the corner either way.
 
-![Dashboard](screenshots/dashboard.jpg)
 
 ## 2. Connecting your accounts
 
@@ -58,7 +57,6 @@ This single page links every social network (for posting) and every ad network
 > Google Ads and the other ad networks connect the same way and power the Ad
 > Launcher. LinkedIn/Pinterest ads also connect here.
 
-![Social Connect](screenshots/social-connect.jpg)
 
 ## 3. Attaching your creative (upload & AI copywriting)
 
@@ -119,7 +117,6 @@ Posts always go out **on time** because the background worker handles the waitin
 If a network rejects a post, the exact reason is shown on the post — nothing is
 hidden.
 
-![Post Creator](screenshots/post-creator.jpg)
 
 ## 6. Content Calendar & reminders
 
@@ -132,7 +129,6 @@ Your whole publishing month on one screen.
   7 days before, then 1 day, 3 hours, 1 hour and 15 minutes before — automatically
   and only once each.
 
-![Content Calendar](screenshots/calendar.jpg)
 
 ## 7. Comments & post results
 
@@ -157,7 +153,6 @@ Reddit.
 6. Click **Launch**. The campaign goes live on the network and appears in your
    Campaign Manager.
 
-![Ad Launcher](screenshots/create-ad.jpg)
 
 ## 9. Campaign Manager
 
@@ -174,7 +169,6 @@ Every campaign on one screen.
 See which ads your competitors run right now, study their hooks and creatives, and
 reuse what works as inspiration for your own studios and campaigns.
 
-![Ad Spy](screenshots/ad-spy.jpg)
 
 ## 11. Audience Builder
 
@@ -185,7 +179,6 @@ reuse what works as inspiration for your own studios and campaigns.
 4. **AI lookalikes**: upload a list of your best customers and get a matching
    "people like them" audience.
 
-![Audience Builder](screenshots/audience-builder.jpg)
 
 ## 12. A/B Test Studio
 
@@ -195,7 +188,6 @@ reuse what works as inspiration for your own studios and campaigns.
 3. The winner's budget is increased automatically and the loser is reduced — every
    hour by the background worker, with the decision recorded so you can audit it.
 
-![A/B Tests](screenshots/ab-test.jpg)
 
 ## 13. Anti-burn Auto-Pilot
 
@@ -204,7 +196,6 @@ with zero results" — the background worker evaluates them continuously and pau
 burning campaigns on the network before they drain the budget. Every action is
 logged with the reason.
 
-![AI Media Buyer](screenshots/ecommerce-sync.jpg)
 
 ## 14. Store Import
 
@@ -213,7 +204,6 @@ logged with the reason.
 3. It builds ready-to-run **campaign packs** — headline, ad text and creative per
    product — which you can launch from the Ad Launcher in one click.
 
-![Store Import](screenshots/ecommerce-sync.jpg)
 
 ## 15. Business Directory
 
@@ -221,7 +211,6 @@ A verified directory of businesses and products. Sellers get verified badges;
 buyers reach them instantly via **WhatsApp** or a **phone call** button. Filter by
 category and location. The best listings are showcased on the homepage.
 
-![Marketplace](screenshots/marketplace.jpg)
 
 ## 16. Talent Marketplace & P2P Chat
 
@@ -231,7 +220,6 @@ category and location. The best listings are showcased on the homepage.
   milestones, deliverables) that both sides can track.
 - Safety tools: report, block, and admin moderation.
 
-![Jobs](screenshots/jobs.jpg)
 
 ## 17. Referral Programme
 
@@ -244,7 +232,6 @@ category and location. The best listings are showcased on the homepage.
 
 Full details: [referrals.md](referrals.md).
 
-![Referrals](screenshots/referrals.jpg)
 
 ## 18. Plans, payments & billing
 
@@ -257,8 +244,6 @@ Full details: [referrals.md](referrals.md).
 
 Full details: [payments-webhooks.md](payments-webhooks.md).
 
-![Checkout](screenshots/checkout.jpg)
-![Pricing](screenshots/pricing.jpg)
 
 ## 19. Two-factor login & account safety
 
@@ -267,7 +252,6 @@ Full details: [payments-webhooks.md](payments-webhooks.md).
 - Generate **8 single-use recovery codes** and store them safely.
 - Admins must pass the second step every time, before the admin area opens.
 
-![2FA](screenshots/security-2fa.jpg)
 
 ## 20. Developer API & webhooks
 
@@ -280,7 +264,6 @@ For teams that want other tools to talk to the platform:
   (campaign status, post published, payment completed) signed so receivers can
   verify them, with a built-in one-click tester.
 
-![Developer Console](screenshots/api-settings.jpg)
 
 ## 21. Admin control suite
 
@@ -290,8 +273,6 @@ jobs & reviews moderation, campaign inspection, transactions with the payment
 webhook URLs, referral programme controls, fraud watch, support tickets, SEO,
 translations, policies and translations.
 
-![Admin](screenshots/admin-dashboard.jpg)
-![Admin Settings](screenshots/admin-settings.jpg)
 
 ---
 

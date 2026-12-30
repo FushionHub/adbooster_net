@@ -45,7 +45,7 @@ Adsbooster.net is engineered as a high-performance, low-latency, modular PHP pla
 └──────────────────────────────┬──────────────────────────────┘
                                │ FastCGI / mod_php
 ┌──────────────────────────────▼──────────────────────────────┐
-│               PHP 8.2 / 8.3 / 8.4 Application Engine        │
+│        PHP 8.3.38+ / 8.4.29+ Application Engine        │
 │  ├── Modules: AI Engine, Email Service, Two-Factor (RFC6238) │
 │  ├── Auth Guard & Role-Based Access Control (Admin/User)    │
 │  └── CKEditor 5 Classic + HTML Email Delivery Engine        │
@@ -69,7 +69,7 @@ Adsbooster.net is engineered as a high-performance, low-latency, modular PHP pla
 | **CPU**              | 2 vCPU Cores                                  | 4+ vCPU Cores                 |
 | **RAM**              | 2 GB                                          | 4 GB - 8 GB                   |
 | **Storage**          | 20 GB SSD                                     | 50 GB NVMe                    |
-| **PHP**              | PHP 8.1.0 or higher                           | PHP 8.3 / 8.4                 |
+| **PHP**              | PHP 8.3.38+ or 8.4.29+ (8.2 and older are EOL) | Latest PHP 8.4.x          |
 | **Database**         | MySQL 5.7+ or MariaDB 10.3+                   | MySQL 8.0.36+ or MariaDB 11.x |
 
 ### Required PHP Extensions
@@ -100,15 +100,18 @@ cd /var/www
 git clone https://github.com/FushionHub/adbooster_net.git adsbooster
 cd adsbooster
 
-# Set ownership to web user (www-data for Apache/Nginx)
-sudo chown -R www-data:www-data /var/www/adsbooster
+# Own the code as your deploy user (root or your shell user) — never
+# www-data. The web server only needs read access to source files and
+# write access to the upload/cache directories below.
+sudo chown -R root:www-data /var/www/adsbooster
 
 # Set secure directory and file permissions
 sudo find /var/www/adsbooster -type d -exec chmod 755 {} \;
 sudo find /var/www/adsbooster -type f -exec chmod 644 {} \;
 
-# Ensure uploads and cache directories are writable
-sudo chmod -R 775 /var/www/adsbooster/assets/uploads
+# Grant the web user write access ONLY where the app writes files
+sudo chown -R www-data:www-data /var/www/adsbooster/assets/uploads /var/www/adsbooster/cache
+sudo chmod -R 775 /var/www/adsbooster/assets/uploads /var/www/adsbooster/cache
 ```
 
 #### On Windows (Laragon / XAMPP):
@@ -131,32 +134,44 @@ CREATE DATABASE `adsbooster`
   COLLATE utf8mb4_general_ci;
 ```
 
-3. Import the master SQL schema and seed data from `database/adsbooster_complete.sql`:
-```bash
-mysql -u root -p adsbooster < /var/www/adsbooster/database/adsbooster_complete.sql
-```
+3. Configure database credentials (Step 3 below), then open the site once in
+   a browser: the guarded self-installer creates every missing table, seed
+   setting and the gateway configuration by itself. You do **not** import SQL
+   by hand — this is the canonical bootstrap (see `docs/installation.md`).
+   `database/adsbooster_complete.sql` ships only as a reference/manual
+   alternative for operators who prefer phpMyAdmin imports; the guarded
+   installer (`database/install.php`, invoked from the bootstrap) still
+   guarantees any tables still missing afterwards.
 
-4. Execute the Dual Third-Party Gateway migration to establish `third_party_gateways` and restructured `connected_accounts`:
+4. (Optional, legacy/manual installs only) Re-run the gateway migration if
+   you imported a pre-Zernio-only dump:
 ```bash
 php /var/www/adsbooster/database/migrate_gateways.php
-# Or import directly:
-# mysql -u root -p adsbooster < /var/www/adsbooster/database/adsbooster_master.sql
 ```
-*Note: This script establishes all system tables, gateway configurations, seed settings, pricing plans, and admin accounts.*
 
 ---
 
 ### Step 3: Application Configuration
 
 #### 1. Database Connection (`config/db.php`)
-Open `config/db.php` and verify your credentials:
+Credentials resolve in this order (`config/db.php` — class properties, no
+`define()`s to edit): `config/db.local.php` → environment variables →
+localhost defaults (refused on non-local hosts). Either create
+`config/db.local.php` (git-ignored, blocked from web access):
+
 ```php
-define('DB_HOST', getenv('DB_HOST') ?: '127.0.0.1');
-define('DB_PORT', getenv('DB_PORT') ?: '3306');
-define('DB_NAME', getenv('DB_NAME') ?: 'adsbooster');
-define('DB_USER', getenv('DB_USER') ?: 'root');
-define('DB_PASS', getenv('DB_PASS') ?: '');
+<?php
+return [
+    'host'     => '127.0.0.1',
+    'port'     => '3306',
+    'dbname'   => 'adsbooster',
+    'username' => 'adsbooster',
+    'password' => 'YOUR-PASSWORD',
+];
 ```
+
+…or set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` in the
+web-server environment. Every PDO connection uses `charset=utf8mb4`.
 
 #### 2. Site URL & Environment Settings (`config/site_setting_and_config.php`)
 Ensure `BASE_URL` reflects your live domain:
