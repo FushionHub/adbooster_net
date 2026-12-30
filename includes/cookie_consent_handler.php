@@ -10,6 +10,19 @@ require_once __DIR__ . '/../config/site_setting_and_config.php';
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
+if ($action === 'reset' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    // Re-open the banner: drop the session flag and expire the consent
+    // cookies so cookie_consent.php renders the chooser again. The stored
+    // consent ROW is kept — it is the audit record of what was chosen.
+    unset($_SESSION['adsbooster_consent']);
+    $expires = time() - 3600;
+    foreach (['adsbooster_consent', 'adsbooster_consent_uuid', 'adsbooster_consent_prefs'] as $cookieName) {
+        setcookie($cookieName, '', $expires, '/');
+    }
+    echo json_encode(['success' => true, 'message' => 'Consent choice cleared — the banner will show again.']);
+    exit;
+}
+
 if ($action === 'retrieve' || ($action === '' && !empty($_GET['consent_uuid']))) {
     handleRetrieve();
     exit;

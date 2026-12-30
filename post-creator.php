@@ -6,6 +6,7 @@ $pageTitle = 'Post Creator Studio — ' . get_setting('site_name', 'Adsbooster.n
 require_once __DIR__ . '/includes/auth_guard.php';
 require_once __DIR__ . '/modules/ai_engine.php';
 require_once __DIR__ . '/modules/social_post_engine.php';
+require_once __DIR__ . '/modules/team.php';
 
 $userId   = current_user_id();
 $userData = current_user();
@@ -119,6 +120,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'publish_now') {
     if (!csrf_verify()) {
         $errors[] = 'Invalid security token.';
+    } elseif (!TeamManager::memberMay($userId, 'manage_posts')) {
+        $errors[] = TeamManager::capabilityRefusal('manage_posts');
     } else {
         $caption   = trim($_POST['caption'] ?? '');
         $platforms = (array)($_POST['platforms'] ?? []);
@@ -198,6 +201,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'schedule') {
     if (!csrf_verify()) {
         $errors[] = 'Invalid security token.';
+    } elseif (!TeamManager::memberMay($userId, 'manage_posts')) {
+        $errors[] = TeamManager::capabilityRefusal('manage_posts');
     } else {
         $caption      = trim($_POST['caption'] ?? '');
         $platform     = trim($_POST['platform'] ?? '');

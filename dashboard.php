@@ -2,6 +2,7 @@
 require_once __DIR__ . '/config/site_setting_and_config.php';
 require_once __DIR__ . '/modules/ThirdPartyGateway.php';
 require_once __DIR__ . '/modules/rate_sheet.php';
+require_once __DIR__ . '/modules/team.php';
 
 $userId   = current_user_id();
 $userData = current_user();
@@ -60,6 +61,10 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['social_connected', 'ze
 // stays untouched until cron/queue_worker.php reports Zernio's confirmation
 // (the gateway remains the single source of truth).
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'toggle_campaign') {
+    if (csrf_verify() && !\TeamManager::memberMay($userId, 'manage_ads')) {
+        set_flash('error', \TeamManager::capabilityRefusal('manage_ads'));
+        redirect(url('dashboard'));
+    }
     if (csrf_verify()) {
         $cId = (int)($_POST['campaign_id'] ?? 0);
         $campaign = db()->fetchOne("SELECT * FROM ad_campaigns WHERE id = ? AND user_id = ?", [$cId, $userId]);

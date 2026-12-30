@@ -124,6 +124,20 @@ class SchemaGuard
             'revenue' => 'DECIMAL(12,2) NULL',
             'reach'   => 'INT NULL',
         ],
+        // Platform announcements on the product-updates timeline
+        // (modules/product_updates.php): kind distinguishes changelog items
+        // from announcements/maintenance/security notices; audience targets
+        // all users, admins, superadmins, or one pricing plan; starts_at /
+        // ends_at schedule the visibility window; notified_at records when
+        // the bell-notification fan-out ran (once per announcement).
+        'product_updates' => [
+            'kind'             => "VARCHAR(30) NOT NULL DEFAULT 'product_update'",
+            'audience'         => "VARCHAR(30) NOT NULL DEFAULT 'all'",
+            'audience_plan_id' => 'INT UNSIGNED NULL',
+            'starts_at'        => 'DATETIME NULL',
+            'ends_at'          => 'DATETIME NULL',
+            'notified_at'      => 'DATETIME NULL',
+        ],
     ];
 
     /**
@@ -397,6 +411,19 @@ class SchemaGuard
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_update_vote` (`update_id`,`user_id`),
   KEY `idx_uv_update` (`update_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Per-user announcement read state (modules/product_updates.php).
+        // One row per (announcement, user) — the unread badge counts rows
+        // that should exist but don't yet.
+        'announcement_reads' => "CREATE TABLE IF NOT EXISTS `announcement_reads` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `update_id` int unsigned NOT NULL,
+  `user_id` int NOT NULL,
+  `read_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_announcement_read` (`update_id`,`user_id`),
+  KEY `idx_ann_reads_user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
         'update_feedback' => "CREATE TABLE IF NOT EXISTS `update_feedback` (

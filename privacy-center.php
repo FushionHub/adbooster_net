@@ -308,6 +308,45 @@ require_once __DIR__ . '/includes/app_header.php';
                 <i class="ph ph-floppy-disk me-1"></i> Save Privacy Preferences
             </button>
         </form>
+
+        <!-- Consent record history: what was chosen, and when (audit trail) -->
+        <div style="margin-top:26px;border-top:1px solid rgba(255,255,255,0.08);padding-top:18px;">
+            <h6 style="color:#fff;font-weight:600;margin:0 0 12px;">Your consent record</h6>
+            <?php if ($consentHistory): ?>
+            <div style="overflow-x:auto;">
+                <table style="width:100%;font-size:12.5px;border-collapse:collapse;color:var(--fg2);">
+                    <thead>
+                        <tr style="text-align:left;border-bottom:1px solid rgba(255,255,255,0.1);">
+                            <th style="padding:8px 10px;">When</th>
+                            <th style="padding:8px 10px;">Necessary</th>
+                            <th style="padding:8px 10px;">Preferences</th>
+                            <th style="padding:8px 10px;">Analytics</th>
+                            <th style="padding:8px 10px;">Marketing</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    <?php foreach ($consentHistory as $ch): ?>
+                        <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
+                            <td style="padding:8px 10px;"><?= e(dt((string)($ch['created_at'] ?? ''), 'M d, Y H:i')) ?></td>
+                            <?php foreach (['necessary', 'preferences', 'analytics', 'marketing'] as $cat): ?>
+                            <td style="padding:8px 10px;">
+                                <?php if (!empty($ch[$cat])): ?>
+                                    <span style="color:#34d399;"><i class="ph ph-check-circle"></i> Allowed</span>
+                                <?php else: ?>
+                                    <span style="color:var(--fg3);"><i class="ph ph-x-circle"></i> Off</span>
+                                <?php endif; ?>
+                            </td>
+                            <?php endforeach; ?>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <p style="color:var(--fg3);font-size:12px;margin:10px 0 0;">Every choice you save is recorded here with its timestamp. You can change it at any time using the preferences above or the “Cookie settings” link in the footer.</p>
+            <?php else: ?>
+            <p style="color:var(--fg2);font-size:13px;margin:0;">No consent choice has been recorded against your account yet. Choices you make in the cookie banner (or above) will appear here with timestamps.</p>
+            <?php endif; ?>
+        </div>
     </div>
 
     <!-- Danger Zone: Account Deletion -->

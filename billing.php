@@ -5,6 +5,7 @@ $pageTitle = 'Billing & Wallet — ' . get_setting('site_name', 'Adsbooster.net'
 require_once __DIR__ . '/includes/auth_guard.php';
 require_once __DIR__ . '/modules/payments.php';
 require_once __DIR__ . '/modules/rate_sheet.php';
+require_once __DIR__ . '/modules/team.php';
 
 $userId = current_user_id();
 $user = current_user();
@@ -112,6 +113,10 @@ if (isset($_GET['download_lead'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     if (!csrf_verify()) {
         $message = '<div class="card-dark" style="padding:14px 18px;margin-bottom:20px;border-left:3px solid var(--red)">Invalid security token.</div>';
+    } elseif (!TeamManager::memberMay($userId, 'manage_billing')) {
+        // Workspace-role enforcement: team-member seats need manage_billing
+        // to spend money (standalone owners always pass).
+        $message = '<div class="card-dark" style="padding:14px 18px;margin-bottom:20px;border-left:3px solid var(--red)">' . e(TeamManager::capabilityRefusal('manage_billing')) . '</div>';
     } else {
         $type = $_POST['action'];
         $gateway = strtolower(trim($_POST['gateway'] ?? ''));

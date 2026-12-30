@@ -320,6 +320,53 @@ final class TeamManager
         return $ownerId > 0 && $actorId > 0 && $ownerId === $actorId;
     }
 
+    /**
+     * May this user exercise a workspace capability?
+     *
+     * Standalone accounts (the owner themselves, or any user who is not a
+     * team-member seat) act on their own account freely — returns true.
+     * A team-member seat (account_type='team_member' with a parent owner)
+     * must hold the capability through their active workspace role;
+     * anything else is refused. Per-surface pages call this on mutating
+     * POST handlers (manage_ads / manage_posts / manage_billing).
+     */
+    public static function memberMay(int $userId, string $capability): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+        try {
+            $user = db()->fetchOne(
+                "SELECT account_type, parent_user_id FROM users WHERE id = ?",
+                [$userId]
+            );
+        } catch (\Throwable $e) {
+            return true; // DB hiccup must not lock standalone owners out
+        }
+        if (!$user || (string)($user['account_type'] ?? '') !== 'team_member') {
+            return true;
+        }
+        $ownerId = (int)($user['parent_user_id'] ?? 0);
+        if ($ownerId <= 0 || $ownerId === $userId) {
+            return true;
+        }
+        $role = self::memberRole($ownerId, $userId);
+        return $role !== null && self::roleAllows($role, $capability);
+    }
+
+    /** Human-readable refusal for a failed memberMay() check. */
+    public static function capabilityRefusal(string $capability): string
+    {
+        $what = match ($capability) {
+            'manage_ads'     => 'manage ad campaigns',
+            'manage_posts'   => 'create or schedule posts',
+            'manage_billing' => 'make payments or top up credits',
+            'manage_team'    => 'administer the team roster',
+            default          => $capability,
+        };
+        return "Your workspace role does not allow you to {$what}. Ask the workspace owner to update your role.";
+    }
+
     /** Recent audit entries for one workspace. */
     public static function auditTrail(int $ownerId, int $limit = 20): array
     {

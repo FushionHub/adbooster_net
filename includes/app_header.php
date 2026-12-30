@@ -1569,6 +1569,15 @@ body.nav-open { overflow: hidden; touch-action: none; }
           </a>
           <a href="<?= url('updates') ?>" class="nav-item <?= $_appPage==='updates'?'active':'' ?>">
             <i class="ph ph-sparkle"></i> <span>What\u2019s new</span>
+            <?php
+            $_annUnread = 0;
+            if (!empty($_app_userId)) {
+                try {
+                    require_once __DIR__ . '/../modules/product_updates.php';
+                    $_annUnread = ProductUpdates::unreadAnnouncementCount((int)$_app_userId);
+                } catch (\Throwable $e) { $_annUnread = 0; }
+            }
+            if ($_annUnread > 0): ?><span class="badge rounded-pill" style="background:#d7f36a;color:#111827;font-size:10px;margin-left:6px"><?= (int)$_annUnread ?></span><?php endif; ?>
           </a>
           <a href="<?= url('pricing-plan') ?>" class="nav-item <?= $_appPage==='pricing-plan'?'active':'' ?>">
             <i class="ph ph-crown"></i> <span>Change plan</span>

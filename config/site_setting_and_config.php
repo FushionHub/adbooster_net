@@ -279,6 +279,12 @@ require_once ROOT_PATH . '/config/apikeys.php';
 // ============================================================
 require_once ROOT_PATH . '/includes/security.php';
 
+// Global HTTP security headers on every web response (nosniff, frame
+// ancestors, referrer/permissions policy, HSTS over HTTPS). No-op on CLI.
+if (function_exists('adsbooster_send_security_headers')) {
+    adsbooster_send_security_headers();
+}
+
 // ============================================================
 // Money helpers (naira formatting + wallet unit conversion).
 // Side-effect-free and shared with the REST API + CLI workers.

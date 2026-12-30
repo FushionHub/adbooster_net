@@ -22,6 +22,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($res['ok'])) { $errors[] = (string)($res['message'] ?? 'Vote failed.'); }
             redirect(url('updates') . '#u' . (int)($_POST['update_id'] ?? 0));
         }
+        if ($act === 'mark_read') {
+            ProductUpdates::markRead((int)($_POST['update_id'] ?? 0), $userId);
+            redirect(url('updates') . '#u' . (int)($_POST['update_id'] ?? 0));
+        }
         if ($act === 'feedback') {
             $res = ProductUpdates::submitFeedback(
                 $userId,
@@ -47,6 +51,8 @@ $grouped = ['in_progress' => [], 'planned' => [], 'shipped' => [], 'declined' =>
 foreach ($updates as $u) {
     $grouped[$u['status']][] = $u;
 }
+$announcements = array_values(array_filter($updates, static fn ($u) => !empty($u['is_announcement'])));
+$unreadAnnouncements = array_filter($announcements, static fn ($u) => empty($u['read_by_me']));
 
 require_once __DIR__ . '/includes/app_header.php';
 ?>
@@ -78,6 +84,9 @@ require_once __DIR__ . '/includes/app_header.php';
         what we’re building, and a vote on what happens next.
     </p>
     <div class="d-flex gap-2 flex-wrap" style="margin-top:16px" id="upTabs">
+        <?php if ($announcements): ?>
+        <a class="up-tab" href="#announcements" style="text-decoration:none">Announcements <strong><?= count($announcements) ?></strong></a>
+        <?php endif; ?>
         <button type="button" class="up-tab on" data-goto="progress">In progress <strong><?= count($grouped['in_progress']) ?></strong></button>
         <button type="button" class="up-tab" data-goto="planned">Planned · vote <strong><?= count($grouped['planned']) ?></strong></button>
         <button type="button" class="up-tab" data-goto="shipped">Shipped <strong><?= count($grouped['shipped']) ?></strong></button>
@@ -94,11 +103,19 @@ require_once __DIR__ . '/includes/app_header.php';
 
 <?php
 function render_update(array $u, bool $canVote): void {
+    $isAnn = !empty($u['is_announcement']);
+    $unread = $isAnn && empty($u['read_by_me']);
     ?>
-    <div class="up-card ui-reveal" id="u<?= (int)$u['id'] ?>">
+    <div class="up-card ui-reveal" id="u<?= (int)$u['id'] ?>"<?= $unread ? ' style="border-left:3px solid #d7f36a"' : '' ?>>
         <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
             <div>
                 <span class="up-status <?= e($u['status']) ?>"><?= e(str_replace('_', ' ', $u['status'])) ?></span>
+                <?php if ($isAnn): ?>
+                    <span class="up-status" style="background:rgba(215,243,106,.12);color:#d7f36a;margin-left:6px"><?= e(ProductUpdates::kindLabel($u)) ?></span>
+                <?php endif; ?>
+                <?php if ($unread): ?>
+                    <span class="up-status" style="background:rgba(215,243,106,.22);color:#e9ffb0;margin-left:6px">New</span>
+                <?php endif; ?>
                 <?php if (!empty($u['version'])): ?>
                     <span class="ui-label" style="margin-left:8px">v<?= e($u['version']) ?></span>
                 <?php endif; ?>
@@ -125,10 +142,30 @@ function render_update(array $u, bool $canVote): void {
         <?php if (!empty($u['published_at'])): ?>
             <div class="ui-label" style="margin-top:10px"><i class="ph ph-calendar-check"></i> Shipped <?= e(dt($u['published_at'])) ?></div>
         <?php endif; ?>
+        <?php if ($isAnn && (!empty($u['starts_at']) || !empty($u['ends_at']))): ?>
+            <div class="ui-label" style="margin-top:6px"><i class="ph ph-calendar-blank"></i>
+                Active <?= !empty($u['starts_at']) ? e(dt((string)$u['starts_at'])) : 'now' ?> – <?= !empty($u['ends_at']) ? e(dt((string)$u['ends_at'])) : 'until further notice' ?>
+            </div>
+        <?php endif; ?>
+        <?php if ($unread): ?>
+            <form method="post" style="margin-top:10px">
+                <?= csrf_field() ?>
+                <input type="hidden" name="act" value="mark_read">
+                <input type="hidden" name="update_id" value="<?= (int)$u['id'] ?>">
+                <button type="submit" class="vote-btn"><i class="ph-bold ph-check"></i> Mark as read</button>
+            </form>
+        <?php endif; ?>
     </div>
     <?php
 }
 ?>
+
+<?php if ($announcements): ?>
+    <h2 class="ui-label" style="font-size:13px;margin:26px 0 12px" id="announcements">
+        Announcements<?= $userId && $unreadAnnouncements ? ' — ' . count($unreadAnnouncements) . ' unread' : '' ?>
+    </h2>
+    <?php foreach ($announcements as $u) render_update($u, (bool)$userId); ?>
+<?php endif; ?>
 
 <?php if ($grouped['in_progress']): ?>
     <h2 class="ui-label" style="font-size:13px;margin:26px 0 12px" id="progress">In progress</h2>

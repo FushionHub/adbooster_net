@@ -629,3 +629,48 @@ if (!function_exists('ca_bundle_warn_once')) {
 if (function_exists('ca_bundle_warn_once')) {
     ca_bundle_warn_once();
 }
+// ─────────────────────────────────────────────────────────────
+//  HTTP security response headers (global, applied on boot)
+// ---------------------------------------------------------------
+if (!function_exists('adsbooster_security_headers')) {
+    /**
+     * The header set, as name => value, for the current request.
+     *
+     * Deliberately conservative: a full Content-Security-Policy would
+     * break the app's inline scripts/styles, so only the safe
+     * `frame-ancestors 'self'` directive is sent. HSTS is only emitted
+     * over HTTPS (direct or behind a trusted proxy header). Pure —
+     * testable without firing headers.
+     *
+     * @return array<string,string>
+     */
+    function adsbooster_security_headers(): array
+    {
+        $https = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
+            || ((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+
+        $headers = [
+            'X-Content-Type-Options' => 'nosniff',
+            'X-Frame-Options'        => 'SAMEORIGIN',
+            'Referrer-Policy'        => 'strict-origin-when-cross-origin',
+            'Permissions-Policy'    => 'camera=(), microphone=(), geolocation=(), payment=()',
+            'X-Permitted-Cross-Domain-Policies' => 'none',
+            'Content-Security-Policy' => "frame-ancestors 'self'",
+        ];
+        if ($https) {
+            $headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+        }
+        return $headers;
+    }
+
+    /** Send the headers (web SAPI only, once, if nothing sent yet). */
+    function adsbooster_send_security_headers(): void
+    {
+        if (PHP_SAPI === 'cli' || headers_sent()) {
+            return;
+        }
+        foreach (adsbooster_security_headers() as $name => $value) {
+            header($name . ': ' . $value, true);
+        }
+    }
+}

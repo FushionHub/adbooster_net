@@ -69,7 +69,7 @@ Last updated: 2026-12-27
 - [x] Migrate every V1 call to V2 — **V1-exception list: none** (grep-verified; all runtime traffic is V2). Documented in `docs/ZERNIO_INTEGRATION.md` §3.
 - [x] Remove Bundle.social completely (59 files) — organic publishing moved to Zernio V2 `/v2/posts`; customer data preserved (`connected_accounts` legacy rows kept as history + expired, `bundle_post_id` → `gateway_post_id` rename data-preserving) (commit `b134180`).
 - [x] Structured logging + health endpoints — status probes (queue worker heartbeat, cron freshness, dead-letter visibility) + failure pile-up alerts (PRs #7; heartbeat written every batch pass).
-- [~] Security: CI secret scan (fixed capture-then-test bug) + composer audit green on every PR (PR #12, PHPMailer advisory patched); HTTP security headers audited in `.htaccess`. Remaining owner action: secrets scan/purge of git history (requires authorized history rewrite) — see `docs/SECURITY_AUDIT.md`.
+- [x] Security: CI secret scan (fixed capture-then-test bug) + composer audit green on every PR (PR #12, PHPMailer advisory patched); global HTTP security headers single-sourced in PHP (`adsbooster_security_headers()` — nosniff, SAMEORIGIN + frame-ancestors CSP, Referrer/Permissions policies, X-Permitted-Cross-Domain-Policies, HSTS on HTTPS; SecurityHeadersTest) with the duplicate `.htaccess` block removed. Remaining owner action: purge/rotation of the pre-existing leaked dump in git history (requires authorized history rewrite) — see `docs/SECURITY_AUDIT.md`.
 
 ## Phase 4 — Zernio product functionality `[~]`
 - [x] Social account connections (V2), publishing, scheduling, editing (scheduled rows + published posts via `POST /v2/posts/{id}/edits`), publishing history (`post-history.php` incl. externally-discovered posts, honestly labelled), media uploads (direct).
@@ -93,8 +93,8 @@ Last updated: 2026-12-27
 - [ ] Pages: landing, auth, dashboards (user/admin/superadmin), post composer, campaigns, analytics, billing, AI agent UI, settings, developer console, status, legal — all wired to real backend data, real loading/empty/error states.
 
 ## Phase 7 — Super Admin & business management `[~]`
-- [x] Centralized role/permission enforcement — platform roles super-admin-only with self-lockout (`TeamManager::assertPlatformRoleChange`), workspace role capability map (`TeamManager::roleAllows`), owner-only roster administration, both audit trails (`team_audit_log`, `admin_audit_log`) + `admin/audit-log.php` (commit `c9f9daa`). Remaining: per-surface workspace-role checks on owner resources.
-- [ ] Announcements system end-to-end (targeting, scheduling, history).
+- [x] Centralized role/permission enforcement — platform roles super-admin-only with self-lockout (`TeamManager::assertPlatformRoleChange`), workspace role capability map (`TeamManager::roleAllows`), owner-only roster administration, both audit trails (`team_audit_log`, `admin_audit_log`) + `admin/audit-log.php` (commit `c9f9daa`). Per-surface checks landed: TeamManager::memberMay() gates create-ad (manage_ads), post-creator publish/schedule (manage_posts), dashboard campaign toggle (manage_ads) and billing payments (manage_billing) for team-member seats — standalone owners unaffected (TeamCapabilitiesTest).
+- [x] Announcements system end-to-end: kinds (announcement, maintenance, feature_release, security_notice, general alongside legacy product updates), audience targeting (all / admins / superadmins / one pricing plan — server-side, fail-closed), visibility windows (starts_at/ends_at), per-user read state with sidebar unread badge, one-time bell-notification fan-out for announcement/maintenance/security kinds, full history in admin (reads + bell-sent shown) — `modules/product_updates.php`, `admin/product-updates.php`, `updates.php` (9 integration tests).
 
 ## Phase 8 — Cron, queues & reliability `[~]`
 - [x] Terminal-failure classification (`AsyncQueue::isPermanentFailure`), retry semantics honest.
@@ -103,10 +103,10 @@ Last updated: 2026-12-27
 ## Phase 9 — Legal & analytics `[~]`
 - [x] GTM `GTM-NZDVJ9PK` consent-aware loader + banner in all layouts (commit 13cdc12).
 - [~] Legal pages: suite created + redesigned with TOC/hierarchy/print/effective dates (commit `0bd09da`); jurisdiction-specific text **requires qualified legal review** before production.
-- [x] Cookie inventory + consent records UI — every cookie set by the code is inventoried in `cookie-policy.php` (verified against a setcookie sweep), now including the three local-storage items (`_azvid`, `ab-side`, `ab_quick_guide_seen`); consent history is viewable/changable in the Privacy Center (`privacy-center.php` save_consents + history); HTTP security headers verified in `.htaccess` (frame/nosniff/referrer/permissions + HSTS on TLS) and the CI secret scan + composer audit are green (PR #12).
+- [x] Cookie inventory + consent records UI — every cookie set by the code is inventoried in `cookie-policy.php` (verified against a setcookie sweep), now including the three local-storage items (`_azvid`, `ab-side`, `ab_quick_guide_seen`); consent history is rendered with timestamps in the Privacy Center, and a footer “Cookie settings” control resets the choice and re-opens the banner (stored rows kept as the audit trail).
 
 ## Phase 10 — Testing & documentation `[~]`
-- [x] 313-test suite green (1,057 assertions) + gateway smokes 36/36 & 5/5; repo-wide `php -l` clean.
+- [x] 330-test suite green (1,121 assertions) + gateway smokes 36/36 & 5/5 + HTTP journey smoke 20/20; repo-wide `php -l` clean.
 - [~] Frontend/browser tests for critical journeys — `database/smoke_http.php` boots the app on PHP's built-in server against the test DB and drives real HTTP journeys (public render 200s, guest 302s, CSRF login, authed dashboard/team/tracking): 20/20 proven. True browser automation (JS execution) remains open — no browser stack in this environment. API tests for V2 services cover the gateway contract offline (sandbox envelope + refusal paths); live read-plane verified 2026-12-30 (PRs #10/#11).
 - [x] Docs: README/install/dev-onboarding updated for the single-gateway architecture; `docs/ZERNIO_INTEGRATION.md`, `docs/SECURITY_AUDIT.md` and `docs/AI_AGENT_ARCHITECTURE.md` (Phase 5) created.
 
