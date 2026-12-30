@@ -78,6 +78,8 @@ try {
         ['scheduled_posts','publish_error',        "ALTER TABLE `scheduled_posts` ADD COLUMN `publish_error` TEXT NULL"],
         ['async_job_queue','subject_key',          "ALTER TABLE `async_job_queue` ADD COLUMN `subject_key` VARCHAR(64) NULL AFTER `job_type`"],
         ['async_job_queue','last_attempt_at',      "ALTER TABLE `async_job_queue` ADD COLUMN `last_attempt_at` DATETIME NULL"],
+        ['async_job_queue','zernio_job_id',        "ALTER TABLE `async_job_queue` ADD COLUMN `zernio_job_id` VARCHAR(191) NULL"],
+        ['async_job_queue','retry_after',          "ALTER TABLE `async_job_queue` ADD COLUMN `retry_after` DATETIME NULL"],
     ];
     foreach ($alterTodos as [$table, $column, $sql]) {
         if (!$hasColumn($table, $column)) {

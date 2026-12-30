@@ -40,6 +40,14 @@ class SchemaGuard
         'webhooks' => [
             'failed_attempts' => 'INT UNSIGNED NOT NULL DEFAULT 0',
         ],
+        // Zernio async jobs (master prompt §6): the provider job id a queued
+        // job became (HTTP 202 + job polling) and the explicit next-retry
+        // instant. Backoff scheduling itself stays in scheduled_at via
+        // AsyncQueue::failJob(); retry_after mirrors it queryably.
+        'async_job_queue' => [
+            'zernio_job_id' => 'VARCHAR(191) NULL',
+            'retry_after'   => 'DATETIME NULL',
+        ],
         // Email-based 2FA / password reset codes.
         'users' => [
             'email_2fa_code'       => 'VARCHAR(255) NULL',
@@ -220,6 +228,77 @@ class SchemaGuard
             PRIMARY KEY (`id`),
             UNIQUE KEY `uq_zwh_event_id` (`event_id`),
             KEY `idx_zwh_type_status` (`type`, `status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Encrypted gateway configuration (master prompt §6/§8): secrets at
+        // rest as AES-256-GCM ciphertext (modules/config_cipher.php), keyed
+        // by a master key that lives outside the database/web root. Values
+        // are stored base64-encoded; plaintext is never written here.
+        'zernio_config' => "CREATE TABLE IF NOT EXISTS `zernio_config` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `key_name` VARCHAR(100) NOT NULL,
+            `ciphertext` LONGTEXT NULL,
+            `nonce` VARCHAR(64) NULL,
+            `tag` VARCHAR(64) NULL,
+            `key_version` INT UNSIGNED NOT NULL DEFAULT 1,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_zernio_config_key` (`key_name`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Per-user Zernio profile cache (master prompt §6): the mapping
+        // user -> profile id per journey. Zernio stays the source of truth
+        // (ensureZernioProfileId resolves live on a cache miss); rows are
+        // written only from confirmed, non-simulated gateway answers.
+        'zernio_profiles' => "CREATE TABLE IF NOT EXISTS `zernio_profiles` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT NOT NULL,
+            `journey` ENUM('organic','ads') NOT NULL,
+            `profile_id` VARCHAR(191) NOT NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_zernio_profiles_user_journey` (`user_id`, `journey`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Unified append-only audit trail (master prompt §6): user, admin,
+        // ai_autopilot and system actors in one table. Application code
+        // only INSERTs here (team_audit_log / admin_audit_log remain as
+        // historical records and are not backfilled).
+        'audit_logs' => "CREATE TABLE IF NOT EXISTS `audit_logs` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `actor_type` ENUM('user','admin','ai_autopilot','system') NOT NULL DEFAULT 'system',
+            `actor_id` INT NULL,
+            `user_id` INT NULL,
+            `action` VARCHAR(100) NOT NULL,
+            `entity_type` VARCHAR(60) NULL,
+            `entity_id` VARCHAR(191) NULL,
+            `ip_address` VARCHAR(45) NULL,
+            `user_agent` VARCHAR(255) NULL,
+            `diff_json` LONGTEXT NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_audit_actor_time` (`actor_type`, `created_at`),
+            KEY `idx_audit_user_time` (`user_id`, `created_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // AI autopilot per-workspace guardrails (master prompt §5): budget
+        // caps and kill/scale thresholds in USD (gateway-canonical), read
+        // by the deterministic classifier in the media-buyer daemon.
+        'ai_autopilot_configs' => "CREATE TABLE IF NOT EXISTS `ai_autopilot_configs` (
+            `user_id` INT NOT NULL,
+            `is_enabled` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            `max_daily_budget_usd` DECIMAL(12,2) NULL,
+            `target_cpa_usd` DECIMAL(12,2) NULL,
+            `target_roas` DECIMAL(8,2) NULL,
+            `min_spend_before_kill_usd` DECIMAL(12,2) NULL,
+            `max_scale_step_pct` DECIMAL(5,2) NOT NULL DEFAULT 25.00,
+            `auto_boost_organic` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            `auto_post_enabled` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
         // AI agent execution records (modules/ai_agent.php +
