@@ -77,14 +77,16 @@ Last updated: 2026-12-27
 - [~] Conversions API + server-side tracking — event delivery via `POST /v2/tracking/events` with click-id/`ctwa_clid` attribution, destinations + forwarding rules landed (commit `fb43379`); remaining: dedicated conversion dashboard surface (events currently visible through campaign + tracking surfaces).
 - [~] Google Business Profile — connect (OAuth), locations listing, typed posts (update/offer/event), reviews + review replies through the async queue (commit `aaa0b51`); remaining: location-level analytics display.
 - [x] WhatsApp CTWA attribution — `ctwa_clid` capture, idempotent event forwarding (sandbox-held, never fabricated).
-- [ ] Zernio inbound webhooks (event subscription + verified processing) — the app's own outbound webhook system exists; V2 webhook subscription is unimplemented.
+- [x] Zernio inbound webhooks (commit `0724274`): Standard Webhooks v2 receiver (`api/v1/zernio-webhook.php`, signature + freshness + event-id dedupe), worker application of post/account truth, admin subscription management (`admin/zernio-webhooks.php`) with delivery inspection and honest test events.
 
-## Phase 5 — AI agent system `[ ]`
-- [ ] Provider abstraction: Groq (existing), Gemini (add — spec names Groq+Gemini), NVIDIA NIM retained as fallback; configurable model selection.
-- [ ] Tool-calling agent: `get_connected_accounts`, `create_post`, `schedule_post`, `get_campaigns`, `pause_campaign`, `get_campaign_analytics`, `generate_report`, … with input validation, auth, tenant authorization, structured output, logging.
-- [ ] Task execution system: queues, states, retries, timeouts, idempotency, tool logs, usage limits, AI cost tracking.
-- [ ] Autonomy boundaries: spending limits, approval policy, no destructive ops; explainability (what/why/outcome).
-- [ ] No comments/DM/inbox automation features (explicitly out of scope per spec).
+## Phase 5 — AI agent system `[~]`
+- [x] Provider abstraction: Groq (OpenAI-compatible tool-calling loop) + Gemini (functionDeclarations loop), NVIDIA NIM retained in the text engine; per-run credit charge with honest refund on total provider failure (commit `b436f23` + `modules/ai_agent.php`).
+- [x] Tool-calling agent (commit `modules/ai_agent.php` + `modules/agent_tools.php`): 11 tools (accounts, posts, publishing status, create/cancel post, campaigns, analytics, pause/resume, budget decrease, usage) — typed input validation, tenant-scoped queries, structured output, per-call logging to `agent_tool_runs`; chat surface `ai-agent.php` with run history.
+- [x] Execution records: `agent_runs` (one row per turn) + `agent_tool_runs` (per tool call, status ok/refused/error, duration) — explainability via DB truth.
+- [x] Autonomy boundaries (executor-enforced, not prompt-enforced): NO launch tool exists; budget tool only decreases; pause/resume protective; user `agent_policy` JSON (users.agent_policy) disables posting/pause/budget/resume per user — refusals name the policy key.
+- [x] Money: one AI credit per run (atomic debit, refunded when every provider fails), logged per run.
+- [ ] Live provider verification (Groq/Gemini keys) — AWAITING LIVE CREDENTIALS; sandboxed/offline tests pass.
+- [x] No comments/DM/inbox automation features (explicitly out of scope per spec).
 
 ## Phase 6 — Frontend transformation `[ ]`
 - [ ] Design system (reference-led: Linear/Stripe/Vercel-grade; use `ui-ux-pro-max` design-system generation + `frontend-ui-engineering` + `web-design-guidelines` review).

@@ -1480,6 +1480,9 @@ body.nav-open { overflow: hidden; touch-action: none; }
           <a href="<?= url('ai-settings') ?>" class="nav-item <?= $_appPage==='ai-settings'?'active':'' ?>">
             <i class="ph ph-sparkle"></i> <span>AI voice &amp; style</span>
           </a>
+          <a href="<?= url('ai-agent') ?>" class="nav-item <?= $_appPage==='ai-agent'?'active':'' ?>">
+            <i class="ph ph-robot"></i> <span>AI agent</span>
+          </a>
         </div>
       </div>
 

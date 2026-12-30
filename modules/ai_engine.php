@@ -624,6 +624,24 @@ class AIEngine
         }
     }
 
+    /** Public charge for one agent run (AIAgent) — same atomic debit. */
+    public static function checkAndDeductCreditsPublic(int $userId): array
+    {
+        return self::checkAndDeductCredits($userId, self::TEXT_CREDIT_COST);
+    }
+
+    /** Public refund for a failed agent run. */
+    public static function refundCreditsPublic(int $userId): void
+    {
+        self::refundCredits($userId, self::TEXT_CREDIT_COST);
+    }
+
+    /** Current AI credit balance (for honest reporting after a refund). */
+    public static function currentCreditsPublic(int $userId): int
+    {
+        return self::currentCredits($userId);
+    }
+
     private static function currentCredits(int $userId): int
     {
         $user = db()->fetchOne("SELECT ai_credits FROM users WHERE id = ?", [$userId]);

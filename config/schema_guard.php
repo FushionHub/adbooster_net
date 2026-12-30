@@ -52,6 +52,9 @@ class SchemaGuard
             // "Don't show again" for the onboarding popup (permanent opt-out;
             // the session-scoped "Skip for later" lives in $_SESSION).
             'onboarding_popup_dismissed' => 'TINYINT UNSIGNED NOT NULL DEFAULT 0',
+            // AI Agent autonomy policy (ai-agent.php writes it, AgentTools
+            // enforces it on every tool call): JSON of allow_* booleans.
+            'agent_policy' => 'TEXT NULL',
         ],
         // Campaign Doctor recommendations (the code stores richer fields than
         // the original legacy recommendation_type/message pair).
@@ -203,6 +206,41 @@ class SchemaGuard
             PRIMARY KEY (`id`),
             UNIQUE KEY `uq_zwh_event_id` (`event_id`),
             KEY `idx_zwh_type_status` (`type`, `status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // AI agent execution records (modules/ai_agent.php +
+        // modules/agent_tools.php). agent_runs = one conversation turn; every
+        // tool call inside it is logged separately in agent_tool_runs with
+        // its structured input/output and refusal state (spec: execution
+        // history, tool logs, explainability).
+        'agent_runs' => "CREATE TABLE IF NOT EXISTS `agent_runs` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT NOT NULL,
+            `message` TEXT NULL,
+            `final_answer` LONGTEXT NULL,
+            `provider` VARCHAR(20) NULL,
+            `model` VARCHAR(80) NULL,
+            `tool_calls` INT NOT NULL DEFAULT 0,
+            `status` ENUM('completed','failed','refused') NOT NULL DEFAULT 'completed',
+            `error` VARCHAR(255) NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_agent_runs_user` (`user_id`, `created_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+        'agent_tool_runs' => "CREATE TABLE IF NOT EXISTS `agent_tool_runs` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT NOT NULL,
+            `run_id` VARCHAR(64) NULL,
+            `tool` VARCHAR(64) NOT NULL,
+            `input_json` LONGTEXT NULL,
+            `output_json` LONGTEXT NULL,
+            `status` ENUM('ok','refused','error') NOT NULL DEFAULT 'ok',
+            `error` VARCHAR(255) NULL,
+            `duration_ms` INT NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_agent_tool_runs_user` (`user_id`, `created_at`),
+            KEY `idx_agent_tool_runs_run` (`run_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
         // Workspace team audit trail (modules/team.php TeamManager): every
