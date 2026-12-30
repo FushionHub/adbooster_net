@@ -3413,7 +3413,11 @@ class ThirdPartyGateway
         if ($profileId === '') {
             return ['success' => false, 'status_code' => 400, 'error' => 'A profileId is required.', 'data' => null];
         }
-        return self::makeV2Request('tracking/ad-accounts', 'GET', [], ['query' => ['profileId' => $profileId, 'limit' => 100]]);
+        // Documented params ONLY (profileId required, scope optional): the
+        // live API rejects unknown fields with 400 — a stray 'limit' here
+        // broke this call against the real API while sandbox tests passed
+        // (found by live verification, 2026-12-30).
+        return self::makeV2Request('tracking/ad-accounts', 'GET', [], ['query' => ['profileId' => $profileId]]);
     }
 
     /**
