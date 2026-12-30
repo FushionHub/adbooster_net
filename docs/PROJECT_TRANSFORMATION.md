@@ -110,8 +110,8 @@ Last updated: 2026-12-27
 - [~] Frontend/browser tests for critical journeys — `database/smoke_http.php` boots the app on PHP's built-in server against the test DB and drives real HTTP journeys (public render 200s, guest 302s, CSRF login, authed dashboard/team/tracking): 20/20 proven. True browser automation (JS execution) remains open — no browser stack in this environment. API tests for V2 services cover the gateway contract offline (sandbox envelope + refusal paths); live read-plane verified 2026-12-30 (PRs #10/#11).
 - [x] Docs: README/install/dev-onboarding updated for the single-gateway architecture; `docs/ZERNIO_INTEGRATION.md`, `docs/SECURITY_AUDIT.md` and `docs/AI_AGENT_ARCHITECTURE.md` (Phase 5) created.
 
-## Phase 11 — Database audit `[ ]` (MUST be last)
-- [ ] Full table inventory → migration plan → verified backup → forward migrations tested on a copy → row-count verification → updated export. **Never destructive against live data.**
+## Phase 11 — Database audit `[~]` (MUST be last)
+- [~] Full table inventory **done** (`docs/DB_INVENTORY.md`: 90 tables, exact financial/identity counts, 1 FK total — integrity is app-enforced; guard-managed tables and the DB-side marker posture documented). Forward migrations are applied idempotently by SchemaGuard and repeatedly proven on dump-restored copies (test provisioning). Remaining for production: verified backup + restore test before the next live schema change — an owner-operated step, never destructive against live data.
 
 ## Phase 12 — Final production readiness `[ ]`
 - [ ] Full suite, critical workflows, authz boundaries, background jobs, DB integrity, performance, security, responsive review, deployment instructions.
