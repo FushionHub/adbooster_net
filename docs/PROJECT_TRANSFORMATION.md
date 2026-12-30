@@ -103,7 +103,7 @@ Last updated: 2026-12-27
 ## Phase 9 — Legal & analytics `[~]`
 - [x] GTM `GTM-NZDVJ9PK` consent-aware loader + banner in all layouts (commit 13cdc12).
 - [~] Legal pages: suite created + redesigned with TOC/hierarchy/print/effective dates (commit `0bd09da`); jurisdiction-specific text **requires qualified legal review** before production.
-- [ ] Cookie inventory + consent records UI completion.
+- [x] Cookie inventory (policy table lists every cookie the app sets) + consent records: Privacy Center now renders the timestamped consent history, and a footer “Cookie settings” control resets the choice and re-opens the banner (records retained as the audit trail).
 
 ## Phase 10 — Testing & documentation `[~]`
 - [x] 330-test suite green (1,121 assertions) + gateway smokes 36/36 & 5/5; repo-wide `php -l` clean.

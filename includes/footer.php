@@ -59,6 +59,7 @@
                     <li><a href="<?= url('dmca') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Copyright &amp; DMCA</a></li>
                     <li><a href="<?= url('refund-policy') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Billing &amp; Refunds</a></li>
                     <li><a href="<?= url('cookie-policy') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Cookie Policy</a></li>
+                    <li><button type="button" id="cookie-settings-reopen" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none" style="background:none;border:0;padding:0;cursor:pointer;">Cookie settings</button></li>
                     <li><a href="<?= url('acceptable-use-policy') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Acceptable Use</a></li>
                     <li><a href="<?= url('data-processing-agreement') ?>" class="tw-text-sm text-white-50 hover-text-main-600 text-decoration-none">Data Processing</a></li>
                 </ul>
@@ -80,6 +81,17 @@
 </div>
 
 <?php require_once __DIR__ . '/cookie_consent.php'; ?>
+<script>
+(function () {
+    var btn = document.getElementById('cookie-settings-reopen');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+        fetch('<?= BASE_URL ?>/includes/cookie_consent_handler.php?action=reset', { method: 'POST', credentials: 'same-origin' })
+            .then(function () { window.location.reload(); })
+            .catch(function () { window.location.reload(); });
+    });
+})();
+</script>
 
 <!-- Jquery js -->
 <script src="<?= BASE_URL ?>/assets/js/jquery-3.7.1.min.js" defer></script>
