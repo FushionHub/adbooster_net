@@ -69,7 +69,7 @@ Last updated: 2026-12-27
 - [x] Migrate every V1 call to V2 — **V1-exception list: none** (grep-verified; all runtime traffic is V2). Documented in `docs/ZERNIO_INTEGRATION.md` §3.
 - [x] Remove Bundle.social completely (59 files) — organic publishing moved to Zernio V2 `/v2/posts`; customer data preserved (`connected_accounts` legacy rows kept as history + expired, `bundle_post_id` → `gateway_post_id` rename data-preserving) (commit `b134180`).
 - [x] Structured logging + health endpoints — status probes (queue worker heartbeat, cron freshness, dead-letter visibility) + failure pile-up alerts (PRs #7; heartbeat written every batch pass).
-- [ ] Security: secrets scan of git history, HTTP security headers audit, dependency audit in CI.
+- [~] Security: CI secret scan (fixed capture-then-test bug) + composer audit green on every PR (PR #12, PHPMailer advisory patched); HTTP security headers audited in `.htaccess`. Remaining owner action: secrets scan/purge of git history (requires authorized history rewrite) — see `docs/SECURITY_AUDIT.md`.
 
 ## Phase 4 — Zernio product functionality `[~]`
 - [x] Social account connections (V2), publishing, scheduling, editing (scheduled rows + published posts via `POST /v2/posts/{id}/edits`), publishing history (`post-history.php` incl. externally-discovered posts, honestly labelled), media uploads (direct).
@@ -103,7 +103,7 @@ Last updated: 2026-12-27
 ## Phase 9 — Legal & analytics `[~]`
 - [x] GTM `GTM-NZDVJ9PK` consent-aware loader + banner in all layouts (commit 13cdc12).
 - [~] Legal pages: suite created + redesigned with TOC/hierarchy/print/effective dates (commit `0bd09da`); jurisdiction-specific text **requires qualified legal review** before production.
-- [ ] Cookie inventory + consent records UI completion.
+- [x] Cookie inventory + consent records UI — every cookie set by the code is inventoried in `cookie-policy.php` (verified against a setcookie sweep), now including the three local-storage items (`_azvid`, `ab-side`, `ab_quick_guide_seen`); consent history is viewable/changable in the Privacy Center (`privacy-center.php` save_consents + history); HTTP security headers verified in `.htaccess` (frame/nosniff/referrer/permissions + HSTS on TLS) and the CI secret scan + composer audit are green (PR #12).
 
 ## Phase 10 — Testing & documentation `[~]`
 - [x] 313-test suite green (1,057 assertions) + gateway smokes 36/36 & 5/5; repo-wide `php -l` clean.
