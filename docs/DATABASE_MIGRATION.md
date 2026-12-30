@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-30 · Hub: [`docs/PROJECT_TRANSFORMATION.md`](PROJECT_TRANSFORMATION.md)
 
-> **Phase 11 (final transform phase).** This audit is deliberately
+> **Phase 11 (final transform phase).** Companion: [`docs/DB_INVENTORY.md`](DB_INVENTORY.md) (shape, exact counts, production migration checklist). This record adds the consumer analysis and drift diff. This audit is deliberately
 > non-destructive: nothing was dropped, truncated or altered in the live
 > export. The deliverable is the verified inventory below plus the one
 > retirement recommendation (§4), which requires a separate authorized
