@@ -183,7 +183,7 @@ require_once __DIR__ . '/sidebar.php';
                             // never a fabricated 'delivered'.
                             $deliveryStatus = (string)($e['delivery_status'] ?? '') ?: (string)($e['meta_capi_status'] ?? 'queued');
                             $delivered = str_starts_with($deliveryStatus, 'gateway_dispatched');
-                            $unrouted  = $delivered && str_contains($deliveryStatus, 'no ad-account routing');
+                            $unrouted  = $delivered && (str_contains($deliveryStatus, 'no routing yet') || str_contains($deliveryStatus, 'no ad-account routing'));
                             $clickIds  = json_decode((string)($e['click_ids_json'] ?? ''), true) ?: [];
                             ?>
                             <tr>

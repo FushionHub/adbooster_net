@@ -181,6 +181,65 @@ final class TrackingEventsTest extends TestCase
         }
     }
 
+    // ── KPI summary (§8.4 dashboard figures) ────────────────────────────
+
+    public function testKpiSummaryBucketsStatusesValuesAndNamesHonestly(): void
+    {
+        $token = 'px_kpi_' . bin2hex(random_bytes(8));
+        $pixelId = db()->insert('server_tracking_pixels', [
+            'user_id'     => 1,
+            'pixel_token' => $token,
+            'name'        => 'KPI unit-test pixel',
+            'is_active'   => 1,
+        ]);
+        $ids = [];
+        try {
+            $fixtures = [
+                ['Purchase', 'gateway_dispatched (202)', ['value' => 50, 'currency' => 'USD']],
+                ['Purchase', 'gateway_dispatched (202) [stored, no routing yet]', ['value' => 25, 'currency' => 'USD']],
+                ['Lead', 'queued', []],
+                ['Lead', 'simulated', []],
+                ['Lead', 'error (HTTP 500): provider', []],
+                ['ViewContent', '', ['value' => 10, 'currency' => 'eur']],
+            ];
+            foreach ($fixtures as [$name, $status, $custom]) {
+                $ids[] = db()->insert('server_tracking_events', [
+                    'pixel_id'            => $pixelId,
+                    'user_id'             => 1,
+                    'event_name'          => $name,
+                    'event_id'            => 'evt_kpi_' . bin2hex(random_bytes(4)),
+                    'user_data_hashed'    => '{}',
+                    'custom_data'         => json_encode($custom),
+                    'meta_capi_status'    => $status !== '' ? $status : 'queued',
+                    'tiktok_events_status' => 'queued',
+                    'delivery_status'     => $status !== '' ? $status : null,
+                ]);
+            }
+
+            $k = ServerTrackingEngine::kpiSummary(1);
+            self::assertSame(6, $k['total']);
+            self::assertSame(2, $k['accepted'], 'gateway_dispatched rows count as accepted');
+            self::assertSame(1, $k['unrouted'], 'the accepted-but-unrouted row is surfaced separately');
+            self::assertSame(2, $k['queued'], 'explicit queued + empty-status (falls back to queued legacy status)');
+            self::assertSame(1, $k['simulated']);
+            self::assertSame(1, $k['errors']);
+            self::assertSame(75.0, $k['value_totals']['USD'] ?? null);
+            self::assertSame(10.0, $k['value_totals']['EUR'] ?? null, 'currencies are bucketed separately');
+            self::assertSame(3, $k['by_name']['Lead'] ?? null);
+            self::assertSame(2, $k['by_name']['Purchase'] ?? null);
+        } finally {
+            db()->query('DELETE FROM server_tracking_events WHERE pixel_id = ?', [$pixelId]);
+            db()->query('DELETE FROM server_tracking_pixels WHERE id = ?', [$pixelId]);
+        }
+    }
+
+    public function testKpiSummaryForUnknownUserIsZeroedNotNegative(): void
+    {
+        $k = ServerTrackingEngine::kpiSummary(-42);
+        self::assertSame(0, $k['total']);
+        self::assertSame([], $k['by_name']);
+    }
+
     // ── Event-row persistence of attribution ────────────────────────────
 
     public function testTrackEventPersistsClickIdsVisitorAndConsent(): void
