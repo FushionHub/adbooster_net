@@ -10,7 +10,7 @@ AdBooster was transformed from a partially-working, partially-honest monolith in
 
 **Verification reality:** every claim below was exercised against the isolated test database and the gateway sandbox (`ADBOOSTER_FORCE_SANDBOX=1`, placeholder keys). **No live Zernio billing-enabled key exists in this environment** — the only real key on record answers HTTP 402 (account paused) — so every gateway-mutating feature is labelled *IMPLEMENTED, AWAITING LIVE CREDENTIALS* rather than "working live". Nothing simulated was ever persisted as real.
 
-**Final automated state:** `phpunit` **293 tests / 979 assertions OK** · `smoke_gateways` **36/36** · `smoke_simulated_guards` **5/5** · `php -l` clean on every touched file.
+**Final automated state:** `phpunit` **313 tests / 1,057 assertions OK** · `smoke_gateways` **36/36** · `smoke_simulated_guards` **5/5** · repo-wide `php -l` clean (every PHP file, verified).
 
 ---
 
@@ -41,7 +41,9 @@ Implemented and exercised in sandbox: profiles (per-user), connections (organic 
 | Server-side conversion tracking (`POST /v2/tracking/events`) | **IMPLEMENTED AND TESTED** (profile-level delivery, Idempotency-Key, ms→s normalisation, hashed identifiers); live *AWAITING LIVE CREDENTIALS* |
 | Click-id + `ctwa_clid` attribution (landing URL + tag capture, Meta `fb.<time>.<id>` shaping, consent signals, visitor id) | **IMPLEMENTED AND TESTED** |
 | Ad-account routing (forwarding rules) | **IMPLEMENTED AND TESTED** (ad-accounts → destinations → forwarding-rule chain; simulated answers never persisted); live *AWAITING LIVE CREDENTIALS* |
-| Google Business Profile (locations incl. rating, Standard/Event/Offer posts with CTA + schedule, genuine reviews + async replies) | **IMPLEMENTED AND TESTED** (sandbox); live *AWAITING LIVE CREDENTIALS + GOOGLE VERIFICATION* |
+| Google Business Profile (locations incl. rating, Standard/Event/Offer posts with CTA + schedule, genuine reviews + async replies, **location performance insights + search keywords** via `GET /v2/metrics/insights`) | **IMPLEMENTED AND TESTED** (sandbox, PR #5); live *AWAITING LIVE CREDENTIALS + GOOGLE VERIFICATION* |
+| Tracking KPI dashboard (§8.4 totals/accepted/unrouted/queued/simulated/failed, value totals, events-by-name) | **IMPLEMENTED AND TESTED** (PR #6) |
+| Worker observability (heartbeat liveness, failure pile-up alerts, status probes) | **IMPLEMENTED AND TESTED** (PR #7) |
 | Post history / retry / editing / duplicate prefill | **IMPLEMENTED AND TESTED** (parallel workstream, committed `75c2df0`, `0357a0c`) |
 | Inbound Zernio webhooks (receiver, worker application, admin UI) | **IMPLEMENTED AND TESTED** (parallel workstream, committed `0724274`) |
 | Team administration (invitations, roles, suspend/reactivate/remove, resend, audit trail, platform-role escalation guard) | **IMPLEMENTED AND TESTED**; workspace *sharing* of owner resources is **PARTIALLY IMPLEMENTED** (membership + roles recorded and audited; per-surface capability enforcement hooks exist via `roleAllows()`) |
@@ -95,4 +97,4 @@ Removed/replaced with real data or true product facts:
 
 ## 10. Git state
 
-16 transformation commits on `main` (no force-push, no secrets committed): `15a657b` Meta destinations + lead forms · `d88bec6` 13-network matrix · `fb43379` tracking/events + attribution · `0bd09da` legal suite · `0357a0c`/`75c2df0` posts lifecycle · `aaa0b51` GBP + schema guard · `c5ec34a` docs · `e6977e3` fake-proof · `0724274` webhooks · `b436f23` AI text providers · `c9f9daa` team administration · `60e69d1` tool-calling AI agent · `1e59793`/`cf1be6e` agent architecture docs · `4569172` engineering report. Final crosscheck: **every PHP file in the repo lints clean; full suite 306/1021; smokes 36/36 + 5/5.** Push to origin was **not** performed from this environment (push only when authorized).
+All units land as reviewed pull requests (branch → PR → merge → branch deleted), no force-push, no secrets committed. Key commits: `15a657b` Meta destinations + lead forms · `d88bec6` 13-network matrix · `fb43379` tracking/events + attribution · `0bd09da` legal suite · `0357a0c`/`75c2df0` posts lifecycle · `aaa0b51` GBP + schema guard · `e6977e3` fake-proof · `0724274` webhooks · `b436f23` AI text providers · `c9f9daa` team administration · `60e69d1` tool-calling AI agent · PR #5 GBP location analytics · PR #6 tracking KPI dashboard + status-column fix · PR #7 worker heartbeat/alerts. Final crosscheck: **every PHP file in the repo lints clean; full suite 313/1057; smokes 36/36 + 5/5; tree clean and synced with origin.**
