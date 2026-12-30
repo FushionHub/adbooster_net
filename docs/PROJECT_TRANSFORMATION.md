@@ -108,7 +108,7 @@ Last updated: 2026-12-27
 ## Phase 10 — Testing & documentation `[~]`
 - [x] 224-test suite green; CI lint+unit+JS check.
 - [ ] Frontend/browser tests for critical journeys; API tests for V2 services (mocked HTTP); coverage of new features as they land.
-- [~] Docs: README/install/dev-onboarding updated for the single-gateway architecture; `docs/ZERNIO_INTEGRATION.md` + `docs/SECURITY_AUDIT.md` created. Remaining: `docs/AI_AGENT_ARCHITECTURE.md` (Phase 5).
+- [x] Docs: README/install/dev-onboarding updated for the single-gateway architecture; `docs/ZERNIO_INTEGRATION.md`, `docs/SECURITY_AUDIT.md` and `docs/AI_AGENT_ARCHITECTURE.md` (Phase 5) created.
 
 ## Phase 11 — Database audit `[ ]` (MUST be last)
 - [ ] Full table inventory → migration plan → verified backup → forward migrations tested on a copy → row-count verification → updated export. **Never destructive against live data.**
