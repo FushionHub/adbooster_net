@@ -59,6 +59,8 @@ if (isset($args['retry-failed'])) {
 
 if (isset($args['once'])) {
     $stats = AsyncQueue::processBatch(10, $logger);
+    AsyncQueue::heartbeat($stats);
+    AsyncQueue::maybeAlertFailurePileUp();
     $logger('Batch done. Claimed: ' . $stats['claimed'] . ' | Completed: ' . $stats['completed'] . ' | Failed/backoff: ' . $stats['failed']);
     try {
         $reminders = PostReminders::dispatch();
@@ -98,6 +100,8 @@ while (true) {
         Database::syncSessionTimezoneNow();
     }
     $stats = AsyncQueue::processBatch(10, $logger);
+    AsyncQueue::heartbeat($stats);           // liveness for the status page
+    AsyncQueue::maybeAlertFailurePileUp();   // deduped operator alert
     if ($stats['claimed'] > 0) {
         $logger('Batch: claimed=' . $stats['claimed'] . ' completed=' . $stats['completed'] . ' failed=' . $stats['failed']);
     }
