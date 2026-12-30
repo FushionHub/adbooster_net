@@ -129,8 +129,9 @@ RewriteRule ^ 404.php [L]
     # Remove server fingerprints
     Header unset X-Powered-By
     Header unset Server
-    # HSTS is only meaningful behind TLS - enable after SSL is configured:
-    # Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    # HSTS only on real TLS connections (env=HTTPS): production forces
+    # HTTPS above, while plain-HTTP localhost dev never receives it.
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
 </IfModule>
 
 <IfModule mod_php.c>

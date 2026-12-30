@@ -87,6 +87,31 @@ $cookies = [
                 </table>
             </div>
 
+            <h3>Local storage items</h3>
+            <p>Your browser&rsquo;s local storage stays on your device and is only ever read by this site, on this origin:</p>
+            <div class="table-responsive">
+                <table class="legal-table">
+                    <thead>
+                        <tr><th>Item</th><th>Category</th><th>How long</th><th>What it does</th></tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ([
+                            ['_azvid', 'Analytics', 'Until you clear browser storage', 'A first-party visitor identifier written by our conversion-tracking tag, so a backend event (e.g. a purchase your server reports) can be matched to the site visit that carried the ad click. It contains no personal data. Set only when the tracking tag runs on a page.'],
+                            ['ab-side', 'Functionality', 'Until you clear browser storage', 'Remembers whether you collapsed the dashboard sidebar, so the layout stays as you left it.'],
+                            ['ab_quick_guide_seen', 'Functionality', 'Until you clear browser storage', 'Remembers that you dismissed the dashboard quick-start guide, so it is not shown again.'],
+                        ] as [$name, $cat, $life, $what]): ?>
+                            <tr>
+                                <td><strong><code><?= e($name) ?></code></strong></td>
+                                <td><?= e($cat) ?></td>
+                                <td><?= e($life) ?></td>
+                                <td><?= e($what) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <p>Clearing site data in your browser (cookies and site data for this domain) removes all of the above; your consent choices are then asked again on your next visit.</p>
+
             <h2 id="third-parties">4. Third parties</h2>
             <p>
                 Our own site does not set advertising cookies. When you connect a third-party account (Meta, Google, TikTok) or embed their content, that platform sets its own cookies under its own policy. We do not control those, and we recommend you read their policies before connecting an account.
