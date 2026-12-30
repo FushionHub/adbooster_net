@@ -35,7 +35,13 @@ if (!$adminRow || $adminRow['status'] !== 'active') {
 // `totp_enabled` predates it) so both are accepted.
 $adminHas2FA = !empty($adminRow['two_factor_enabled']) || !empty($adminRow['totp_enabled']);
 
-if ($adminHas2FA && empty($_SESSION['admin_2fa_verified'])) {
+// Freshness window (master prompt §8): a challenge passed long ago must not
+// ride the whole session. admin_2fa_verified is a Unix timestamp (set by
+// admin/totp-verify.php + security-2fa.php); a legacy literal `1` is stale.
+$admin2faVerifiedAt = (int)($_SESSION['admin_2fa_verified'] ?? 0);
+$admin2faFresh = $admin2faVerifiedAt > 1000000000 && (time() - $admin2faVerifiedAt) <= 30 * 60;
+
+if ($adminHas2FA && !$admin2faFresh) {
     // Remember where we were headed so 2FA can return the user there.
     if (empty($_SESSION['admin_post_2fa_url'])) {
         $_SESSION['admin_post_2fa_url'] = $_SERVER['REQUEST_URI'] ?? '/admin/index.php';

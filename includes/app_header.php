@@ -6,6 +6,15 @@ if (!is_logged_in()) {
     set_flash('error', 'Please log in to access this page.');
     redirect(url('login'));
 }
+// Bounded impersonation (master prompt §8): an expired impersonation block
+// ends the impersonation immediately instead of lingering for the session.
+if (!empty($_SESSION['impersonator']) && is_array($_SESSION['impersonator'])) {
+    require_once __DIR__ . '/../modules/step_up.php';
+    if (impersonation_is_expired($_SESSION['impersonator'])) {
+        set_flash('warning', 'Your impersonation session expired. You have been returned to your admin account.');
+        redirect(url('admin/exit-impersonate'));
+    }
+}
 $_app_user = current_user();
 $_app_userId = current_user_id();
 $_appPage = $_GET['page'] ?? basename($_SERVER['SCRIPT_NAME'], '.php');

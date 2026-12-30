@@ -2,6 +2,8 @@
 require_once __DIR__ . '/../includes/admin_guard.php';
 require_once __DIR__ . '/../config/site_setting_and_config.php';
 require_once __DIR__ . '/../modules/team.php';
+require_once __DIR__ . '/../modules/audit_log.php';
+require_once __DIR__ . '/../modules/step_up.php';
 
 $pageTitle = 'User Management';
 
@@ -228,7 +230,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['impersonator'] = [
                 'id'   => (int)current_user_id(),
                 'name' => (string)($_SESSION['admin_name'] ?? 'Admin'),
+                // Bounded impersonation (master prompt §8): expires after
+                // IMPERSONATION_WINDOW_SECONDS; the pre-impersonation 2FA
+                // stamp is restored verbatim on exit (never extended).
+                'started_at'            => time(),
+                'expires_at'            => time() + IMPERSONATION_WINDOW_SECONDS,
+                'admin_2fa_verified_at' => (int)($_SESSION['admin_2fa_verified'] ?? 0),
             ];
+            audit_write('admin', (int)current_user_id(), (int)$uId, 'impersonation_started', 'user', (int)$uId, [
+                'expires_at' => time() + IMPERSONATION_WINDOW_SECONDS,
+            ]);
             auth_login($user);
             set_flash('success', "Viewing the site as {$user['full_name']}. Use the yellow banner to return to the admin panel.");
             redirect(url('dashboard'));
