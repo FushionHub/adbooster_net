@@ -105,6 +105,17 @@ $locationsError = '';
 $reviews = null;
 $reviewsSimulated = false;
 $reviewsError = '';
+$insights = null;
+$insightsSimulated = false;
+$insightsError = '';
+$keywords = null;
+$keywordsSimulated = false;
+$keywordsError = '';
+
+// Performance window: last 30 days unless the visitor picks a range
+// (GET /v2/metrics/insights; Google delivers it 2–3 days late).
+$insightsFrom = trim((string)($_GET['from'] ?? date('Y-m-d', strtotime('-30 days'))));
+$insightsTo   = trim((string)($_GET['to'] ?? date('Y-m-d')));
 
 if ($account) {
     $accountId = (string)$account['external_account_id'];
@@ -125,6 +136,25 @@ if ($account) {
         $reviews = is_array($revRes['data']['data'] ?? null) ? $revRes['data']['data'] : [];
     } else {
         $reviewsError = mb_substr(ThirdPartyGateway::describeFailure('zernio', is_array($revRes) ? $revRes : []), 0, 200);
+    }
+
+    $insRes = ThirdPartyGateway::getLocationInsights($accountId, $insightsFrom, $insightsTo);
+    if (!empty($insRes['data']['simulated'])) {
+        $insightsSimulated = true;
+    } elseif (!empty($insRes['success'])) {
+        $row = is_array($insRes['data']['data'][0] ?? null) ? $insRes['data']['data'][0] : [];
+        $insights = is_array($row['metrics'] ?? null) ? $row['metrics'] : [];
+    } else {
+        $insightsError = mb_substr(ThirdPartyGateway::describeFailure('zernio', is_array($insRes) ? $insRes : []), 0, 200);
+    }
+
+    $kwRes = ThirdPartyGateway::listLocationKeywords($accountId, $insightsFrom, $insightsTo);
+    if (!empty($kwRes['data']['simulated'])) {
+        $keywordsSimulated = true;
+    } elseif (!empty($kwRes['success'])) {
+        $keywords = is_array($kwRes['data']['data'] ?? null) ? $kwRes['data']['data'] : [];
+    } else {
+        $keywordsError = mb_substr(ThirdPartyGateway::describeFailure('zernio', is_array($kwRes) ? $kwRes : []), 0, 200);
     }
 }
 
@@ -411,6 +441,81 @@ require_once __DIR__ . '/includes/app_header.php';
                     </table>
                 </div>
             </div>
+        <?php endif; ?>
+    </div>
+
+    <!-- Performance (location-level insights; Google has no per-post analytics) -->
+    <div class="card-dark p-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-1">
+            <h2 class="h5 text-white mb-0">Performance</h2>
+            <form method="GET" class="d-flex gap-2 align-items-center">
+                <input type="date" name="from" class="form-control form-control-sm" value="<?= e($insightsFrom) ?>" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;">
+                <span class="text-white-50 small">to</span>
+                <input type="date" name="to" class="form-control form-control-sm" value="<?= e($insightsTo) ?>" style="background:#080c14;border:1px solid rgba(255,255,255,0.12);color:#fff;">
+                <button type="submit" class="btn-outline-dark btn-sm">Apply</button>
+            </form>
+        </div>
+        <p class="text-white-50 small mb-3">Location-level daily metrics from Google (last 18 months; data arrives 2–3 days late). Google deprecated per-post insights — these totals are all that exists.</p>
+
+        <?php if ($insightsSimulated || $keywordsSimulated): ?>
+            <div class="alert alert-dark border border-warning text-warning small mb-3">
+                <i class="ph ph-info me-1"></i> Sandbox answer (placeholder Zernio API key) — genuine performance data appears once live credentials are configured.
+            </div>
+        <?php elseif ($insightsError !== ''): ?>
+            <div class="alert alert-dark border border-danger text-danger small mb-3"><?= e($insightsError) ?></div>
+        <?php elseif (is_array($insights) && $insights !== []): ?>
+            <?php
+            $impressions = 0;
+            foreach (['BUSINESS_IMPRESSIONS_MOBILE_SEARCH', 'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH', 'BUSINESS_IMPRESSIONS_MOBILE_MAPS', 'BUSINESS_IMPRESSIONS_DESKTOP_MAPS'] as $ik) {
+                $impressions += (int)($insights[$ik] ?? 0);
+            }
+            $tiles = [
+                'Impressions'        => $impressions,
+                'Website clicks'     => (int)($insights['WEBSITE_CLICKS'] ?? 0),
+                'Call clicks'        => (int)($insights['CALL_CLICKS'] ?? 0),
+                'Direction requests' => (int)($insights['BUSINESS_DIRECTION_REQUESTS'] ?? 0),
+                'Conversations'      => (int)($insights['BUSINESS_CONVERSATIONS'] ?? 0),
+                'Bookings'           => (int)($insights['BUSINESS_BOOKINGS'] ?? 0),
+                'Food orders'        => (int)($insights['BUSINESS_FOOD_ORDERS'] ?? 0),
+            ];
+            ?>
+            <div class="row g-3 mb-3">
+                <?php foreach ($tiles as $label => $value): ?>
+                <div class="col-6 col-md-3 col-xl">
+                    <div class="border rounded-3 p-3 h-100">
+                        <div class="fs-4 fw-bold text-white"><?= number_format($value) ?></div>
+                        <div class="text-white-50 small"><?= e($label) ?></div>
+                    </div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        <?php else: ?>
+            <p class="text-white-50 mb-3">No insights returned for this range yet (Google reports metrics with a 2–3 day delay).</p>
+        <?php endif; ?>
+
+        <?php if (is_array($keywords) && $keywords !== []): ?>
+            <h3 class="h6 text-white mb-2">Search keywords</h3>
+            <div class="table-responsive">
+                <table class="table table-dark table-sm align-middle small mb-0">
+                    <thead><tr><th>Keyword</th><th>Month</th><th>Impressions</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($keywords as $kw): ?>
+                        <?php $kwMetrics = is_array($kw['metrics'] ?? null) ? $kw['metrics'] : []; ?>
+                        <tr>
+                            <td class="text-white"><?= e(mb_substr((string)($kw['dimension'] ?? '—'), 0, 80)) ?></td>
+                            <td class="text-white-50"><?= e((string)($kw['date'] ?? '—')) ?></td>
+                            <td class="text-white-50">
+                                <?= isset($kwMetrics['impressions']) && $kwMetrics['impressions'] !== null
+                                    ? number_format((int)$kwMetrics['impressions'])
+                                    : (isset($kwMetrics['impressions_threshold']) ? '&lt; ' . e((string)$kwMetrics['impressions_threshold']) . ' (below Google\'s reporting threshold)' : '—') ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php elseif ($keywordsError !== '' && !$keywordsSimulated): ?>
+            <p class="text-danger small mb-0"><?= e($keywordsError) ?></p>
         <?php endif; ?>
     </div>
     <?php endif; ?>
