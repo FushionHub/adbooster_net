@@ -354,7 +354,7 @@ class ServerTrackingEngine
             && !self::hasConfirmedRouting((int)$pixel['user_id'])) {
             // Honest reading: Zernio accepted the event, but no forwarding
             // rule sends it anywhere yet — never present this as delivered.
-            $status .= ' — stored by Zernio, no ad-account routing turned on yet';
+            $status .= ' [stored, no routing yet]';
         }
 
         // The legacy Meta/TikTok columns mirror the profile-wide status:
@@ -580,6 +580,70 @@ class ServerTrackingEngine
             return trim((string)$picked);
         }
         return '';
+    }
+
+    /**
+     * KPI summary over this user's events (tracking dashboard §8.4).
+     * Every figure derives from delivery_status — the worker's
+     * gateway-written truth. 'accepted' = gateway_dispatched; of those,
+     * 'unrouted' was stored by Zernio but has no forwarding rule yet and
+     * is never presented as delivered to an ad account.
+     *
+     * @return array{total:int,accepted:int,unrouted:int,simulated:int,
+     *   errors:int,queued:int,value_totals:array<string,float>,
+     *   by_name:array<string,int>,by_day:array<string,int>}
+     *   total = -1 signals "unavailable" (table missing) to the panel.
+     */
+    public static function kpiSummary(int $userId): array
+    {
+        $kpis = [
+            'total' => 0, 'accepted' => 0, 'unrouted' => 0, 'simulated' => 0,
+            'errors' => 0, 'queued' => 0, 'value_totals' => [], 'by_name' => [], 'by_day' => [],
+        ];
+        if ($userId <= 0) {
+            return $kpis;
+        }
+        try {
+            $rows = db()->fetchAll(
+                "SELECT event_name, custom_data, delivery_status, meta_capi_status, created_at
+                   FROM server_tracking_events WHERE user_id = ? ORDER BY id DESC LIMIT 2000",
+                [$userId]
+            );
+        } catch (\Throwable $e) {
+            $kpis['total'] = -1;
+            return $kpis;
+        }
+
+        foreach ((array)$rows as $row) {
+            $kpis['total']++;
+            $status = trim((string)($row['delivery_status'] ?? '')) ?: (string)($row['meta_capi_status'] ?? '');
+            if (str_starts_with($status, 'gateway_dispatched')) {
+                $kpis['accepted']++;
+                if ((str_contains($status, 'no routing yet') || str_contains($status, 'no ad-account routing'))) {
+                    $kpis['unrouted']++;
+                }
+            } elseif ($status === 'simulated') {
+                $kpis['simulated']++;
+            } elseif (str_starts_with($status, 'error')) {
+                $kpis['errors']++;
+            } elseif ($status === 'queued' || $status === 'pending' || $status === '') {
+                $kpis['queued']++;
+            }
+            $name = (string)($row['event_name'] ?? 'Event');
+            $kpis['by_name'][$name] = ($kpis['by_name'][$name] ?? 0) + 1;
+            $custom = json_decode((string)($row['custom_data'] ?? ''), true) ?: [];
+            if (isset($custom['value']) && is_numeric($custom['value'])) {
+                $currency = strtoupper(trim((string)($custom['currency'] ?? 'USD'))) ?: 'USD';
+                $kpis['value_totals'][$currency] = ($kpis['value_totals'][$currency] ?? 0.0) + (float)$custom['value'];
+            }
+            $day = substr((string)($row['created_at'] ?? ''), 0, 10);
+            if ($day !== '') {
+                $kpis['by_day'][$day] = ($kpis['by_day'][$day] ?? 0) + 1;
+            }
+        }
+        arsort($kpis['by_name']);
+        ksort($kpis['by_day']);
+        return $kpis;
     }
 
     /**

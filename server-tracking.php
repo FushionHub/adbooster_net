@@ -84,6 +84,9 @@ $activePixel = !empty($pixels) ? $pixels[0] : null;
 $events = db()->fetchAll("SELECT * FROM server_tracking_events WHERE user_id = ? ORDER BY id DESC LIMIT 15", [$userId]);
 $routingRows = ServerTrackingEngine::routingStatus($userId);
 
+// §8.4 KPI summary over this user's events (ServerTrackingEngine::kpiSummary).
+$kpis = ServerTrackingEngine::kpiSummary($userId);
+
 require_once __DIR__ . '/includes/app_header.php';
 ?>
 
@@ -107,6 +110,71 @@ require_once __DIR__ . '/includes/app_header.php';
         <i class="ph ph-plus-circle me-1"></i> Create Tracking Pixel
       </button>
     </div>
+
+    <!-- KPI summary (from delivery_status — the worker's gateway truth) -->
+    <?php if ($kpis['total'] >= 0): ?>
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-lg">
+        <div class="card border-0 bg-surface-card rounded-4 p-3 shadow-sm h-100">
+          <div class="small text-secondary text-uppercase">Total events</div>
+          <div class="h3 fw-bold mb-0"><?= e(number_format((int)$kpis['total'])) ?></div>
+        </div>
+      </div>
+      <div class="col-6 col-lg">
+        <div class="card border-0 bg-surface-card rounded-4 p-3 shadow-sm h-100">
+          <div class="small text-secondary text-uppercase">Accepted by Zernio</div>
+          <div class="h3 fw-bold mb-0 text-success"><?= e(number_format((int)$kpis['accepted'])) ?></div>
+          <div class="text-secondary small"><?= e(number_format((int)$kpis['unrouted'])) ?> stored, not yet routed</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg">
+        <div class="card border-0 bg-surface-card rounded-4 p-3 shadow-sm h-100">
+          <div class="small text-secondary text-uppercase">Queued</div>
+          <div class="h3 fw-bold mb-0 text-info"><?= e(number_format((int)$kpis['queued'])) ?></div>
+        </div>
+      </div>
+      <div class="col-6 col-lg">
+        <div class="card border-0 bg-surface-card rounded-4 p-3 shadow-sm h-100">
+          <div class="small text-secondary text-uppercase">Simulated holds</div>
+          <div class="h3 fw-bold mb-0 text-warning"><?= e(number_format((int)$kpis['simulated'])) ?></div>
+          <div class="text-secondary small">sandbox answers, never sent</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg">
+        <div class="card border-0 bg-surface-card rounded-4 p-3 shadow-sm h-100">
+          <div class="small text-secondary text-uppercase">Failed</div>
+          <div class="h3 fw-bold mb-0 text-danger"><?= e(number_format((int)$kpis['errors'])) ?></div>
+        </div>
+      </div>
+      <?php if (!empty($kpis['value_totals'])): ?>
+      <div class="col-12 col-lg">
+        <div class="card border-0 bg-surface-card rounded-4 p-3 shadow-sm h-100">
+          <div class="small text-secondary text-uppercase">Event value totals</div>
+          <?php foreach ($kpis['value_totals'] as $currency => $amount): ?>
+          <div class="fw-bold"><?= e($currency) ?> <?= e(number_format((float)$amount, 2)) ?></div>
+          <?php endforeach; ?>
+          <div class="text-secondary small">summed from event values</div>
+        </div>
+      </div>
+      <?php endif; ?>
+    </div>
+
+    <?php if (!empty($kpis['by_name'])): ?>
+    <div class="card border-0 bg-surface-card rounded-4 p-4 shadow-sm mb-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <h6 class="fw-bold mb-0 text-white d-flex align-items-center gap-2">
+          <i class="ph ph-chart-bar text-primary"></i> Events by name
+        </h6>
+        <span class="badge bg-dark border border-secondary border-opacity-25 text-secondary">Last 14 days volume in the feed below</span>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <?php foreach (array_slice($kpis['by_name'], 0, 8, true) as $eventName => $count): ?>
+        <span class="badge bg-primary-subtle text-primary fw-bold"><?= e($eventName) ?> · <?= e(number_format((int)$count)) ?></span>
+        <?php endforeach; ?>
+      </div>
+    </div>
+    <?php endif; ?>
+    <?php endif; ?>
 
     <!-- Active Pixel Info & Script Snippet -->
     <?php if ($activePixel): ?>
@@ -255,7 +323,7 @@ require_once __DIR__ . '/includes/app_header.php';
                 if (str_starts_with($s, 'gateway_dispatched')) {
                     $title = $s;
                     $label = '✓ Accepted';
-                    if (str_contains($s, 'no ad-account routing')) {
+                    if ((str_contains($s, 'no routing yet') || str_contains($s, 'no ad-account routing'))) {
                         $label = '✓ Stored · unrouted';
                     }
                     return '<span class="badge bg-success-subtle text-success" title="' . e($title) . '">' . $label . '</span>';

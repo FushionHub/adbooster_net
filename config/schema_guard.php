@@ -564,6 +564,26 @@ class SchemaGuard
                 }
             }
 
+            // Widen the legacy per-platform status columns on
+            // server_tracking_events: gateway-derived statuses ("gateway_
+            // dispatched (202) [stored, no routing yet]", "error (HTTP 500):
+            // …") exceed the original VARCHAR(50) and silently truncated
+            // writes. One-time MODIFY, re-run is a no-op.
+            if (self::tableExists($pdo, 'server_tracking_events')) {
+                foreach (['meta_capi_status', 'tiktok_events_status'] as $statusCol) {
+                    $typeRow = $pdo->query(
+                        "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+                          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'server_tracking_events'
+                            AND COLUMN_NAME = " . $pdo->quote($statusCol)
+                    )->fetch(\PDO::FETCH_ASSOC);
+                    $colType = is_array($typeRow) ? (string)($typeRow['COLUMN_TYPE'] ?? '') : '';
+                    if (preg_match('/^varchar\((\d+)\)$/i', $colType, $mm) && (int)$mm[1] < 160) {
+                        $pdo->exec("ALTER TABLE `server_tracking_events` MODIFY `{$statusCol}` VARCHAR(160) NULL");
+                        error_log("SchemaGuard: widened server_tracking_events.{$statusCol} to VARCHAR(160)");
+                    }
+                }
+            }
+
             // Backfills (only after the columns exist).
             foreach (self::BACKFILL as $table => $columns) {
                 foreach ($columns as $column => $expression) {
