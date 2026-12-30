@@ -506,8 +506,8 @@ app.listen(3000);
                                             <i class="ph-bold ph-megaphone font-size-16"></i>
                                         </div>
                                         <div>
-                                            <div class="text-white fw-bold font-size-13">Zernio Ads Engine (Meta · TikTok · Google · LinkedIn · Pinterest · Reddit)</div>
-                                            <div class="text-white-50 font-size-11">All paid advertising · single Zernio API (zernio.com/api/v1)</div>
+                                            <div class="text-white fw-bold font-size-13">Zernio Ads Engine (13 networks)</div>
+                                            <div class="text-white-50 font-size-11">All paid advertising · single Zernio API (api.zernio.com/v2)</div>
                                         </div>
                                     </div>
                                 </td>

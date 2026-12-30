@@ -68,7 +68,7 @@ Last updated: 2026-12-27
 - [x] **Zernio V2 unified service layer** — `makeV2Request()`/`awaitV2Job()`/`simulateV2Response()` on the official SDK (`Zernio\\V2\\ZernioV2Client`), organic contracts verified against the 994-path OpenAPI V2 spec (commit `1fa4ea4`).
 - [x] Migrate every V1 call to V2 — **V1-exception list: none** (grep-verified; all runtime traffic is V2). Documented in `docs/ZERNIO_INTEGRATION.md` §3.
 - [x] Remove Bundle.social completely (59 files) — organic publishing moved to Zernio V2 `/v2/posts`; customer data preserved (`connected_accounts` legacy rows kept as history + expired, `bundle_post_id` → `gateway_post_id` rename data-preserving) (commit `b134180`).
-- [ ] Structured logging + health endpoints (status page probes exist; add queue-worker/cron liveness).
+- [x] Structured logging + health endpoints — status probes (queue worker heartbeat, cron freshness, dead-letter visibility) + failure pile-up alerts (PRs #7; heartbeat written every batch pass).
 - [ ] Security: secrets scan of git history, HTTP security headers audit, dependency audit in CI.
 
 ## Phase 4 — Zernio product functionality `[~]`
@@ -92,22 +92,22 @@ Last updated: 2026-12-27
 - [ ] Design system (reference-led: Linear/Stripe/Vercel-grade; use `ui-ux-pro-max` design-system generation + `frontend-ui-engineering` + `web-design-guidelines` review).
 - [ ] Pages: landing, auth, dashboards (user/admin/superadmin), post composer, campaigns, analytics, billing, AI agent UI, settings, developer console, status, legal — all wired to real backend data, real loading/empty/error states.
 
-## Phase 7 — Super Admin & business management `[ ]`
-- [ ] Centralized role/permission enforcement (backend), owner-only operations, self-promotion lockout, audit trail.
+## Phase 7 — Super Admin & business management `[~]`
+- [x] Centralized role/permission enforcement — platform roles super-admin-only with self-lockout (`TeamManager::assertPlatformRoleChange`), workspace role capability map (`TeamManager::roleAllows`), owner-only roster administration, both audit trails (`team_audit_log`, `admin_audit_log`) + `admin/audit-log.php` (commit `c9f9daa`). Remaining: per-surface workspace-role checks on owner resources.
 - [ ] Announcements system end-to-end (targeting, scheduling, history).
 
 ## Phase 8 — Cron, queues & reliability `[~]`
 - [x] Terminal-failure classification (`AsyncQueue::isPermanentFailure`), retry semantics honest.
-- [ ] Job locking/duplicate prevention audit, dead-letter handling, worker health monitoring, failure alerts.
+- [x] Job locking/duplicate prevention (subject-key dedupe), dead-letter handling (terminal-failure classification + `--retry-failed`), worker health monitoring (heartbeat), failure alerts (hourly-deduped pile-up notifications) — PR #7 + QueueHeartbeatTest.
 
 ## Phase 9 — Legal & analytics `[~]`
 - [x] GTM `GTM-NZDVJ9PK` consent-aware loader + banner in all layouts (commit 13cdc12).
-- [ ] Legal pages: create missing policies, document redesign (TOC, hierarchy, print-friendly), jurisdiction-specific text flagged for counsel review.
+- [~] Legal pages: suite created + redesigned with TOC/hierarchy/print/effective dates (commit `0bd09da`); jurisdiction-specific text **requires qualified legal review** before production.
 - [ ] Cookie inventory + consent records UI completion.
 
 ## Phase 10 — Testing & documentation `[~]`
-- [x] 224-test suite green; CI lint+unit+JS check.
-- [ ] Frontend/browser tests for critical journeys; API tests for V2 services (mocked HTTP); coverage of new features as they land.
+- [x] 313-test suite green (1,057 assertions) + gateway smokes 36/36 & 5/5; repo-wide `php -l` clean.
+- [~] Frontend/browser tests for critical journeys (not yet run — no web stack in this environment); API tests for V2 services cover the gateway contract offline (sandbox envelope + refusal paths).
 - [x] Docs: README/install/dev-onboarding updated for the single-gateway architecture; `docs/ZERNIO_INTEGRATION.md`, `docs/SECURITY_AUDIT.md` and `docs/AI_AGENT_ARCHITECTURE.md` (Phase 5) created.
 
 ## Phase 11 — Database audit `[ ]` (MUST be last)
