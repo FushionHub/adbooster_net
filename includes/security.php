@@ -654,6 +654,7 @@ if (!function_exists('adsbooster_security_headers')) {
             'X-Frame-Options'        => 'SAMEORIGIN',
             'Referrer-Policy'        => 'strict-origin-when-cross-origin',
             'Permissions-Policy'    => 'camera=(), microphone=(), geolocation=(), payment=()',
+            'X-Permitted-Cross-Domain-Policies' => 'none',
             'Content-Security-Policy' => "frame-ancestors 'self'",
         ];
         if ($https) {
