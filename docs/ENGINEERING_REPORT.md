@@ -48,6 +48,7 @@ Implemented and exercised in sandbox: profiles (per-user), connections (organic 
 | Legal pages (ToS, Privacy, Cookies, Refund, AUP, DPA — TOC, effective dates, print) | **IMPLEMENTED** (committed `0bd09da`); **content requires qualified legal review** |
 | Fake-proof removal | **IMPLEMENTED AND TESTED** (§5 below) |
 | AI (Groq/NVIDIA text-only + Gemini text provider) | **IMPLEMENTED AND TESTED** (committed `b436f23`); image/video generation stays removed by design |
+| **Tool-calling AI agent** (Groq + Gemini loops, 11 tenant-scoped tools, executor-enforced money rules — no launch tool, budget decreases only, per-user autonomy policy, full run/tool audit) | **IMPLEMENTED AND TESTED** (`60e69d1`, `tests/Integration/AgentToolsTest.php`); live model round-trips AWAITING LIVE CREDENTIALS |
 | Billing (Paystack/Flutterwave, credits, invoices, referrals) | Preserved; credit top-ups now audited; no pricing/policy changes |
 | Live end-to-end verification against api.zernio.com | **BLOCKED BY EXTERNAL DEPENDENCY** — no billing-enabled Zernio key (existing key returns 402 Account Paused) |
 
@@ -94,4 +95,4 @@ Removed/replaced with real data or true product facts:
 
 ## 10. Git state
 
-12 transformation commits on `main` (no force-push, no secrets committed): `15a657b` Meta destinations + lead forms · `d88bec6` 13-network matrix · `fb43379` tracking/events + attribution · `0bd09da` legal suite · `0357a0c`/`75c2df0` posts lifecycle · `aaa0b51` GBP + schema guard · `c5ec34a` docs · `e6977e3` fake-proof · `0724274` webhooks · `b436f23` AI text providers · `c9f9daa` team administration. Push to origin was **not** performed from this environment (push only when authorized).
+16 transformation commits on `main` (no force-push, no secrets committed): `15a657b` Meta destinations + lead forms · `d88bec6` 13-network matrix · `fb43379` tracking/events + attribution · `0bd09da` legal suite · `0357a0c`/`75c2df0` posts lifecycle · `aaa0b51` GBP + schema guard · `c5ec34a` docs · `e6977e3` fake-proof · `0724274` webhooks · `b436f23` AI text providers · `c9f9daa` team administration · `60e69d1` tool-calling AI agent · `1e59793`/`cf1be6e` agent architecture docs · `4569172` engineering report. Final crosscheck: **every PHP file in the repo lints clean; full suite 306/1021; smokes 36/36 + 5/5.** Push to origin was **not** performed from this environment (push only when authorized).
