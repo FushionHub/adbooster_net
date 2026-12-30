@@ -1856,6 +1856,95 @@ class AsyncQueue
         }
     }
 
+    /**
+     * Worker heartbeat — the liveness signal the status page and admin
+     * surface read. Written on every processBatch pass (even an idle one),
+     * so a stale heartbeat means the worker is NOT running and scheduled
+     * publishing is silently down (the exact failure that hides behind a
+     * green status page).
+     */
+    public static function heartbeat(array $stats): void
+    {
+        try {
+            $payload = json_encode([
+                'ts'        => time(),
+                'iso'       => date('c'),
+                'claimed'   => (int)($stats['claimed'] ?? 0),
+                'completed' => (int)($stats['completed'] ?? 0),
+                'failed'    => (int)($stats['failed'] ?? 0),
+            ]);
+            db()->query(
+                "INSERT INTO site_settings (setting_key, setting_value) VALUES ('queue_worker_heartbeat', ?)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                [$payload]
+            );
+        } catch (\Throwable $e) {
+            error_log('AsyncQueue heartbeat failed: ' . $e->getMessage());
+        }
+    }
+
+    /** Parse the stored heartbeat; null when never written. */
+    public static function lastHeartbeat(): ?array
+    {
+        try {
+            $row = db()->fetchOne("SELECT setting_value FROM site_settings WHERE setting_key = 'queue_worker_heartbeat'");
+            $data = json_decode((string)($row['setting_value'] ?? ''), true);
+            return is_array($data) ? $data : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * Operator alert for a dead-letter pile-up: when terminal failures in
+     * the last 24 h cross the threshold, notify every admin ONCE per hour
+     * (deduped through site_settings — a hundred failed jobs must not mean
+     * a hundred emails).
+     */
+    public static function maybeAlertFailurePileUp(): void
+    {
+        try {
+            $sentAt = (string)(db()->fetchOne(
+                "SELECT setting_value FROM site_settings WHERE setting_key = 'job_failure_alert_sent_at'"
+            )['setting_value'] ?? '');
+            if ($sentAt !== '' && (time() - (int)strtotime($sentAt)) < 3600) {
+                return; // one alert per hour
+            }
+            $stats = db()->fetchOne(
+                "SELECT COUNT(*) AS failed_24h, COUNT(DISTINCT job_type) AS types
+                   FROM async_job_queue
+                  WHERE status = 'failed' AND processed_at >= (NOW() - INTERVAL 24 HOUR)"
+            );
+            $failed24h = (int)($stats['failed_24h'] ?? 0);
+            if ($failed24h < 25) {
+                return;
+            }
+            $admins = db()->fetchAll("SELECT id FROM users WHERE role IN ('superadmin','admin')");
+            foreach ($admins as $admin) {
+                try {
+                    db()->insert('notifications', [
+                        'user_id'    => (int)$admin['id'],
+                        'title'      => 'Background job failure pile-up',
+                        'body'       => "{$failed24h} background jobs terminal-failed in the last 24 hours across {$stats['types']} job type(s). Inspect the failed jobs (Worker → retry-failed) and check the gateway status.",
+                        'type'       => 'system',
+                        'is_read'    => 0,
+                        'created_at' => date('Y-m-d H:i:s'),
+                    ]);
+                } catch (\Throwable $e) {
+                    error_log('failure pile-up notification failed: ' . $e->getMessage());
+                }
+            }
+            db()->query(
+                "INSERT INTO site_settings (setting_key, setting_value) VALUES ('job_failure_alert_sent_at', ?)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                [date('Y-m-d H:i:s')]
+            );
+            error_log("AsyncQueue: failure pile-up alert sent ({$failed24h} terminal failures in 24h).");
+        } catch (\Throwable $e) {
+            error_log('AsyncQueue failure alert check failed: ' . $e->getMessage());
+        }
+    }
+
     /** Requeue jobs stuck in 'processing' from a crashed worker. */
     private static function reclaimStaleProcessing(callable $log): void
     {

@@ -272,6 +272,92 @@ $checks[] = probe('webhooks', 'Webhooks engine', 'Platform', function () {
     }
 });
 
+// 9. Queue worker liveness — the worker writes a heartbeat on EVERY batch
+// pass (even an idle one), so a stale heartbeat means scheduled publishing
+// and ad dispatch are silently down. Fresh = under 6 minutes (the daemon
+// cycles every ~2 s; the Task-Scheduler batch runs every minute).
+$checks[] = probe('queue_worker', 'Queue worker', 'Background', function () {
+    try {
+        $hb = db()->fetchOne(
+            "SELECT setting_value FROM site_settings WHERE setting_key = 'queue_worker_heartbeat'"
+        );
+        $data = json_decode((string)($hb['setting_value'] ?? ''), true);
+        if (!is_array($data) || empty($data['ts'])) {
+            return [false, 'worker has never run — scheduled publishing is DOWN'];
+        }
+        $age = time() - (int)$data['ts'];
+        $summary = 'last batch ' . (int)($data['claimed'] ?? 0) . ' claimed / '
+            . (int)($data['completed'] ?? 0) . ' completed · seen ' . ($age < 90 ? 'just now' : floor($age / 60) . ' min ago');
+        if ($age > 3600) {
+            return [false, 'worker stalled for ' . floor($age / 3600) . 'h — ' . $summary];
+        }
+        if ($age > 300) {
+            return [false, 'worker heartbeat stale (' . floor($age / 60) . ' min) — cron may not be scheduled'];
+        }
+        return [true, $summary];
+    } catch (\Throwable $e) {
+        error_log('status probe queue_worker: ' . $e->getMessage());
+        return [false, 'heartbeat table unreachable (details in server log)'];
+    }
+});
+
+// 10. Cron freshness — the runners log to cron_run_logs; a stale runner
+// means the crontab entry is missing or dying.
+$checks[] = probe('cron_jobs', 'Cron jobs', 'Background', function () {
+    try {
+        $rows = db()->fetchAll(
+            "SELECT job_name, MAX(last_run) AS last_run FROM cron_run_logs GROUP BY job_name"
+        );
+        if ($rows === []) {
+            return [false, 'no cron runs recorded yet — schedule the workers'];
+        }
+        $now = time();
+        $stale = [];
+        $lines = [];
+        foreach ($rows as $row) {
+            $age = $now - (int)strtotime((string)$row['last_run']);
+            $label = (string)$row['job_name'];
+            $lines[] = $label . ' ' . ($age < 120 ? 'just now' : floor($age / 60) . 'm ago');
+            // queue worker runs every minute; other jobs every 5-60 min.
+            $budget = str_contains($label, 'worker') || str_contains($label, 'publish') ? 600 : 3700;
+            if ($age > $budget) {
+                $stale[] = $label;
+            }
+        }
+        if ($stale !== []) {
+            return [false, 'stale: ' . implode(', ', $stale) . ' · ' . implode(' · ', $lines)];
+        }
+        return [true, implode(' · ', array_slice($lines, 0, 3)) . (count($lines) > 3 ? ' · +' . (count($lines) - 3) : '')];
+    } catch (\Throwable $e) {
+        error_log('status probe cron: ' . $e->getMessage());
+        return [false, 'cron log unreachable (details in server log)'];
+    }
+});
+
+// 11. Dead-letter visibility — terminal failures the retry loop gave up on.
+// Green at zero; any pile is shown honestly (never hidden behind a green banner).
+$checks[] = probe('failed_jobs', 'Failed background jobs (24h)', 'Background', function () {
+    try {
+        $row = db()->fetchOne(
+            "SELECT COUNT(*) AS failed_24h,
+                    SUM(processed_at >= (NOW() - INTERVAL 1 HOUR)) AS failed_1h
+               FROM async_job_queue
+              WHERE status = 'failed' AND processed_at >= (NOW() - INTERVAL 24 HOUR)"
+        );
+        $failed24h = (int)($row['failed_24h'] ?? 0);
+        $failed1h  = (int)($row['failed_1h'] ?? 0);
+        if ($failed24h === 0) {
+            return [true, 'no terminal failures in the last 24 hours'];
+        }
+        $note = "{$failed24h} terminal failure(s) in 24h ({$failed1h} in the last hour) — visible in the admin queue, retryable with --retry-failed";
+        // A fresh pile is a real incident; an old one is history.
+        return [$failed1h <= 5, $note];
+    } catch (\Throwable $e) {
+        error_log('status probe failed_jobs: ' . $e->getMessage());
+        return [false, 'queue table unreachable (details in server log)'];
+    }
+});
+
 // ── 30-day uptime from the real log ──────────────────────────────
 $uptime = [];
 try {
