@@ -8,6 +8,19 @@ on:
 jobs:
   phpunit:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: adsbooster
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v4
 
@@ -30,8 +43,29 @@ jobs:
           echo "syntax failures: $FAILS"
           [ "$FAILS" -eq 0 ]
 
-      - name: Run PHPUnit (unit suite — no DB required)
-        run: vendor/bin/phpunit --testsuite Unit
+      # The suite needs a database: several "unit" tests exercise real
+      # tables (team, tracking, queue). Claiming otherwise made this job
+      # fail 21 errors on every run while the integration job passed.
+      - name: Import schema into service MySQL
+        run: mysql -h127.0.0.1 -P3306 -uroot -proot --force adsbooster < database/adsbooster_complete.sql
+
+      - name: Clone adsbooster_test
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: "3306"
+          DB_USER: root
+          DB_PASS: root
+          DB_SOURCE_NAME: adsbooster
+          DB_NAME: adsbooster_test
+        run: php tests/make-test-db.php
+
+      - name: Run PHPUnit (full suite)
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: "3306"
+          DB_USER: root
+          DB_PASS: root
+        run: vendor/bin/phpunit
 
       - name: Node syntax check for served JS
         run: |
@@ -74,8 +108,13 @@ jobs:
             "xox[baprs]-[A-Za-z0-9-]{10,}"
             "-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"
           )
-          for p in "${PATTERNS[@"}"; do
-            if git grep -nIE "$p" -- . ':(exclude)docs/SECURITY_AUDIT.md' ':(exclude)find-errors.txt' 2>/dev/null | head -5; then
+          for p in "${PATTERNS[@]}"; do
+            # NOTE: capture-then-test - piping git grep into head makes the
+            # pipeline exit status always 0, so every pattern "matched"
+            # and this job failed on every run (fixed 2026-12-30).
+            MATCHES=$(git grep -nIE "$p" -- . ':(exclude)docs/SECURITY_AUDIT.md' ':(exclude)find-errors.txt' 2>/dev/null | head -5 || true)
+            if [ -n "$MATCHES" ]; then
+              echo "$MATCHES"
               echo "::error::secret pattern matched: $p"
               FAILS=$((FAILS+1))
             fi
@@ -98,54 +137,3 @@ jobs:
             echo "::error::composer reported security advisories"
             exit 1
           fi
-
-  integration:
-    runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: adsbooster
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up PHP 8.3
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          extensions: curl, pdo_mysql, mbstring, json
-          coverage: none
-
-      - name: Install dependencies
-        run: composer install --prefer-dist --no-interaction --no-progress
-
-      - name: Import schema into service MySQL
-        # --force: the master dump has one known non-fatal bad INSERT row;
-        # schema creation and all other seeds must still apply.
-        run: mysql -h127.0.0.1 -P3306 -uroot -proot --force adsbooster < database/adsbooster_complete.sql
-
-      - name: Clone adsbooster_test
-        env:
-          DB_HOST: 127.0.0.1
-          DB_PORT: "3306"
-          DB_USER: root
-          DB_PASS: root
-          DB_SOURCE_NAME: adsbooster
-          DB_NAME: adsbooster_test
-        run: php tests/make-test-db.php
-
-      - name: Run PHPUnit (full suite — Unit + Integration)
-        env:
-          DB_HOST: 127.0.0.1
-          DB_PORT: "3306"
-          DB_USER: root
-          DB_PASS: root
-        run: vendor/bin/phpunit
