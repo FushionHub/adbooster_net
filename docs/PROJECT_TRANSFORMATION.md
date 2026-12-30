@@ -107,7 +107,7 @@ Last updated: 2026-12-27
 
 ## Phase 10 — Testing & documentation `[~]`
 - [x] 313-test suite green (1,057 assertions) + gateway smokes 36/36 & 5/5; repo-wide `php -l` clean.
-- [~] Frontend/browser tests for critical journeys (not yet run — no web stack in this environment); API tests for V2 services cover the gateway contract offline (sandbox envelope + refusal paths).
+- [~] Frontend/browser tests for critical journeys — `database/smoke_http.php` boots the app on PHP's built-in server against the test DB and drives real HTTP journeys (public render 200s, guest 302s, CSRF login, authed dashboard/team/tracking): 20/20 proven. True browser automation (JS execution) remains open — no browser stack in this environment. API tests for V2 services cover the gateway contract offline (sandbox envelope + refusal paths); live read-plane verified 2026-12-30 (PRs #10/#11).
 - [x] Docs: README/install/dev-onboarding updated for the single-gateway architecture; `docs/ZERNIO_INTEGRATION.md`, `docs/SECURITY_AUDIT.md` and `docs/AI_AGENT_ARCHITECTURE.md` (Phase 5) created.
 
 ## Phase 11 — Database audit `[ ]` (MUST be last)
