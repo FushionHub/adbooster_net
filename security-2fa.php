@@ -4,6 +4,7 @@ require_once __DIR__ . '/config/site_setting_and_config.php';
 require_once __DIR__ . '/includes/auth_guard.php';
 require_once __DIR__ . '/modules/two_factor.php';
 require_once __DIR__ . '/modules/email_service.php';
+require_once __DIR__ . '/modules/step_up.php';
 
 $userId   = current_user_id();
 $userData = current_user();
@@ -99,8 +100,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && csrf_verify()) {
         $success = "A 6-digit confirmation code has been emailed to {$userData['email']}. Check your inbox and enter it below.";
     }
 
-    // Action: Disable 2FA
+    // Action: Disable 2FA — password alone is not enough (master prompt
+    // §8 step-up): a fresh second-factor proof is required first. When
+    // stale, require_step_up() redirects to step-up.php and returns here;
+    // the user then re-submits this form (password still required below).
     elseif ($action === 'disable_2fa') {
+        require_step_up('disable_2fa');
         $password = $_POST['password'] ?? '';
         if (!password_verify($password, $userData['password'] ?? '')) {
             $errors[] = 'Incorrect account password. 2FA cannot be disabled without valid credentials.';
