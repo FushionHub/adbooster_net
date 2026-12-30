@@ -238,7 +238,7 @@ require_once __DIR__ . '/includes/header.php';
                 <!-- Search Input -->
                 <div class="faq-search-wrapper mb-4">
                     <i class="ph-bold ph-magnifying-glass faq-search-icon"></i>
-                    <input type="text" id="faqSearchInput" class="form-control faq-search-input" placeholder="Search questions or keywords (e.g. 2FA, TikTok, ROAS, Wallet, UGC)..." autocomplete="off">
+                    <input type="text" id="faqSearchInput" class="form-control faq-search-input" placeholder="Search questions or keywords (e.g. 2FA, TikTok, ROAS, Wallet, Meta)..." autocomplete="off">
                 </div>
 
                 <!-- Category Filters -->

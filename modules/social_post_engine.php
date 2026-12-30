@@ -32,8 +32,8 @@ class SocialPostEngine
     /** @var array Valid post statuses */
     public const VALID_STATUSES = ['scheduled', 'published', 'failed', 'cancelled'];
 
-    /** @var array Valid media types */
-    public const VALID_MEDIA_TYPES = ['image', 'ugc_image', 'ugc_video', 'reel', 'text', 'text_only'];
+    /** @var array Valid media types (AI UGC generation removed 2026-12 — media is attached by direct upload; legacy ugc_* values verified absent from scheduled_posts) */
+    public const VALID_MEDIA_TYPES = ['image', 'reel', 'text', 'text_only'];
 
     /**
      * Resolve account ID for a given user and platform from connected_accounts

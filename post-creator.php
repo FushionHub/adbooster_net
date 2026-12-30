@@ -66,7 +66,7 @@ if ($duplicateId > 0 && $prefilledCaption === '' && $prefilledMedia === '') {
         $prefilledCaption = trim((string)($src['caption'] ?? ''));
         $prefilledMedia = trim((string)($src['media_url'] ?? ''));
         $prefilledMediaType = match ((string)($src['media_type'] ?? '')) {
-            'ugc_video', 'reel' => 'video',
+            'reel' => 'video',
             'text', 'text_only' => 'text',
             default => 'image',
         };

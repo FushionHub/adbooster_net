@@ -21,7 +21,7 @@ if (!$post) {
 $dbToSpec = static function (?string $db): string {
     return match ($db) {
         'image' => 'image',
-        'ugc_video', 'reel' => 'video',
+        'reel' => 'video',
         'text_only' => 'text',
         'document', 'pdf' => 'document',
         default => 'text',
@@ -31,7 +31,7 @@ $dbToSpec = static function (?string $db): string {
 $specToDb = static function (string $spec): string {
     return match ($spec) {
         'image' => 'image',
-        'video' => 'ugc_video',
+        'video' => 'video',
         'carousel' => 'reel',
         'document' => 'document',
         default => 'text_only',
