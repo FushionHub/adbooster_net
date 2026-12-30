@@ -36,7 +36,7 @@
 ## Core Domains
 - Identity/security: users, sessions, remember-me, Google OAuth, TOTP/email 2FA, privacy exports.
 - Advertising: campaigns, audience segments, A/B variants, metrics, policy scans, media-buyer rules.
-- AI studios: Groq/NVIDIA NIM TEXT ONLY (copywriting, growth consultant, audits). The UGC image/video generation engines are DELETED (`modules/gemini_engine.php`, `modules/ai_video_engine.php` removed 2026-12; `AIEngine::generateUGCImage/Video`, `generateImage/Video`, `callImageAPI` removed; Gemini constants and the `gemini` provider removed from apikeys/resolveKey/getProviderStatus). Media is attached by direct upload. Do not reintroduce image/video generation.
+- AI studios: Groq + Gemini + NVIDIA NIM TEXT ONLY (copywriting, growth consultant, audits; Gemini is a text provider via `AIEngine::geminiText()`, key `GEMINI_API_KEY`/`gemini_api_key`). The UGC image/video generation engines are DELETED (`modules/gemini_engine.php`, `modules/ai_video_engine.php` removed 2026-12; `AIEngine::generateUGCImage/Video`, `generateImage/Video`, `callImageAPI` removed). Media is attached by direct upload. Do not reintroduce image/video generation.
 - Social: account connections, live publishing, scheduled queue, calendar, CAPI/TikTok events.
 - Commerce: plans, ad/AI credits, Paystack/Flutterwave, transactions, invoices, referrals/payouts.
 - Marketplace/community: listings, jobs, bounties/escrow, agencies/approvals, reviews, chat/deals, dating.

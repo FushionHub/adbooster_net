@@ -5,7 +5,8 @@
  *
  * Single source of truth for ALL live integration credentials:
  * the Zernio gateway (organic + paid), Google (sign-in identity),
- * AI models (Groq / NVIDIA NIM), payments, email/SMTP, scraper.
+ * AI models (Groq / Gemini / NVIDIA NIM, text only), payments,
+ * email/SMTP, scraper.
  *
  * Priority order for every key (see api_key() below):
  *   1. PHP constant defined here (deploy-time override)
@@ -24,7 +25,7 @@
 // REMOVED: BUNDLE_SOCIAL_API_KEY / BUNDLE_SOCIAL_BASE_URL — Bundle.social
 // is no longer a provider (organic publishing runs on Zernio V2).
 defined('ZERNIO_API_KEY')         or define('ZERNIO_API_KEY', '');
-defined('ZERNIO_BASE_URL')        or define('ZERNIO_BASE_URL', 'https://zernio.com/api');
+defined('ZERNIO_BASE_URL')        or define('ZERNIO_BASE_URL', 'https://api.zernio.com/v2');
 
 // ── Local development key overrides ──
 // `config/keys.local.php` is never web-served (see .htaccess) and is
@@ -66,14 +67,14 @@ defined('GOOGLE_CLIENT_SECRET') or define('GOOGLE_CLIENT_SECRET', '');
 //   2. `config/keys.local.php` (development only — blocked by .htaccess + .gitignore)
 //   3. `site_settings` rows, editable from Admin → Settings
 defined('GROQ_API_KEY')       or define('GROQ_API_KEY', '');
+defined('GEMINI_API_KEY')     or define('GEMINI_API_KEY', '');
 defined('NVIDIA_API_KEY')     or define('NVIDIA_API_KEY', '');
 defined('NVIDIA_BASE_URL')    or define('NVIDIA_BASE_URL', 'https://integrate.api.nvidia.com/v1');
 
-// ── AI Video renderers (optional — the built-in Storyboard Studio needs none) ──
-defined('REPLICATE_API_TOKEN') or define('REPLICATE_API_TOKEN', '');
-defined('FAL_KEY')             or define('FAL_KEY', '');
-defined('RUNWAY_API_KEY')      or define('RUNWAY_API_KEY', '');
-// Luma removed — replaced by the FREE keyless Pollinations render route (no constant needed).
+// REMOVED: AI image/video renderer keys (REPLICATE_API_TOKEN, FAL_KEY,
+// RUNWAY_API_KEY). The UGC image/video engines were deleted (2026-12);
+// media is attached by direct upload. No consumer remains — do not
+// reintroduce image/video generation keys.
 
 // ── Scraper ──
 defined('FIRECRAWL_API_KEY') or define('FIRECRAWL_API_KEY', '');
@@ -164,6 +165,7 @@ if (!function_exists('integration_status')) {
             'google_ads'      => ['configured' => $zernioLive, 'label' => 'Google Ads (via Zernio)'],
             'pinterest_ads'   => ['configured' => $zernioLive, 'label' => 'Pinterest Ads (via Zernio)'],
             'groq'            => ['configured' => $live('GROQ_API_KEY', 'groq_api_key'),          'label' => 'Groq (AI text)'],
+            'gemini'          => ['configured' => $live('GEMINI_API_KEY', 'gemini_api_key'),      'label' => 'Gemini (AI text)'],
             'nvidia'          => ['configured' => $live('NVIDIA_API_KEY', 'nvidia_api_key'),      'label' => 'NVIDIA NIM (AI fallback)'],
             'paystack'        => ['configured' => $live('PAYSTACK_SECRET_KEY', 'paystack_secret_key'), 'label' => 'Paystack'],
             'flutterwave'     => ['configured' => $live('FLUTTERWAVE_SECRET_KEY', 'flutterwave_secret_key'), 'label' => 'Flutterwave'],
