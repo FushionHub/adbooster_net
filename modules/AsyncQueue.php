@@ -43,6 +43,7 @@ class AsyncQueue
         'zernio_webhook_event',  // inbound Zernio webhook event application (state truth sync)
         'zernio_comment_private_reply', // comment-to-DM via POST /v2/comments/{id}/private-replies
         'zernio_inbox_reply',     // DM send via POST /v2/messages (inbox UI replies)
+        'zernio_boost_post',      // boost an existing post via POST /v2/ad-accounts/{id}/boosts
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -555,6 +556,9 @@ class AsyncQueue
                 return;
             case 'zernio_inbox_reply':
                 self::handleZernioInboxReply($payload, $log);
+                return;
+            case 'zernio_boost_post':
+                self::handleZernioBoostPost($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -1912,6 +1916,67 @@ class AsyncQueue
             'conversation_id' => $conversationId,
         ]);
         $log("[Worker] Inbox reply sent in conversation {$conversationId}.");
+    }
+
+    /**
+     * zernio_boost_post → POST /v2/ad-accounts/{id}/boosts (worker-only).
+     * Ownership is re-verified here: the scheduled_posts row AND the ad
+     * account must both belong to the queue row's owner. Amounts are in
+     * the ad account's currency (Zernio/Meta semantics) — the payload's
+     * amount is passed through untouched, never converted by guessing.
+     */
+    private static function handleZernioBoostPost(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/audit_log.php';
+        $userId = (int)($payload['user_id'] ?? 0);
+        $postId = (int)($payload['post_id'] ?? 0);
+        $adAccountId = trim((string)($payload['ad_account_id'] ?? ''));
+        $amount = (float)($payload['budget_amount'] ?? 0);
+        $budgetType = trim((string)($payload['budget_type'] ?? 'daily'));
+        $goal = trim((string)($payload['goal'] ?? ''));
+        if ($postId <= 0 || $adAccountId === '' || $amount <= 0 || !in_array($budgetType, ['daily', 'lifetime'], true) || $goal === '') {
+            throw new \RuntimeException('zernio_boost_post payload missing post/account/budget/goal.');
+        }
+        $post = db()->fetchOne('SELECT id, user_id, gateway_post_id, status FROM scheduled_posts WHERE id = ?', [$postId]);
+        if (!$post || (int)$post['user_id'] !== $userId) {
+            throw new \RuntimeException("Post {$postId} does not belong to user {$userId} — refused (permanent).");
+        }
+        if (trim((string)($post['gateway_post_id'] ?? '')) === '') {
+            throw new \RuntimeException("Post {$postId} has no confirmed gateway post id — cannot boost (permanent).");
+        }
+        $acct = db()->fetchOne(
+            "SELECT user_id FROM connected_accounts WHERE external_account_id = ? AND account_type = 'ad_account' LIMIT 1",
+            [$adAccountId]
+        );
+        if (!$acct || (int)$acct['user_id'] !== $userId) {
+            throw new \RuntimeException("Ad account {$adAccountId} does not belong to user {$userId} — refused (permanent).");
+        }
+
+        $res = ThirdPartyGateway::createBoost($adAccountId, [
+            'post_id'        => (string)$post['gateway_post_id'],
+            'name'           => trim((string)($payload['name'] ?? 'Boosted post')) ?: 'Boosted post',
+            'goal'           => $goal,
+            'budget_amount'  => $amount,
+            'budget_type'    => $budgetType,
+            'link_url'       => trim((string)($payload['link_url'] ?? '')) ?: null,
+            // Stable per queue job: a queue retry replays the same key, and
+            // Zernio keeps keys 24h per credential — at-most-once creation.
+            'idempotency_key' => 'boost-job-' . (int)($payload['job_id'] ?? 0),
+        ]);
+        if (!empty($res['data']['simulated']) || !empty($res['data']['result']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: boost held — no live Zernio key (job retained for --retry-failed, nothing spent).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Boost refused by Zernio: ' . ThirdPartyGateway::describeFailure('zernio', $res));
+        }
+        audit_write('user', $userId, $userId, 'post_boost_created', 'scheduled_post', $postId, [
+            'ad_account_id' => $adAccountId,
+            'goal'          => $goal,
+            'amount'        => $amount,
+            'budget_type'   => $budgetType,
+            'campaign_id'   => (string)($res['data']['campaignId'] ?? ''),
+        ]);
+        $log("[Worker] Boost created for post #{$postId} on ad account {$adAccountId} (goal {$goal}, {$budgetType} {$amount}).");
     }
 
     /** post.published / post.platform.published → flip the local row to published. */

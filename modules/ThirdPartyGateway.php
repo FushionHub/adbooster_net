@@ -538,6 +538,25 @@ class ThirdPartyGateway
             ];
         }
 
+        // Post boosts (POST ad-accounts/{id}/boosts) → settled job -------
+        if (str_starts_with($ep, 'ad-accounts/') && $m === 'POST' && str_ends_with($ep, '/boosts')) {
+            return [
+                'success'     => true,
+                'status_code' => 202,
+                'data'        => [
+                    'id'        => 'zern_sim_job_' . $id,
+                    'status'    => 'succeeded',
+                    'type'      => 'boost_create',
+                    'result'    => [
+                        'campaignId' => 'zern_cmp_' . $id,
+                        'simulated'  => true,
+                    ],
+                    'errors'    => [],
+                    'simulated' => true,
+                ],
+            ];
+        }
+
         // Campaigns: read / status+budget patch / delete -----------------
         if (str_starts_with($ep, 'campaigns/') && $m === 'GET') {
             return [
@@ -3657,6 +3676,93 @@ class ThirdPartyGateway
             $query['tags'] = implode(',', array_slice(array_map('strval', $filters['tags']), 0, 20));
         }
         return self::makeV2Request('conversations', 'GET', [], ['query' => $query]);
+    }
+
+    /** Documented boost goals (docs.zernio.com/v2 ads boosts; network-specific subsets may refuse some values — the gateway answer is surfaced by the worker, never guessed around). */
+    public const BOOST_GOALS = ['engagement', 'traffic', 'awareness', 'conversions', 'video_views', 'lead_generation'];
+
+    /**
+     * Boost an existing post as an ad (POST /v2/ad-accounts/{id}/boosts,
+     * documented; 202 + job). MUTATING — worker-only (job
+     * zernio_boost_post). Required by the endpoint: name, goal, and a
+     * budget {amount, type daily|lifetime} unless joining an existing ad
+     * set; the post is referenced by postId (Zernio post id) or
+     * platformPostId. Amounts are read in the AD ACCOUNT's currency
+     * (Meta takes it from Meta) — callers must not assume USD/NGN.
+     * Idempotency-Key is required by the endpoint (kept 24h per credential).
+     *
+     * @param array{post_id?:string, platform_post_id?:string, name?:string, goal?:string, budget_amount?:float, budget_type?:string, link_url?:string, destination_type?:string, idempotency_key?:string} $spec
+     */
+    public static function createBoost(string $adAccountId, array $spec): array
+    {
+        $adAccountId = trim($adAccountId);
+        $goal = trim((string)($spec['goal'] ?? ''));
+        $amount = (float)($spec['budget_amount'] ?? 0);
+        $budgetType = trim((string)($spec['budget_type'] ?? 'daily'));
+        if ($adAccountId === '' || $goal === '' || $amount <= 0 || !in_array($budgetType, ['daily', 'lifetime'], true)) {
+            return [
+                'success'     => false,
+                'status_code' => 400,
+                'data'        => ['error' => 'Boost needs an ad account id, a goal, and a positive budget amount with type daily|lifetime.'],
+            ];
+        }
+        $body = [
+            'name'   => mb_substr(trim((string)($spec['name'] ?? 'Boosted post')), 0, 255),
+            'goal'   => $goal,
+            'budget' => ['amount' => $amount, 'type' => $budgetType],
+        ];
+        if (!empty($spec['post_id'])) {
+            $body['postId'] = trim((string)$spec['post_id']);
+        }
+        if (!empty($spec['platform_post_id'])) {
+            $body['platformPostId'] = trim((string)$spec['platform_post_id']);
+        }
+        if (!empty($spec['link_url'])) {
+            $body['linkUrl'] = trim((string)$spec['link_url']);
+        }
+        if (!empty($spec['destination_type'])) {
+            $body['destinationType'] = trim((string)$spec['destination_type']);
+        }
+        $key = trim((string)($spec['idempotency_key'] ?? ''));
+        if ($key === '') {
+            $key = 'boost-' . substr(hash('sha256', $adAccountId . '|' . json_encode($body)), 0, 48);
+        }
+
+        $result = self::makeV2Request('ad-accounts/' . rawurlencode($adAccountId) . '/boosts', 'POST', $body, [
+            'headers' => ['Idempotency-Key: ' . mb_substr($key, 0, 255)],
+        ]);
+
+        // 202 + job: follow it bounded, mirroring ad creation.
+        if (!empty($result['success']) && (int)($result['status_code'] ?? 0) === 202 && is_array($result['data'] ?? null)) {
+            $job = $result['data'];
+            $jobId = (string)($job['id'] ?? '');
+            if ($jobId === '' && !empty($result['location'])) {
+                $jobId = basename((string)$result['location']);
+            }
+            $simulated = !empty($job['simulated']);
+            if (!in_array((string)($job['status'] ?? ''), ['succeeded', 'failed'], true) && $jobId !== '') {
+                $job = self::awaitV2Job($jobId);
+            }
+            if ((string)($job['status'] ?? '') === 'failed') {
+                $messages = [];
+                foreach ((array)($job['errors'] ?? []) as $err) {
+                    if (is_array($err) && !empty($err['message'])) {
+                        $messages[] = (string)$err['message'];
+                    }
+                }
+                return [
+                    'success'     => false,
+                    'status_code' => 502,
+                    'data'        => ['error' => $messages !== [] ? implode('; ', $messages) : 'Zernio reported the boost job as failed.'],
+                ];
+            }
+            $data = is_array($job['result'] ?? null) && $job['result'] !== [] ? $job['result'] : $job;
+            if ($simulated && is_array($data)) {
+                $data['simulated'] = true;
+            }
+            return ['success' => true, 'status_code' => 202, 'data' => $data];
+        }
+        return $result;
     }
 
     /** List one conversation's messages. READ-ONLY. */

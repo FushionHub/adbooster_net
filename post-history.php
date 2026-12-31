@@ -55,6 +55,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect($backTo);
     }
 
+    if ($action === 'boost') {
+        // Boost a published post (documented POST /v2/ad-accounts/{id}/boosts).
+        // Spend is explicit: the user picks account, amount and goal here;
+        // the worker creates it and only Zernio's confirmation counts.
+        $adAccountId = trim((string)($_POST['ad_account_id'] ?? ''));
+        $amount = (float)($_POST['budget_amount'] ?? 0);
+        $budgetType = trim((string)($_POST['budget_type'] ?? 'daily'));
+        $goal = trim((string)($_POST['goal'] ?? ''));
+        $post = db()->fetchOne(
+            "SELECT id, status, gateway_post_id FROM scheduled_posts WHERE id = ? AND user_id = ?",
+            [$postId, $userId]
+        );
+        $acct = $adAccountId !== ''
+            ? db()->fetchOne(
+                "SELECT external_account_id FROM connected_accounts WHERE user_id = ? AND external_account_id = ? AND account_type = 'ad_account' AND status = 'connected'",
+                [$userId, $adAccountId]
+            )
+            : null;
+        if (!$post || (string)$post['status'] !== 'published' || trim((string)($post['gateway_post_id'] ?? '')) === '') {
+            set_flash('error', 'Only own published posts with a confirmed gateway id can be boosted.');
+            redirect($backTo);
+        }
+        if (!$acct) {
+            set_flash('error', 'Pick one of your connected ad accounts to boost with.');
+            redirect($backTo);
+        }
+        if ($amount <= 0 || !in_array($budgetType, ['daily', 'lifetime'], true) || !in_array($goal, ThirdPartyGateway::BOOST_GOALS, true)) {
+            set_flash('error', 'Enter a positive budget and a valid goal.');
+            redirect($backTo);
+        }
+        require_once __DIR__ . '/modules/AsyncQueue.php';
+        $jobId = AsyncQueue::push($userId, 'zernio_boost_post', [
+            'post_id'       => $postId,
+            'ad_account_id' => $adAccountId,
+            'budget_amount' => $amount,
+            'budget_type'   => $budgetType,
+            'goal'          => $goal,
+            'link_url'      => trim((string)($_POST['link_url'] ?? '')) ?: null,
+            'name'          => 'Boosted post #' . $postId,
+        ]);
+        if ($jobId > 0) {
+            set_flash('success', 'Boost queued (job #' . $jobId . ') — the worker creates it on Zernio; check back for the result. Amounts are in the ad account currency.');
+        } else {
+            set_flash('error', 'Boost could NOT be queued — nothing was spent.');
+        }
+        redirect($backTo);
+    }
+
     set_flash('error', 'Unknown action.');
     redirect($backTo);
 }
@@ -64,6 +112,18 @@ $statusFilter = in_array($_GET['status'] ?? '', ['published', 'scheduled', 'fail
     ? (string)($_GET['status'] ?? '')
     : null;
 $posts = SocialPostEngine::getPosts($userId, $statusFilter);
+// Connected ad accounts the boost form may spend from (owner-scoped).
+$adAccounts = [];
+try {
+    $adAccounts = db()->fetchAll(
+        "SELECT external_account_id, display_name FROM connected_accounts
+         WHERE user_id = ? AND account_type = 'ad_account' AND status = 'connected'
+         ORDER BY id ASC",
+        [$userId]
+    );
+} catch (\Throwable $e) {
+    $adAccounts = [];
+}
 $allCount = (int)db()->fetchOne(
     "SELECT COUNT(*) AS c FROM scheduled_posts WHERE user_id = ?",
     [$userId]
@@ -258,6 +318,25 @@ require_once __DIR__ . '/includes/app_header.php';
                 <a href="<?= url('edit-post') ?>?id=<?= (int)$p['id'] ?>" class="btn btn-sm btn-outline-light"><i class="ph ph-note-pencil"></i> Edit &amp; reschedule</a>
             <?php elseif ($st === 'published'): ?>
                 <a href="<?= url('post-creator') ?>?duplicate=<?= (int)$p['id'] ?>" class="btn btn-sm btn-outline-light"><i class="ph ph-copy"></i> Duplicate</a>
+                <?php if (trim((string)($p['gateway_post_id'] ?? '')) !== '' && !empty($adAccounts)): ?>
+                <form method="POST" action="<?= url('post-history') ?>" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;width:100%">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="boost">
+                    <input type="hidden" name="post_id" value="<?= (int)$p['id'] ?>">
+                    <select name="ad_account_id" required class="form-control" style="width:auto">
+                        <?php foreach ($adAccounts as $aa): ?>
+                            <option value="<?= e((string)$aa['external_account_id']) ?>"><?= e((string)($aa['display_name'] ?: $aa['external_account_id'])) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <input type="number" step="any" min="1" name="budget_amount" required placeholder="Amount (ad acct currency)" class="form-control" style="width:170px">
+                    <select name="budget_type" class="form-control" style="width:auto"><option value="daily">Daily</option><option value="lifetime">Lifetime</option></select>
+                    <select name="goal" required class="form-control" style="width:auto">
+                        <?php foreach (ThirdPartyGateway::BOOST_GOALS as $g): ?><option value="<?= e($g) ?>"><?= e($g) ?></option><?php endforeach; ?>
+                    </select>
+                    <input type="url" name="link_url" placeholder="Link URL (optional)" class="form-control" style="width:190px">
+                    <button type="submit" class="btn btn-sm btn-main-600" onclick="return confirm('Queue this boost? The amount is spent in the ad account currency once Zernio confirms.')">Boost post</button>
+                </form>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
