@@ -158,7 +158,7 @@ gaps were implemented, one feature per PR (branch → PR → CI green → merge)
 | Scale capped by step % + max daily budget + wallet | **FIXED AND VERIFIED** |
 | Audit trail actor_type='ai_autopilot' | **FIXED AND VERIFIED** (unified `audit_logs`, PR #25/#27) |
 | LLM (Groq/Gemini) in the loop | **NOT FIXED — by design**: deterministic rules classifier; the tool-calling agent remains decreases-only (existing money rules preserved) |
-| Auto-boost organic / auto-post loop | **NOT FIXED — reason provided** (PR #27): no documented Zernio "boost post" endpoint verified in V2 docs; flags stored, nothing invented. Organic promotion of confirmed launches already exists (`organic_promote_ad`) |
+| Auto-boost organic / auto-post loop | **PARTIALLY FIXED** (PR #34): boost endpoint verified in V2 docs and shipped as manual user-consented path (gateway + worker job + Post History form); autonomous autopilot spend deliberately unwired (goal/currency semantics not live-verifiable here); auto-post generation unchanged. Organic promotion of confirmed launches already exists (`organic_promote_ad`) |
 
 ## §6 migrations / §8 hardening
 
@@ -180,7 +180,8 @@ gaps were implemented, one feature per PR (branch → PR → CI green → merge)
 | Webhook ingestion comment.*/mention.*/conversation.started/message.received | **FIXED AND VERIFIED** (PR #29; integration tests incl. dedupe) |
 | Keyword comment-to-DM (`POST /v2/comments/{id}/private-replies`) | **FIXED AND VERIFIED** (PR #29 worker job, ownership-checked, subject-deduped) |
 | DM send (`POST /v2/messages`) + inbox page + rules UI | **FIXED AND VERIFIED** (PR #30/#32 sandbox-hold + refusal tests) |
-| Creators & payouts via Zernio | **NOT FIXED — reason provided**: no creator-tracking endpoint was verified against the V2 docs in this pass; escrow bounties remain the existing independent implementation. Needs a docs-verified contract before any code |
+| Creators & payouts via Zernio | **NOT FIXED — reason provided**: the V2 docs DO define a full creator-campaigns + creator-portal/payouts surface (verified 2026-12-31), but it is a separate product epic (campaigns, participants, samples, submissions, payout onboarding) that cannot be responsibly shipped blind without live verification; escrow bounties remain the existing independent implementation. Tracked as future work, not faked |
+| Post boost (create-ad-account-boost) | **FIXED AND VERIFIED (manual path)** (PR #34): documented `POST /v2/ad-accounts/{id}/boosts` gateway + worker job + post-history Boost form; autopilot auto-boost stays unwired (per-network goal/currency semantics not live-verifiable here — no autonomous spend) |
 
 ## §7A–E, §7G, §8–9 (advertising, destinations, WhatsApp/CTWA, tracking+GTM, GBP, networks, teams, billing, legal, fake-data)
 
@@ -202,5 +203,5 @@ gaps were implemented, one feature per PR (branch → PR → CI green → merge)
 
 - Live Zernio verification of the new inbox sends, autopilot mutations and encrypted-config resolution still needs a live key + connected accounts; sandbox evidence only.
 - Full page-by-page frontend overhaul and legal-substance review remain open (incremental design system already landed in earlier sessions).
-- `database/dbfile.sql` in public history + credential rotation still require owner authorization (unchanged from session 2).
+- `database/dbfile.sql`: **untracked from HEAD** in commit `217231f` (verified: not in `origin/main` tree) — but the file remains in older public history, so purging history still needs a force-push (prohibited by §23) plus rotation of every credential it contained. Owner action, unchanged from session 2. Legal pages re-verified 2026-12-31: all six carry effective-date/version + print/TOC presentation; substance still needs qualified legal review.
 - One lost-work incident: an unpushed Autopilot worktree was wiped by an environment restart; the feature was rebuilt and shipped (PR #27). Branches are now pushed at every commit.
