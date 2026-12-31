@@ -33,5 +33,21 @@ try {
     echo "ERROR during evaluation: " . $e->getMessage() . "\n";
 }
 
+// AI Autopilot (§5): per-workspace SCALE/HOLD/REWORK/KILL classification
+// for users who explicitly enabled it in ai_autopilot_configs. Mutations
+// are queue jobs only; the queue worker applies them on gateway answers.
+try {
+    require_once __DIR__ . '/../modules/ai_autopilot.php';
+    $auto = AiAutopilot::evaluateUser();
+    if ($auto !== []) {
+        echo "[" . date('Y-m-d H:i:s') . "] Autopilot classified " . count($auto) . " campaign(s):\n";
+        foreach ($auto as $act) {
+            echo "  -> Campaign #{$act['campaign_id']}: [{$act['verdict']}] {$act['details']}\n";
+        }
+    }
+} catch (\Throwable $e) {
+    echo "ERROR during autopilot evaluation: " . $e->getMessage() . "\n";
+}
+
 $elapsed = round(microtime(true) - $startTime, 4);
 echo "[" . date('Y-m-d H:i:s') . "] Daemon completed in {$elapsed}s.\n";

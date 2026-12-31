@@ -4,11 +4,19 @@ require_once __DIR__ . '/config/site_setting_and_config.php';
 $pageTitle = 'AI Settings — ' . get_setting('site_name', 'Adsbooster.net');
 require_once __DIR__ . '/includes/auth_guard.php';
 require_once __DIR__ . '/modules/ai_engine.php';
+require_once __DIR__ . '/modules/step_up.php';
+require_once __DIR__ . '/modules/audit_log.php';
 
 $userId = current_user_id();
 $message = '';
 $providerStatus = AIEngine::getProviderStatus();
 $currentProvider = AIEngine::getUserProvider($userId, 'text');
+
+// AI Autopilot guardrails (master prompt §5) — ai_autopilot_configs row.
+$autopilot = null;
+try {
+    $autopilot = db()->fetchOne('SELECT * FROM ai_autopilot_configs WHERE user_id = ?', [$userId]) ?: null;
+} catch (\Throwable $e) { /* pre-migration deploy: section renders empty */ }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     if (!csrf_verify()) {
@@ -23,8 +31,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $currentProvider = $provider;
                 $message = '<div class="alert alert-success">Default AI provider updated to ' . ucfirst(e($provider)) . '.</div>';
             }
+        } elseif ($action === 'save_autopilot') {
+            $num = static function (string $k): ?float {
+                $v = trim((string)($_POST[$k] ?? ''));
+                return $v === '' ? null : max(0.0, (float)$v);
+            };
+            $cfg = [
+                'is_enabled'                => isset($_POST['is_enabled']) ? 1 : 0,
+                'max_daily_budget_usd'      => $num('max_daily_budget_usd'),
+                'target_cpa_usd'            => $num('target_cpa_usd'),
+                'target_roas'               => $num('target_roas'),
+                'min_spend_before_kill_usd' => $num('min_spend_before_kill_usd'),
+                'max_scale_step_pct'        => $num('max_scale_step_pct') ?? 25.0,
+                'auto_boost_organic'        => isset($_POST['auto_boost_organic']) ? 1 : 0,
+                'auto_post_enabled'         => isset($_POST['auto_post_enabled']) ? 1 : 0,
+            ];
+            // Raising a spend cap needs a fresh second factor (§8 step-up).
+            foreach (['max_daily_budget_usd', 'max_scale_step_pct'] as $capKey) {
+                $old = isset($autopilot[$capKey]) && $autopilot[$capKey] !== null ? (float)$autopilot[$capKey] : null;
+                if ($old !== null && $cfg[$capKey] !== null && (float)$cfg[$capKey] > $old) {
+                    require_step_up('autopilot_caps');
+                }
+            }
+            $cfg['max_scale_step_pct'] = min(100.0, $cfg['max_scale_step_pct']);
+            if ($autopilot) {
+                db()->update('ai_autopilot_configs', $cfg, 'user_id = ?', [$userId]);
+            } else {
+                db()->insert('ai_autopilot_configs', ['user_id' => $userId] + $cfg);
+            }
+            audit_write('user', (int)$userId, (int)$userId, 'autopilot_config_saved', 'user', (int)$userId, $cfg);
+            $message = '<div class="alert alert-success">Autopilot guardrails saved. The media-buyer daemon applies them on its next run; gateway changes are queued and only take effect on Zernio confirmation.</div>';
         } elseif ($action === 'save_keys' && is_admin()) {
-            $keys = ['groq_api_key', 'nvidia_api_key'];
+            $keys = ['groq_api_key', 'gemini_api_key', 'nvidia_api_key'];
             foreach ($keys as $key) {
                 $val = trim($_POST[$key] ?? '');
                 if ($val !== '') {
@@ -105,7 +143,7 @@ require_once __DIR__ . '/includes/app_header.php';
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="save_keys">
                 <div class="row g-4">
-                    <?php foreach (['groq_api_key' => 'Groq API Key', 'nvidia_api_key' => 'NVIDIA NIM API Key (text)'] as $key => $label): ?>
+                    <?php foreach (['groq_api_key' => 'Groq API Key', 'gemini_api_key' => 'Gemini API Key (text)', 'nvidia_api_key' => 'NVIDIA NIM API Key (text)'] as $key => $label): ?>
                         <div class="col-md-4">
                             <label class="form-label"><?= $label ?></label>
                             <input type="password" name="<?= $key ?>" class="form-control" placeholder="<?= $key === 'nvidia_api_key' ? 'nvapi-... or leave blank' : 'sk-... or leave blank' ?>">
@@ -118,6 +156,48 @@ require_once __DIR__ . '/includes/app_header.php';
             </form>
         </div>
         <?php endif; ?>
+
+        <!-- AI Autopilot guardrails (master prompt §5) -->
+        <div class="card-dark" style="padding:24px;margin-top:24px">
+            <h5 style="font-weight:700;margin-bottom:8px;color:var(--fg)">AI Autopilot</h5>
+            <p style="font-size:12px;color:var(--fg3);margin-bottom:16px">
+                When enabled, the media-buyer daemon classifies each live campaign every run:
+                <strong>KILL</strong> (queued pause) when spend reaches your floor without acceptable CPA/conversions,
+                <strong>SCALE</strong> (queued budget increase, capped by your daily budget and wallet) when ROAS/CPA targets are met,
+                <strong>REWORK</strong> (notification) when underperforming below the kill floor, otherwise <strong>HOLD</strong>.
+                Nothing changes on Zernio until the queue worker confirms it. Thresholds are in USD (gateway reporting currency).
+                Raising a cap requires a fresh 2FA step-up.
+            </p>
+            <form method="POST">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="save_autopilot">
+                <div class="form-check" style="margin-bottom:16px">
+                    <input type="checkbox" class="form-check-input" id="ap-enabled" name="is_enabled" value="1" <?= !empty($autopilot['is_enabled']) ? 'checked' : '' ?>>
+                    <label class="form-check-label" for="ap-enabled">Enable autopilot for my campaigns</label>
+                </div>
+                <div class="row g-4">
+                    <?php
+                    $apFields = [
+                        'max_daily_budget_usd'      => 'Max daily budget (USD)',
+                        'target_cpa_usd'            => 'Target CPA (USD)',
+                        'target_roas'               => 'Target ROAS',
+                        'min_spend_before_kill_usd' => 'Min spend before kill (USD)',
+                        'max_scale_step_pct'        => 'Max scale step (% per run)',
+                    ];
+                    foreach ($apFields as $key => $label): ?>
+                        <div class="col-md-4">
+                            <label class="form-label"><?= e($label) ?></label>
+                            <input type="number" step="any" min="0" name="<?= e($key) ?>" class="form-control"
+                                   value="<?= e((string)($autopilot[$key] ?? '')) ?>" placeholder="Not set">
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+                <p style="font-size:11px;color:var(--fg3);margin-top:12px">Auto-boost / auto-post flags are stored for future use; no Zernio boost endpoint is acted on today (organic promotion of confirmed ad launches already runs via the queue worker).</p>
+                <button type="submit" class="btn-accent btn-sm" style="margin-top:8px">
+                    <i class="ph ph-floppy-disk" style="margin-right:4px"></i>Save Autopilot Guardrails
+                </button>
+            </form>
+        </div>
 
     </div>
 
