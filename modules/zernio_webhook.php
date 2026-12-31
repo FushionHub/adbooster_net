@@ -113,6 +113,17 @@ final class ZernioWebhook
             }
         }
         try {
+            // Encrypted-at-rest layer (§6) before the legacy plaintext row.
+            $cipherFile = __DIR__ . '/config_cipher.php';
+            if (is_file($cipherFile)) {
+                require_once $cipherFile;
+                if (function_exists('config_secret_get')) {
+                    $encrypted = config_secret_get('zernio_webhook_secret');
+                    if ($encrypted !== null && $encrypted !== '') {
+                        return $encrypted;
+                    }
+                }
+            }
             $stored = get_setting('zernio_webhook_secret', '');
             if (is_string($stored) && $stored !== '') {
                 return $stored;

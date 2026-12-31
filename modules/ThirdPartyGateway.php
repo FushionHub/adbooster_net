@@ -44,8 +44,16 @@ require_once __DIR__ . '/ad_destination.php';
 
 class ThirdPartyGateway
 {
-    /** Canonical provider base URL (real, documented endpoint). */
-    private const ZERNIO_BASE = 'https://zernio.com/api';
+    /** Canonical provider base URL (real, documented V2 endpoint). */
+    private const ZERNIO_BASE = 'https://api.zernio.com/v2';
+
+    /**
+     * The most recent provider job id handed to awaitV2Job() in this
+     * process (null when none). The queue worker copies it onto the
+     * async_job_queue row (zernio_job_id) after the handler completes,
+     * so a job's provider-side trace survives the HTTP 202 -> poll hop.
+     */
+    public static ?string $lastAwaitedJobId = null;
 
     /** Human-readable reason the last connect-URL build refused (null when none). */
     private static ?string $lastConnectFailure = null;
@@ -358,6 +366,7 @@ class ThirdPartyGateway
     public static function awaitV2Job(string $jobId, int $maxSeconds = 25): array
     {
         $jobId = trim($jobId);
+        self::$lastAwaitedJobId = $jobId !== '' ? $jobId : self::$lastAwaitedJobId;
         if ($jobId === '') {
             return ['status' => 'failed', 'errors' => [['message' => 'No job id was returned by Zernio.']], 'id' => ''];
         }
@@ -2052,6 +2061,32 @@ class ThirdPartyGateway
 
     private static function ensureZernioProfileId(int $userId, string $journey): string
     {
+        // Profile cache (zernio_profiles, §6): Zernio stays the source of
+        // truth — the cache is consulted first only outside sandbox mode,
+        // and is written below only from confirmed, non-simulated answers.
+        // Journey labels at call sites are free-form ('Google Business',
+        // 'account verification', ...); normalize to the two stored ones.
+        $cacheJourney = str_starts_with(strtolower($journey), 'ads') ? 'ads' : 'organic';
+        $inSandbox = false;
+        try {
+            $inSandbox = self::isSandboxMode('zernio');
+        } catch (\Throwable $e) {
+            $inSandbox = false;
+        }
+        if (!$inSandbox) {
+            try {
+                $cached = db()->fetchOne(
+                    'SELECT profile_id FROM zernio_profiles WHERE user_id = ? AND journey = ?',
+                    [$userId, $cacheJourney]
+                );
+                if (is_array($cached) && !empty($cached['profile_id']) && $cached['profile_id'] !== 'sim_profile') {
+                    return (string)$cached['profile_id'];
+                }
+            } catch (\Throwable $e) {
+                // Table absent (pre-migration deploy) — resolve live below.
+            }
+        }
+
         $externalId = 'adsbooster_user_' . $userId;
         $res = self::makeV2Request('profiles', 'POST', [
             'name'       => 'Adsbooster User ' . $userId,
@@ -2086,6 +2121,28 @@ class ThirdPartyGateway
         }
         if ($profileId === '') {
             self::recordConnectFailure(self::describeFailure('zernio', $res) . ' Could not resolve a Zernio profile for the ' . $journey . ' journey.');
+            return $profileId;
+        }
+
+        // Cache the confirmed mapping (never a simulated sentinel, handled
+        // by the early return above). Best-effort: a cache write failure
+        // must not break the caller's gateway flow.
+        try {
+            $existing = db()->fetchOne(
+                'SELECT id FROM zernio_profiles WHERE user_id = ? AND journey = ?',
+                [$userId, $cacheJourney]
+            );
+            if (is_array($existing) && isset($existing['id'])) {
+                db()->update('zernio_profiles', ['profile_id' => $profileId], 'id = ?', [(int)$existing['id']]);
+            } else {
+                db()->insert('zernio_profiles', [
+                    'user_id'    => $userId,
+                    'journey'    => $cacheJourney,
+                    'profile_id' => $profileId,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            error_log('[gateway] zernio_profiles cache write failed user=' . $userId . ': ' . $e->getMessage());
         }
         return $profileId;
     }

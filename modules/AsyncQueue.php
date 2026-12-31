@@ -489,6 +489,26 @@ class AsyncQueue
 
     private static function handle(array $job, callable $log): void
     {
+        // Provider-job traceability (§6): reset the gateway's last-awaited
+        // job marker, run the handler, then stamp zernio_job_id onto this
+        // queue row when the handler awaited a Zernio 202 job.
+        if (class_exists('ThirdPartyGateway')) {
+            ThirdPartyGateway::$lastAwaitedJobId = null;
+        }
+        self::handleInner($job, $log);
+        if (class_exists('ThirdPartyGateway') && !empty(ThirdPartyGateway::$lastAwaitedJobId)) {
+            try {
+                db()->update('async_job_queue', [
+                    'zernio_job_id' => ThirdPartyGateway::$lastAwaitedJobId,
+                ], 'id = ?', [(int)$job['id']]);
+            } catch (\Throwable $e) {
+                $log('[Worker] zernio_job_id stamp failed for job #' . (int)$job['id'] . ': ' . $e->getMessage());
+            }
+        }
+    }
+
+    private static function handleInner(array $job, callable $log): void
+    {
         $payload = json_decode((string)$job['payload'], true) ?: [];
         $payload['job_id'] = (int)$job['id'];
         // The queue row is authoritative; never let a payload override its owner.
@@ -1793,6 +1813,7 @@ class AsyncQueue
                 'attempts'     => $attempts,
                 'error_log'    => $message,
                 'processed_at' => date('Y-m-d H:i:s'),
+                'retry_after'  => null,
             ], 'id = ?', [$jobId]);
             $log("[Worker] Job #{$jobId} FAILED (terminal, attempt {$attempts}/{$maxAttempts}): {$message}");
             self::notifyFailure((int)$job['user_id'], (string)$job['job_type'], $message);
@@ -1800,12 +1821,16 @@ class AsyncQueue
         }
 
         // Exponential backoff: 30s, 60s, 120s, 240s, ... capped at 1h.
+        // retry_after mirrors scheduled_at (§6) so the next-attempt instant
+        // is queryable without parsing the scheduling column semantics.
         $delay = min(self::BACKOFF_MAX_SECONDS, self::BACKOFF_BASE_SECONDS * (2 ** $attempts));
+        $retryAt = date('Y-m-d H:i:s', time() + $delay);
         db()->update('async_job_queue', [
             'status'       => 'pending',
             'attempts'     => $attempts,
             'error_log'    => $message,
-            'scheduled_at' => date('Y-m-d H:i:s', time() + $delay),
+            'scheduled_at' => $retryAt,
+            'retry_after'  => $retryAt,
         ], 'id = ?', [$jobId]);
         $log("[Worker] Job #{$jobId} retry scheduled in {$delay}s (attempt {$attempts}/{$maxAttempts}): {$message}");
         return 1;
