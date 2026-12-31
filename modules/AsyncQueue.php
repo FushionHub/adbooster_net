@@ -34,8 +34,10 @@ class AsyncQueue
         'organic_publish_post',   // organic scheduled/realtime post dispatch
         'organic_cancel_post',    // withdraw an already-dispatched scheduled post
         'zernio_launch_ad',      // paid campaign launch via Zernio
+        'organic_promote_ad',    // confirmed launch → organic cross-post (handler existed; type was missing so push() silently refused it)
         'zernio_toggle_status',  // paid campaign pause/resume via Zernio
         'zernio_set_budget',     // paid campaign budget change via Zernio
+        'zernio_delete_campaign', // paid campaign delete via Zernio (DELETE /v2/campaigns/{id})
         'zernio_send_conversion', // server-side conversion-event delivery via Zernio
         'zernio_google_business_post', // Google Business publishing via Zernio V2
         'zernio_review_reply',   // Google Business review reply via Zernio V2
@@ -536,6 +538,9 @@ class AsyncQueue
             case 'zernio_set_budget':
                 self::handleZernioSetBudget($payload, $log);
                 return;
+            case 'zernio_delete_campaign':
+                self::handleZernioDeleteCampaign($payload, $log);
+                return;
             case 'zernio_send_conversion':
                 self::handleZernioSendConversion($payload, $log);
                 return;
@@ -940,9 +945,15 @@ class AsyncQueue
                 // sent as 'daily' would turn a ₦30,000 lifetime commitment into
                 // a $19.35 *daily* budget.
                 'budget_type'        => $budgetType,
+                'call_to_action'     => (string)($spec['call_to_action'] ?? 'LEARN_MORE'),
                 'headline'           => (string)($campaign['headline'] ?? ''),
                 'primary_text'       => (string)($campaign['primary_text'] ?? ''),
-                'destination_url'    => (string)($campaign['destination_url'] ?? ''),
+                // UTM parameters are applied at dispatch only — the stored
+                // destination_url stays exactly what the advertiser typed.
+                'destination_url'    => AdDestination::applyUtm(
+                    (string)($campaign['destination_url'] ?? ''),
+                    is_array($spec['utm'] ?? null) ? $spec['utm'] : []
+                ),
                 'creative_media_url' => (string)($campaign['creative_media_url'] ?? ''),
                 'targeting'          => $spec,
             ]);
@@ -1156,6 +1167,62 @@ class AsyncQueue
         ], 'id = ?', [$campaignId]);
 
         $log("[Worker] Campaign #{$campaignId} {$targetStatus} confirmed by Zernio.");
+    }
+
+    /** Delete a mapped campaign via Zernio (DELETE /v2/campaigns/{id});
+     *  local status flips to 'deleted' only on gateway confirmation.
+     *  An unmapped campaign (never launched) has nothing external to
+     *  delete: any queued launch is cancelled and the row is retired
+     *  locally. No wallet refund — committed budget already spent or
+     *  committed is not silently returned by a delete. */
+    private static function handleZernioDeleteCampaign(array $payload, callable $log): void
+    {
+        $campaignId = (int)($payload['internal_campaign_id'] ?? 0);
+        if ($campaignId <= 0) {
+            throw new \RuntimeException('zernio_delete_campaign requires internal_campaign_id.');
+        }
+
+        $campaign = db()->fetchOne(
+            "SELECT id, user_id, status, zernio_campaign_id FROM ad_campaigns WHERE id = ?",
+            [$campaignId]
+        );
+        if (!$campaign) {
+            throw new \RuntimeException("Campaign #{$campaignId} no longer exists.");
+        }
+        if ((int)($payload['user_id'] ?? 0) <= 0
+            || (int)($payload['user_id'] ?? 0) !== (int)$campaign['user_id']) {
+            throw new \RuntimeException("Campaign #{$campaignId} does not belong to this queue job's user.");
+        }
+        if (($campaign['status'] ?? '') === 'deleted') {
+            $log("[Worker] Campaign #{$campaignId} already deleted — delete job resolved as no-op.");
+            return;
+        }
+
+        if (empty($campaign['zernio_campaign_id'])) {
+            self::cancelSubject('zernio_launch_ad', 'campaign:' . $campaignId);
+            db()->update('ad_campaigns', [
+                'status'     => 'deleted',
+                'updated_at' => date('Y-m-d H:i:s'),
+            ], 'id = ?', [$campaignId]);
+            $log("[Worker] Campaign #{$campaignId} was never launched — retired locally, queued launch cancelled.");
+            return;
+        }
+
+        $res = ThirdPartyGateway::deleteAdCampaign((string)$campaign['zernio_campaign_id']);
+
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: Zernio sandbox delete — local status left unchanged (source of truth preserved).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Zernio refused the delete; campaign left unchanged.');
+        }
+
+        db()->update('ad_campaigns', [
+            'status'     => 'deleted',
+            'updated_at' => date('Y-m-d H:i:s'),
+        ], 'id = ?', [$campaignId]);
+
+        $log("[Worker] Campaign #{$campaignId} deleted on Zernio (confirmed).");
     }
 
     /** Apply a new budget to a LIVE Zernio campaign (worker-only).

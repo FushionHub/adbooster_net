@@ -2244,7 +2244,7 @@ class ThirdPartyGateway
             || (bool)preg_match('~\.(mp4|mov|webm|m4v)(\?|$)~i', $mediaUrl);
 
         $goal = strtolower((string)($adPayload['objective'] ?? 'conversions'));
-        $cta  = (string)($adPayload['call_to_action'] ?? 'LEARN_MORE');
+        $cta  = AdDestination::normalizeCta((string)($adPayload['call_to_action'] ?? 'LEARN_MORE'));
 
         // ── Destination resolution (single contract: modules/ad_destination.php) ──
         // The destination decides what a click opens. Legacy callers that only

@@ -155,6 +155,10 @@ $old = [
     'lead_form_privacy_url' => trim($_GET['lead_form_privacy_url'] ?? (BASE_URL . '/privacy')),
     'lead_form_questions'   => ['FULL_NAME', 'EMAIL'],
     'wa_message_template_id' => '',
+    'call_to_action'    => AdDestination::normalizeCta((string)($_GET['call_to_action'] ?? 'LEARN_MORE')),
+    'utm_source'        => '',
+    'utm_medium'        => '',
+    'utm_campaign'      => '',
     'media_url'       => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? '')),
     'media_type'      => 'image',
     'media_thumb'     => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? ''))
@@ -205,6 +209,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $templateInput = '';
         }
         $old['wa_message_template_id'] = trim((string)$templateInput);
+        $ctaInput = $_POST['call_to_action'] ?? '';
+        $old['call_to_action'] = AdDestination::normalizeCta(is_scalar($ctaInput) ? (string)$ctaInput : '');
+        $old['utm_source']   = is_scalar($_POST['utm_source'] ?? null) ? trim((string)$_POST['utm_source']) : '';
+        $old['utm_medium']   = is_scalar($_POST['utm_medium'] ?? null) ? trim((string)$_POST['utm_medium']) : '';
+        $old['utm_campaign'] = is_scalar($_POST['utm_campaign'] ?? null) ? trim((string)$_POST['utm_campaign']) : '';
         $old['media_url']       = trim($_POST['existing_media_url'] ?? '');
         $old['media_type']      = trim($_POST['selected_media_type'] ?? 'image');
 
@@ -369,6 +378,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         // form) — website destinations store nothing.
                         foreach (AdDestination::specBlock($old['destination_type'], $old) as $destKey => $destValue) {
                             $targetingSpec[$destKey] = $destValue;
+                        }
+                        // CTA button + UTM tags ride the spec; the launch
+                        // worker normalizes the CTA and applies the UTM
+                        // parameters to the destination URL at dispatch.
+                        $targetingSpec['call_to_action'] = $old['call_to_action'];
+                        $utmBlock = AdDestination::utmParams($old);
+                        if ($utmBlock !== []) {
+                            $targetingSpec['utm'] = $utmBlock;
                         }
                         // The exact wallet debit for THIS campaign (₦) — the
                         // launch worker refunds it (once) if the ad network
@@ -689,6 +706,30 @@ require_once __DIR__ . '/includes/app_header.php';
                             <input type="url" id="destination_url" name="destination_url" class="form-control" value="<?= e($old['destination_url']) ?>" placeholder="https://yourwebsite.com/offer" oninput="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
                         </div>
 
+                        <!-- CTA button + UTM tags (applied to the landing URL at dispatch) -->
+                        <div class="row g-3" style="margin-top:2px;">
+                            <div class="col-md-4">
+                                <label for="call_to_action" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Button (CTA)</label>
+                                <select id="call_to_action" name="call_to_action" class="form-control" onchange="updateLivePreview()" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                                    <?php foreach (AdDestination::CTAS as $ctaKey => $ctaLabel): ?>
+                                    <option value="<?= e($ctaKey) ?>" <?= $old['call_to_action'] === $ctaKey ? 'selected' : '' ?>><?= e($ctaLabel) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label for="utm_source" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">UTM Source <span class="text-white-50">(optional)</span></label>
+                                <input type="text" id="utm_source" name="utm_source" maxlength="100" class="form-control" value="<?= e($old['utm_source']) ?>" placeholder="e.g. facebook" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                            </div>
+                            <div class="col-md-4">
+                                <label for="utm_medium" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">UTM Medium <span class="text-white-50">(optional)</span></label>
+                                <input type="text" id="utm_medium" name="utm_medium" maxlength="100" class="form-control" value="<?= e($old['utm_medium']) ?>" placeholder="e.g. cpc" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                            </div>
+                            <div class="col-12">
+                                <label for="utm_campaign" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">UTM Campaign <span class="text-white-50">(optional — appended to the landing URL so your analytics can attribute this ad)</span></label>
+                                <input type="text" id="utm_campaign" name="utm_campaign" maxlength="100" class="form-control" value="<?= e($old['utm_campaign']) ?>" placeholder="e.g. summer-launch" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                            </div>
+                        </div>
+
                         <!-- Messaging welcome message (WhatsApp / Messenger / IG Direct) -->
                         <div id="destMessagingGroup" style="margin-top:14px;<?= AdDestination::isMessaging($old['destination_type']) ? '' : 'display:none;' ?>">
                             <label for="welcome_message" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Welcome Message <span class="text-white-50">(shown when the chat opens)</span></label>
@@ -881,8 +922,8 @@ require_once __DIR__ . '/includes/app_header.php';
                                     <?= htmlspecialchars($old['headline']) ?>
                                 </div>
                             </div>
-                            <button type="button" class="btn-accent" style="padding:6px 14px;font-size:11.5px;font-weight:700;border-radius:6px;white-space:nowrap;">
-                                Learn More
+                            <button type="button" id="prevCta" class="btn-accent" style="padding:6px 14px;font-size:11.5px;font-weight:700;border-radius:6px;white-space:nowrap;">
+                                <?= e(AdDestination::CTAS[$old['call_to_action']] ?? 'Learn more') ?>
                             </button>
                         </div>
                     </div>
@@ -1089,6 +1130,11 @@ function updateLivePreview() {
 
     document.getElementById('prevHeadline').textContent = headline;
     document.getElementById('prevPrimaryText').textContent = primaryText;
+    const ctaSelect = document.getElementById('call_to_action');
+    const prevCta = document.getElementById('prevCta');
+    if (ctaSelect && prevCta) {
+        prevCta.textContent = ctaSelect.options[ctaSelect.selectedIndex]?.textContent || 'Learn more';
+    }
 
     try {
         const parsed = new URL(url);

@@ -90,6 +90,141 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') ==
     redirect(url('dashboard'));
 }
 
+// Campaign delete / duplicate — async via the Zernio queue, mirroring the
+// toggle: delete flips local status only on gateway confirmation (worker);
+// duplicate is a NEW campaign (fresh commitment debit + queued launch).
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && in_array($_POST['action'] ?? '', ['delete_campaign', 'duplicate_campaign'], true)) {
+    $action = (string)$_POST['action'];
+    if (!csrf_verify()) {
+        set_flash('error', 'Invalid security token. Please try again.');
+        redirect(url('dashboard'));
+    }
+    if (!\TeamManager::memberMay($userId, 'manage_ads')) {
+        set_flash('error', \TeamManager::capabilityRefusal('manage_ads'));
+        redirect(url('dashboard'));
+    }
+    if (!class_exists('AsyncQueue')) {
+        require_once __DIR__ . '/modules/AsyncQueue.php';
+    }
+    $cId = (int)($_POST['campaign_id'] ?? 0);
+    $campaign = db()->fetchOne("SELECT * FROM ad_campaigns WHERE id = ? AND user_id = ?", [$cId, $userId]);
+    if (!$campaign) {
+        set_flash('error', 'Campaign not found.');
+        redirect(url('dashboard'));
+    }
+
+    if ($action === 'delete_campaign') {
+        if (($campaign['status'] ?? '') === 'deleted') {
+            set_flash('error', "Campaign '{$campaign['campaign_name']}' is already deleted.");
+            redirect(url('dashboard'));
+        }
+        $jobId = AsyncQueue::push($userId, 'zernio_delete_campaign', [
+            'internal_campaign_id' => $cId,
+        ], null, 'campaign-delete:' . $cId);
+        if ($jobId > 0) {
+            set_flash('success', "Delete for '{$campaign['campaign_name']}' queued (job #{$jobId}) — it disappears once Zernio confirms.");
+        } else {
+            set_flash('error', "Background queue temporarily unavailable — '{$campaign['campaign_name']}' was not deleted.");
+        }
+        redirect(url('dashboard'));
+    }
+
+    // Duplicate: terminal campaigns can be re-launched as a fresh copy.
+    if (in_array((string)($campaign['status'] ?? ''), ['deleted'], true)) {
+        set_flash('error', 'A deleted campaign cannot be duplicated — restore it from history or create a new one.');
+        redirect(url('dashboard'));
+    }
+    $spec = json_decode((string)($campaign['targeting_spec'] ?? '{}'), true) ?: [];
+    $budgetType = RateSheet::normalizeBudgetType((string)($campaign['budget_type'] ?? 'daily'));
+    $campaignDays = max(1, min(365, (int)($spec['campaign_days'] ?? 30)));
+    $budgetAmount = round((float)($campaign['budget_amount'] ?? 0), 2);
+    $estimatedCost = RateSheet::committedCampaignCost($budgetAmount, $budgetType, $campaignDays);
+    if ($budgetAmount <= 0 || $estimatedCost <= 0) {
+        set_flash('error', 'This campaign has no valid budget to duplicate.');
+        redirect(url('dashboard'));
+    }
+    $platform = strtolower(trim((string)($campaign['campaign_type'] ?? 'meta'))) ?: 'meta';
+    $adAccountId = trim((string)($campaign['zernio_ad_account_id'] ?? ($spec['zernio_ad_account_id'] ?? '')));
+    if ($adAccountId === '') {
+        $names = in_array($platform, ['meta', 'whatsapp'], true)
+            ? ['meta', 'facebook', 'instagram', 'metaads']
+            : [$platform];
+        $marks = implode(',', array_fill(0, count($names), '?'));
+        $acct = db()->fetchOne(
+            "SELECT external_account_id FROM connected_accounts
+              WHERE user_id = ? AND gateway_provider = 'zernio' AND account_type = 'ad_account'
+                AND status = 'connected' AND LOWER(platform_name) IN ({$marks})
+              ORDER BY id ASC LIMIT 1",
+            array_merge([$userId], $names)
+        );
+        $adAccountId = trim((string)($acct['external_account_id'] ?? ''));
+    }
+    if ($adAccountId === '') {
+        set_flash('error', 'No connected ad account was found for this campaign\'s network — connect it, then duplicate again.');
+        redirect(url('dashboard'));
+    }
+
+    $newName = mb_substr((string)$campaign['campaign_name'] . ' (copy)', 0, 190);
+    try {
+        db()->query("BEGIN");
+        $affected = db()->query(
+            "UPDATE users SET ad_credits = ad_credits - ? WHERE id = ? AND ad_credits >= ?",
+            [$estimatedCost, $userId, $estimatedCost]
+        )->rowCount();
+        if ($affected < 1) {
+            throw new \RuntimeException('insufficient ad credits');
+        }
+        unset($spec['credits_refunded_at'], $spec['queued_job_id']);
+        $spec = array_merge($spec, RateSheet::commitmentSpec($budgetAmount, $budgetType, $campaignDays, null, $estimatedCost));
+        $spec['launch_fee_ngn'] = $estimatedCost;
+        $spec['platforms'] = [$platform];
+        $spec['gateway'] = 'zernio';
+        $spec['duplicated_from'] = $cId;
+        $newId = db()->insert('ad_campaigns', [
+            'user_id'            => $userId,
+            'campaign_name'      => $newName,
+            'campaign_type'      => $platform,
+            'objective'          => (string)($campaign['objective'] ?? 'conversions'),
+            'budget_type'        => $budgetType,
+            'budget_amount'      => $budgetAmount,
+            'targeting_spec'     => json_encode($spec),
+            'headline'           => (string)($campaign['headline'] ?? ''),
+            'primary_text'       => (string)($campaign['primary_text'] ?? ''),
+            'destination_url'    => (string)($campaign['destination_url'] ?? ''),
+            'creative_media_url' => (string)($campaign['creative_media_url'] ?? ''),
+            'status'             => 'pending',
+            'autopilot_enabled'  => (int)($campaign['autopilot_enabled'] ?? 0),
+        ]);
+        db()->insert('transactions', [
+            'user_id'  => $userId,
+            'gateway'  => 'wallet',
+            'type'     => 'ad_campaign_fee',
+            'amount'   => $estimatedCost,
+            'currency' => 'NGN',
+            'status'   => 'successful',
+        ]);
+        $jobId = AsyncQueue::push($userId, 'zernio_launch_ad', [
+            'internal_campaign_id' => $newId,
+            'ad_account_id'        => $adAccountId,
+            'platforms'            => [$platform],
+        ], null, 'campaign:' . $newId);
+        if ($jobId <= 0) {
+            throw new \RuntimeException('queue-unavailable');
+        }
+        db()->query("COMMIT");
+        set_flash('success', "Duplicated as '{$newName}' and queued for launch (job #{$jobId}). The committed budget of " . price_ngn_fmt($estimatedCost) . " was charged again, exactly like a fresh campaign.");
+    } catch (\Throwable $e) {
+        try { db()->query("ROLLBACK"); } catch (\Throwable $ignored) {}
+        if ($e->getMessage() === 'insufficient ad credits') {
+            set_flash('error', 'Insufficient ad credits to duplicate this campaign — you need ' . price_ngn_fmt($estimatedCost) . '. Please top up your wallet.');
+        } else {
+            error_log('Campaign duplicate failed: ' . $e->getMessage());
+            set_flash('error', "Could not duplicate '{$campaign['campaign_name']}' — nothing was charged. Please try again.");
+        }
+    }
+    redirect(url('dashboard'));
+}
+
 $pageTitle = 'Dashboard — ' . get_setting('site_name', 'Adsbooster.net');
 require_once __DIR__ . '/includes/app_header.php';
 
@@ -124,7 +259,7 @@ $connectedAdPlatforms = array_column($adAccounts, 'platform_name');
 // Backward compatibility array
 $connectedPlatforms = array_merge($connectedOrganicPlatforms, $connectedAdPlatforms);
 
-$recentCampaigns = db()->fetchAll("SELECT id, campaign_name, campaign_type, status, budget_amount, zernio_campaign_id, created_at FROM ad_campaigns WHERE user_id = ? ORDER BY created_at DESC LIMIT 6", [$userId]);
+$recentCampaigns = db()->fetchAll("SELECT id, campaign_name, campaign_type, status, budget_amount, zernio_campaign_id, created_at FROM ad_campaigns WHERE user_id = ? AND status <> 'deleted' ORDER BY created_at DESC LIMIT 6", [$userId]);
 $recentTransactions = db()->fetchAll("SELECT id, type, amount, currency, gateway, gateway_reference, status, created_at FROM transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 6", [$userId]);
 
 $hour = (int)date('H');
@@ -432,6 +567,22 @@ if (time() > $promptDismissed) {
                                             </button>
                                         </form>
                                         <a href="<?= url('edit-campaign', ['id' => (int)$c['id']]) ?>" class="btn-outline-dark btn-sm" style="padding:4px 8px;font-size:11.5px">Edit</a>
+                                        <form method="POST" style="display:inline-block;margin-right:4px;" onsubmit="return confirm('Duplicate this campaign? It launches a fresh copy and charges its full committed budget again.');">
+                                            <?php csrf_field(); ?>
+                                            <input type="hidden" name="action" value="duplicate_campaign">
+                                            <input type="hidden" name="campaign_id" value="<?= (int)$c['id'] ?>">
+                                            <button type="submit" class="btn-outline-dark btn-sm" title="Duplicate Campaign" style="padding:4px 8px;font-size:11.5px">
+                                                <i class="ph ph-copy"></i> Duplicate
+                                            </button>
+                                        </form>
+                                        <form method="POST" style="display:inline-block;" onsubmit="return confirm('Delete this campaign on the ad network? This cannot be undone from here.');">
+                                            <?php csrf_field(); ?>
+                                            <input type="hidden" name="action" value="delete_campaign">
+                                            <input type="hidden" name="campaign_id" value="<?= (int)$c['id'] ?>">
+                                            <button type="submit" class="btn-outline-dark btn-sm" title="Delete Campaign" style="padding:4px 8px;font-size:11.5px;color:#ff8a8a">
+                                                <i class="ph ph-trash"></i> Delete
+                                            </button>
+                                        </form>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
