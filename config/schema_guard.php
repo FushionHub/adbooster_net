@@ -406,6 +406,52 @@ class SchemaGuard
             KEY `idx_team_invitations_owner` (`owner_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
+        // Talent marketplace jobs (jobs.php / create-job.php) and the
+        // visitor tracker log (written on every public page). Neither was
+        // guaranteed by the guard: on a database restored without them the
+        // jobs page fatalled with an uncaught PDOException (HTTP 500,
+        // found by HTTP crawl 2026-12-31) and the tracker logged errors.
+        // Shapes mirror database/adsbooster_complete.sql.
+        'jobs' => "CREATE TABLE IF NOT EXISTS `jobs` (
+            `id` INT NOT NULL AUTO_INCREMENT,
+            `user_id` INT NOT NULL,
+            `title` VARCHAR(255) NOT NULL,
+            `slug` VARCHAR(255) NOT NULL,
+            `category` VARCHAR(100) NULL DEFAULT 'general',
+            `job_type` VARCHAR(50) NULL DEFAULT 'full_time',
+            `location_type` VARCHAR(50) NULL DEFAULT 'remote',
+            `location` VARCHAR(255) NULL,
+            `salary_min` DECIMAL(10,2) NULL,
+            `salary_max` DECIMAL(10,2) NULL,
+            `salary_currency` VARCHAR(10) NULL DEFAULT 'USD',
+            `salary_period` VARCHAR(20) NULL DEFAULT 'month',
+            `description` LONGTEXT NULL,
+            `requirements` TEXT NULL,
+            `skills_required` VARCHAR(500) NULL,
+            `status` VARCHAR(20) NULL DEFAULT 'open',
+            `featured` TINYINT(1) NULL DEFAULT 0,
+            `views_count` INT NULL DEFAULT 0,
+            `applications_count` INT NULL DEFAULT 0,
+            `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_jobs_slug` (`slug`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        'visitor_logs' => "CREATE TABLE IF NOT EXISTS `visitor_logs` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT NULL,
+            `ip` VARCHAR(45) NULL,
+            `user_agent` VARCHAR(500) NULL,
+            `browser` VARCHAR(60) NULL,
+            `os` VARCHAR(60) NULL,
+            `device_type` VARCHAR(20) NULL,
+            `request_uri` VARCHAR(500) NULL,
+            `country` VARCHAR(60) NULL,
+            `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_visitor_logs_created` (`created_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
         // Meta instant-form submissions pulled from Zernio
         // (GET /v2/lead-forms/{formId}/leads by cron/queue_worker). One row
         // per gateway lead, deduplicated on gateway_lead_id. PII lives in

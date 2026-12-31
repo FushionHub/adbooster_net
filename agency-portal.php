@@ -453,7 +453,7 @@ require_once __DIR__ . '/includes/app_header.php';
             <select name="item_type" class="form-select" required>
               <option value="ad_campaign">Ad Campaign</option>
               <option value="social_post">Social Post</option>
-              <option value="ugc_video">UGC Video</option>
+              <option value="ugc_video">Short-Form Video</option>
               <option value="report">Performance Report</option>
             </select>
           </div>

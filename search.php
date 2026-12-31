@@ -162,7 +162,13 @@ require_once __DIR__ . '/includes/header.php';
                         <a href="<?= url('bounty-details', ['id' => $bounty['id']]) ?>"
                            class="bg-white-06 border border-neutral-700 tw-rounded-xl d-block text-decoration-none hover-border-main-600 tw-transition h-100 tw-p-5">
                             <div class="d-flex align-items-center justify-content-between tw-mb-2">
-                                <span class="badge bg-white-06 text-white rounded-pill tw-px-3 tw-py-1 tw-text-xs text-capitalize"><?= e(str_replace('_', ' ', (string)($bounty['content_type'] ?? ''))) ?></span>
+                                <span class="badge bg-white-06 text-white rounded-pill tw-px-3 tw-py-1 tw-text-xs"><?= e(match ((string)($bounty['content_type'] ?? '')) {
+                                    'ugc_talking_head' => 'Talking-Head Review',
+                                    'unboxing' => 'Unboxing',
+                                    'tutorial' => 'Tutorial',
+                                    'lifestyle_testimonial' => 'Lifestyle Testimonial',
+                                    default => ucwords(str_replace('_', ' ', (string)($bounty['content_type'] ?? ''))),
+                                }) ?></span>
                                 <small class="text-white-50 text-capitalize"><?= e(str_replace('_', ' ', (string)($bounty['platform'] ?? ''))) ?></small>
                             </div>
                             <h5 class="text-white fw-bold tw-mb-2"><?= e($bounty['title']) ?></h5>
