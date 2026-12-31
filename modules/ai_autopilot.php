@@ -33,8 +33,11 @@ require_once __DIR__ . '/audit_log.php';
  *     contract inherited from AutoBuyerEngine::getCampaignCalculatedMetrics).
  *
  * auto_boost_organic / auto_post_enabled are stored in the config but NOT
- * acted on yet: no documented Zernio "boost post" endpoint was verified
- * against the V2 docs, and inventing one is prohibited. Organic promotion
+ * acted on autonomously: the boost endpoint IS documented
+ * (POST /v2/ad-accounts/{id}/boosts) and shipped as a manual,
+ * user-consented action (post-history Boost form + zernio_boost_post
+ * job, PR #34), but per-network goal/currency semantics cannot be
+ * live-verified here, so no autonomous spend is wired. Organic promotion
  * of confirmed ad launches already exists (worker job organic_promote_ad).
  */
 final class AiAutopilot
