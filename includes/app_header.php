@@ -1534,6 +1534,9 @@ body.nav-open { overflow: hidden; touch-action: none; }
           <a href="<?= url('inbox') ?>" class="nav-item <?= $_appPage==='inbox'?'active':'' ?>">
             <i class="ph ph-inbox"></i> <span>Inbox</span>
           </a>
+          <a href="<?= url('creator-campaigns') ?>" class="nav-item <?= $_appPage==='creator-campaigns'?'active':'' ?>">
+            <i class="ph ph-hand-coins"></i> <span>Creators</span>
+          </a>
           <a href="<?= url('post-history') ?>" class="nav-item <?= $_appPage==='post-history'?'active':'' ?>">
             <i class="ph ph-clock-counter-clockwise"></i> <span>Post history</span>
           </a>
