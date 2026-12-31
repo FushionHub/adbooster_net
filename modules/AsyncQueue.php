@@ -1679,7 +1679,8 @@ class AsyncQueue
      */
     private static function applyWebhookInbox(string $type, array $data, array $object, callable $log): string
     {
-        $accountId = trim((string)($data['account']['id'] ?? ($object['accountId'] ?? '')));
+        $envelopeData = is_array($data['data'] ?? null) ? $data['data'] : [];
+        $accountId = trim((string)($envelopeData['account']['id'] ?? ($object['accountId'] ?? '')));
         $externalId = trim((string)($object['id'] ?? ''));
         if ($externalId === '') {
             return 'no object id in payload';
@@ -1715,7 +1716,7 @@ class AsyncQueue
         }
         $userId = (int)$owner['user_id'];
 
-        $platformRaw = strtolower(trim((string)($object['platform'] ?? ($data['account']['platform'] ?? ''))));
+        $platformRaw = strtolower(trim((string)($object['platform'] ?? ($envelopeData['account']['platform'] ?? ''))));
         $platform = match (true) {
             str_contains($platformRaw, 'instagram') => 'instagram',
             str_contains($platformRaw, 'facebook') || $platformRaw === 'meta' => 'facebook',
@@ -1742,7 +1743,7 @@ class AsyncQueue
         if ($messageType === 'comment' && count($parts) >= 3) {
             $postContextId = $parts[1];
         }
-        $conversationId = trim((string)($object['conversationId'] ?? ($data['conversation']['id'] ?? ''))) ?: null;
+        $conversationId = trim((string)($object['conversationId'] ?? ($envelopeData['conversation']['id'] ?? ''))) ?: null;
 
         $rowId = db()->insert('social_inbox_messages', [
             'user_id'             => $userId,
