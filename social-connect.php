@@ -245,7 +245,7 @@ $connectedAdPlatforms      = array_column($adAccounts, 'platform_name');
 $organicList = [
     'facebook'  => ['label' => 'Facebook',       'icon' => 'ph-facebook-logo', 'color' => '#1877F2', 'desc' => 'Pages, groups, and auto-feed scheduling'],
     'instagram' => ['label' => 'Instagram',      'icon' => 'ph-instagram-logo','color' => '#E4405F', 'desc' => 'Feed posts, carousels, and 9:16 reels'],
-    'tiktok'    => ['label' => 'TikTok',         'icon' => 'ph-tiktok-logo',   'color' => '#00f2fe', 'desc' => 'Short-form UGC video clips & sounds'],
+    'tiktok'    => ['label' => 'TikTok',         'icon' => 'ph-tiktok-logo',   'color' => '#00f2fe', 'desc' => 'Short-form video clips & sounds'],
     'twitter'   => ['label' => 'Twitter / X',    'icon' => 'ph-x-logo',        'color' => '#f8fafc', 'desc' => 'Instant updates, threads, and viral hooks'],
     'linkedin'  => ['label' => 'LinkedIn',       'icon' => 'ph-linkedin-logo', 'color' => '#0A66C2', 'desc' => 'Professional thought leadership & articles'],
     'pinterest' => ['label' => 'Pinterest',      'icon' => 'ph-pinterest-logo','color' => '#E60023', 'desc' => 'Product pins, lifestyle boards & traffic'],
@@ -254,7 +254,7 @@ $organicList = [
 
 $adList = [
     'meta'      => ['label' => 'Meta Ads (FB & IG)', 'icon' => 'ph-facebook-logo',  'color' => '#1877F2', 'desc' => 'Advantage+ shopping, dynamic creative feeds, and retargeting'],
-    'tiktok'    => ['label' => 'TikTok Ads Manager', 'icon' => 'ph-video-camera',   'color' => '#00f2fe', 'desc' => 'Spark ads, in-feed video ads, and high-converting UGC'],
+    'tiktok'    => ['label' => 'TikTok Ads Manager', 'icon' => 'ph-video-camera',   'color' => '#00f2fe', 'desc' => 'Spark ads, in-feed video ads, and high-converting creator video'],
     'google'    => ['label' => 'Google Ads & PMax',  'icon' => 'ph-google-logo',    'color' => '#4285F4', 'desc' => 'High-intent search, Performance Max, and YouTube video ads'],
     'linkedin'  => ['label' => 'LinkedIn Ads',       'icon' => 'ph-linkedin-logo',  'color' => '#0A66C2', 'desc' => 'B2B lead-gen campaigns, sponsored content, and job ads'],
     'pinterest' => ['label' => 'Pinterest Ads',      'icon' => 'ph-pinterest-logo', 'color' => '#E60023', 'desc' => 'Product pins, shopping spotlights, and affinity targeting'],
@@ -318,7 +318,7 @@ require_once __DIR__ . '/includes/app_header.php';
                 </div>
                 <div>
                     <h4 style="margin:0;font-size:16px;font-weight:700;color:#fff">Zernio — Organic Publishing Gateway</h4>
-                    <p style="margin:2px 0 0;font-size:12.5px;color:var(--fg3)">Multi-account organic post scheduling, UGC video distribution, and calendar sync.</p>
+                    <p style="margin:2px 0 0;font-size:12.5px;color:var(--fg3)">Multi-account organic post scheduling, short-form video distribution, and calendar sync.</p>
                 </div>
             </div>
             <a href="<?= url('post-creator') ?>" class="btn-accent btn-sm">

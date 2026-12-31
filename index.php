@@ -1145,7 +1145,7 @@ if (empty($homepageReviews)) {
                     Loved by Growth Marketers, <span style="color: #c4f000;">Founders &amp; Agencies</span>
                 </h2>
                 <p class="text-white-50 font-size-16 mb-0" style="color: #94a3b8 !important;">
-                    Real feedback from performance media buyers, UGC creators, and business owners scaling with Adsbooster.
+                    Real feedback from performance media buyers, video creators, and business owners scaling with Adsbooster.
                 </p>
             </div>
             <div>

@@ -73,7 +73,7 @@ require_once __DIR__ . '/includes/app_header.php';
             <h1 class="page-title text-white fw-bold mb-1">
                 <i class="ph ph-briefcase text-accent me-2"></i> Post an Opportunity or Bounty
             </h1>
-            <p class="text-muted mb-0 font-size-14">Recruit top-tier media buyers, UGC video editors, copywriters, or growth experts.</p>
+            <p class="text-muted mb-0 font-size-14">Recruit top-tier media buyers, short-form video editors, copywriters, or growth experts.</p>
         </div>
         <div>
             <a href="<?= url('jobs') ?>" class="btn btn-outline-light rounded-pill px-3 font-size-13">
@@ -108,7 +108,7 @@ require_once __DIR__ . '/includes/app_header.php';
                     <label class="form-label fw-semibold" style="color:#e2e8f0 !important;">Category <span class="text-danger">*</span></label>
                     <select name="category" class="form-select" style="background:#080c14 !important; border:1px solid rgba(255,255,255,0.15) !important; color:#fff !important; padding:12px;">
                         <option value="Media Buying & Ads Scaling">Media Buying &amp; Ads Scaling</option>
-                        <option value="UGC Video & Reel Creation">UGC Video &amp; Reel Creation</option>
+                        <option value="Short-Form Video & Reel Creation">Short-Form Video &amp; Reel Creation</option>
                         <option value="Ad Copywriting & Scripts">Ad Copywriting &amp; Scripts</option>
                         <option value="TikTok & Meta Optimization">TikTok &amp; Meta Optimization</option>
                         <option value="SEO & Content Marketing">SEO &amp; Content Marketing</option>
@@ -171,13 +171,13 @@ require_once __DIR__ . '/includes/app_header.php';
             <!-- Requirements -->
             <div class="mb-4">
                 <label class="form-label fw-semibold" style="color:#e2e8f0 !important;">Specific Requirements / Portfolio Prerequisites</label>
-                <textarea name="requirements" rows="3" class="form-control" style="background:#080c14 !important; border:1px solid rgba(255,255,255,0.15) !important; color:#fff !important; padding:12px;" placeholder="e.g. Proven track record managing >$30k/mo ad spend, sample UGC videos, case studies..."><?= htmlspecialchars($_POST['requirements'] ?? '') ?></textarea>
+                <textarea name="requirements" rows="3" class="form-control" style="background:#080c14 !important; border:1px solid rgba(255,255,255,0.15) !important; color:#fff !important; padding:12px;" placeholder="e.g. Proven track record managing >$30k/mo ad spend, sample short-form videos, case studies..."><?= htmlspecialchars($_POST['requirements'] ?? '') ?></textarea>
             </div>
 
             <!-- Skills -->
             <div class="mb-5">
                 <label class="form-label fw-semibold" style="color:#e2e8f0 !important;">Required Skills &amp; Tools (comma-separated)</label>
-                <input type="text" name="skills_required" class="form-control" style="background:#080c14 !important; border:1px solid rgba(255,255,255,0.15) !important; color:#fff !important; padding:12px;" placeholder="e.g. Meta Ads, TikTok Ads Manager, CapCut, Premiere, ROAS Scaling, UGC" value="<?= htmlspecialchars($_POST['skills_required'] ?? '') ?>">
+                <input type="text" name="skills_required" class="form-control" style="background:#080c14 !important; border:1px solid rgba(255,255,255,0.15) !important; color:#fff !important; padding:12px;" placeholder="e.g. Meta Ads, TikTok Ads Manager, CapCut, Premiere, ROAS Scaling" value="<?= htmlspecialchars($_POST['skills_required'] ?? '') ?>">
             </div>
 
             <div class="d-flex align-items-center gap-3">

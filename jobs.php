@@ -3,7 +3,7 @@
 require_once __DIR__ . '/config/site_setting_and_config.php';
 
 $pageTitle = 'Advertising & Creative Talent Marketplace — ' . get_setting('site_name', 'Adsbooster.net');
-$pageDescription = 'Discover high-paying advertising contracts, media buying roles, UGC video editing gigs, and freelance bounties.';
+$pageDescription = 'Discover high-paying advertising contracts, media buying roles, short-form video editing gigs, and freelance bounties.';
 
 $currentUserId = is_logged_in() ? current_user_id() : 0;
 
@@ -66,7 +66,7 @@ $jobs = db()->fetchAll(
 $categories = [
     'All Categories',
     'Media Buying & Ads Scaling',
-    'UGC Video & Reel Creation',
+    'Short-Form Video & Reel Creation',
     'Ad Copywriting & Scripts',
     'TikTok & Meta Optimization',
     'SEO & Content Marketing',
@@ -90,7 +90,7 @@ require_once __DIR__ . '/includes/header.php';
                 </div>
                 <h1 class="h2 text-white fw-bold mb-2">Advertising, Video &amp; Growth Jobs</h1>
                 <p class="text-muted mb-0 font-size-15 max-w-700-px">
-                    Hire verified media buyers, UGC creators, and ad copywriters — or apply to performance marketing contracts.
+                    Hire verified media buyers, video creators, and ad copywriters — or apply to performance marketing contracts.
                 </p>
             </div>
             <div class="d-flex align-items-center gap-3">

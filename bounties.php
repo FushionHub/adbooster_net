@@ -9,7 +9,7 @@ if (!is_logged_in()) {
     redirect(url('login'));
 }
 
-$pageTitle = 'Creator Escrow Bounties & UGC Marketplace — Adsbooster.net';
+$pageTitle = 'Creator Escrow Bounties & Marketplace — Adsbooster.net';
 $user   = current_user();
 $userId = current_user_id();
 
@@ -96,7 +96,7 @@ require_once __DIR__ . '/includes/app_header.php';
             <i class="ph ph-sparkle me-1"></i> AI Video Quality Check
           </span>
         </div>
-        <h2 class="h3 fw-bold mb-1 text-white">Creator Escrow Bounties & UGC Hub</h2>
+        <h2 class="h3 fw-bold mb-1 text-white">Creator Escrow Bounties Hub</h2>
         <p class="text-secondary mb-0" style="max-width:640px;">
           Brands deposit funds safely into escrow. Creators submit video drafts with instant AI compliance scans.
           Fast payouts on approval.
@@ -209,7 +209,13 @@ require_once __DIR__ . '/includes/app_header.php';
               <div class="p-3 rounded-3 bg-dark border border-secondary border-opacity-25 mb-3 small">
                 <div class="d-flex justify-content-between text-secondary mb-2">
                   <span>Format:</span>
-                  <strong class="text-white"><?= e(ucwords(str_replace('_', ' ', (string)$b['content_type']))) ?></strong>
+                  <strong class="text-white"><?= e(match ((string)($b['content_type'] ?? '')) {
+                      'ugc_talking_head' => 'Talking-Head Review',
+                      'unboxing' => 'Unboxing',
+                      'tutorial' => 'Tutorial',
+                      'lifestyle_testimonial' => 'Lifestyle Testimonial',
+                      default => ucwords(str_replace('_', ' ', (string)($b['content_type'] ?? ''))),
+                  }) ?></strong>
                 </div>
                 <div class="d-flex justify-content-between text-secondary mb-2">
                   <span>Brand:</span>

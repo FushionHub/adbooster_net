@@ -157,7 +157,7 @@ try {
         throw new RuntimeException('server did not start');
     }
 
-    foreach (['/', '/login', '/register', '/cookie-policy', '/privacy', '/terms', '/about'] as $page) {
+    foreach (['/', '/login', '/register', '/cookie-policy', '/privacy', '/terms', '/about', '/jobs'] as $page) {
         $r = $http('GET', $page);
         check("GET {$page} renders (200, no fatal)", $r['code'] === 200 && !str_contains($r['body'], 'Fatal error'), 'HTTP ' . $r['code']);
     }

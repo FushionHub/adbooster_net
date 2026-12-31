@@ -53,7 +53,7 @@ require_once __DIR__ . '/includes/app_header.php';
         <?= csrf_field() ?>
         <div class="mb-3">
           <label class="form-label small text-secondary fw-semibold">Bounty Title</label>
-          <input type="text" name="title" class="form-control" placeholder="e.g. 15s UGC Talking Head Review for Organic Skincare Brand" required>
+          <input type="text" name="title" class="form-control" placeholder="e.g. 15s Talking-Head Review for Organic Skincare Brand" required>
         </div>
 
         <div class="row g-3 mb-3">
