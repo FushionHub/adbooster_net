@@ -16,6 +16,7 @@ require_once __DIR__ . '/config/site_setting_and_config.php';
 require_once __DIR__ . '/includes/auth_guard.php';
 require_once __DIR__ . '/modules/ThirdPartyGateway.php';
 require_once __DIR__ . '/modules/AsyncQueue.php';
+require_once __DIR__ . '/modules/step_up.php';
 
 $pageTitle = 'Creator Campaigns — ' . get_setting('site_name', 'Adsbooster.net');
 $userId = (int)current_user_id();
@@ -24,6 +25,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify()) {
         set_flash('error', 'Invalid security token.');
         redirect(url('creator-campaigns'));
+    }
+
+    // Lifecycle / moderation actions (§7F slice 2): queued worker jobs,
+    // ownership re-verified by the worker against the live campaign.
+    if (trim((string)($_POST['moderation_action'] ?? '')) !== '') {
+        $modAction = trim((string)$_POST['moderation_action']);
+        $campaignId = trim((string)($_POST['campaign_id'] ?? ''));
+        $subjectId = trim((string)($_POST['subject_id'] ?? ''));
+        $allowed = ['activate', 'pause', 'close', 'invite_link', 'participant_approve', 'participant_deny',
+            'participant_remove', 'submission_approve', 'submission_reject', 'submission_reopen',
+            'sample_approve', 'sample_decline', 'sample_ship'];
+        if (!in_array($modAction, $allowed, true) || $campaignId === '') {
+            set_flash('error', 'Unknown creator action.');
+            redirect(url('creator-campaigns') . '?campaign=' . urlencode($campaignId));
+        }
+        if (in_array($modAction, ['close'], true)) {
+            require_step_up('creator_campaign_close');
+        }
+        $body = [];
+        if ($modAction === 'submission_reject') {
+            $body['reason'] = trim((string)($_POST['reason'] ?? ''));
+            if ($body['reason'] === '') {
+                set_flash('error', 'A rejection reason is required.');
+                redirect(url('creator-campaigns') . '?campaign=' . urlencode($campaignId));
+            }
+        }
+        if ($modAction === 'sample_ship') {
+            $body['trackingUrl'] = trim((string)($_POST['tracking_url'] ?? '')) ?: null;
+        }
+        $jobId = AsyncQueue::push($userId, 'zernio_creator_action', [
+            'action'      => $modAction,
+            'campaign_id' => $campaignId,
+            'subject_id'  => $subjectId,
+            'body'        => $body,
+        ]);
+        if ($jobId > 0) {
+            set_flash('success', 'Action queued (job #' . $jobId . ') — the worker verifies campaign ownership, then Zernio applies it.');
+        } else {
+            set_flash('error', 'Action could NOT be queued.');
+        }
+        redirect(url('creator-campaigns') . '?campaign=' . urlencode($campaignId));
     }
     $econ = ['type' => trim((string)($_POST['econ_type'] ?? ''))];
     foreach ([
@@ -150,6 +192,71 @@ require_once __DIR__ . '/includes/app_header.php';
             </div>
             <button type="submit" class="btn-accent btn-sm" style="margin-top:16px">Queue campaign creation</button>
         </form>
+    </div>
+
+    <!-- Campaign console (§7F slice 2): pick a campaign to moderate it -->
+    <div class="card-dark" style="padding:24px;margin-top:24px">
+        <h5 style="font-weight:700;margin-bottom:8px;color:var(--fg)">Campaign console</h5>
+        <p style="font-size:12px;color:var(--fg3);margin-bottom:14px">Live lists come from Zernio. Every button queues a worker job that re-verifies the campaign belongs to your Zernio profile before acting. Closing a campaign requires a fresh 2FA step-up.</p>
+        <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+            <input type="text" name="campaign" class="form-control" style="max-width:360px" placeholder="Campaign ID" value="<?= e((string)($_GET['campaign'] ?? '')) ?>" required>
+            <button type="submit" class="btn-outline-dark btn-sm">Load</button>
+        </form>
+        <?php if (!empty($_GET['campaign'])): $cid = trim((string)$_GET['campaign']); ?>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px">
+            <?php foreach (['activate' => 'Activate', 'pause' => 'Pause', 'invite_link' => 'Create invite link'] as $act => $label): ?>
+                <form method="POST"><?= csrf_field() ?><input type="hidden" name="moderation_action" value="<?= e($act) ?>"><input type="hidden" name="campaign_id" value="<?= e($cid) ?>"><button class="btn-outline-dark btn-sm" type="submit"><?= e($label) ?></button></form>
+            <?php endforeach; ?>
+            <form method="POST" onsubmit="return confirm('Close this campaign? This cannot be undone here.')"><?= csrf_field() ?><input type="hidden" name="moderation_action" value="close"><input type="hidden" name="campaign_id" value="<?= e($cid) ?>"><button class="btn-outline-dark btn-sm" type="submit">Close campaign</button></form>
+        </div>
+        <?php
+        $consoleSections = [
+            'participants' => 'Participants', 'submissions' => 'Submissions', 'samples' => 'Samples',
+        ];
+        foreach ($consoleSections as $kind => $label):
+            $rows = [];
+            if (!$sandbox) {
+                try {
+                    $r = match ($kind) {
+                        'participants' => ThirdPartyGateway::listCreatorParticipants($cid, ['limit' => 20]),
+                        'submissions' => ThirdPartyGateway::listCreatorSubmissions($cid, ['limit' => 20]),
+                        default => ThirdPartyGateway::listCreatorSamples($cid, ['limit' => 20]),
+                    };
+                    if (!empty($r['success']) && empty($r['data']['simulated']) && is_array($r['data']['data'] ?? null)) {
+                        $rows = $r['data']['data'];
+                    }
+                } catch (\Throwable $e) {
+                    error_log('[creator-campaigns] console list failed: ' . $e->getMessage());
+                }
+            }
+        ?>
+            <h6 style="font-weight:700;color:var(--fg);margin:16px 0 8px"><?= e($label) ?></h6>
+            <?php if ($sandbox): ?>
+                <p style="font-size:12px;color:var(--fg3)">Sandbox mode — live lists unavailable.</p>
+            <?php elseif ($rows === []): ?>
+                <p style="font-size:12px;color:var(--fg3)">None returned by Zernio.</p>
+            <?php else: foreach ($rows as $row): if (!is_array($row)) continue; $sid = (string)($row['id'] ?? ''); ?>
+                <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding:8px 0;align-items:center">
+                    <span style="font-size:13px"><code><?= e($sid) ?></code> · <?= e((string)($row['status'] ?? ($row['name'] ?? ''))) ?></span>
+                    <span style="display:flex;gap:6px;flex-wrap:wrap">
+                        <?php if ($kind === 'participants'): ?>
+                            <?php foreach (['participant_approve' => 'Approve', 'participant_deny' => 'Deny', 'participant_remove' => 'Remove'] as $act => $lab): ?>
+                                <form method="POST"><?= csrf_field() ?><input type="hidden" name="moderation_action" value="<?= e($act) ?>"><input type="hidden" name="campaign_id" value="<?= e($cid) ?>"><input type="hidden" name="subject_id" value="<?= e($sid) ?>"><button class="btn-outline-dark btn-sm" type="submit"><?= e($lab) ?></button></form>
+                            <?php endforeach; ?>
+                        <?php elseif ($kind === 'submissions'): ?>
+                            <form method="POST"><?= csrf_field() ?><input type="hidden" name="moderation_action" value="submission_approve"><input type="hidden" name="campaign_id" value="<?= e($cid) ?>"><input type="hidden" name="subject_id" value="<?= e($sid) ?>"><button class="btn-outline-dark btn-sm" type="submit">Approve</button></form>
+                            <form method="POST" style="display:flex;gap:6px"><?= csrf_field() ?><input type="hidden" name="moderation_action" value="submission_reject"><input type="hidden" name="campaign_id" value="<?= e($cid) ?>"><input type="hidden" name="subject_id" value="<?= e($sid) ?>"><input type="text" name="reason" class="form-control" style="width:170px" placeholder="Reason (required)" required><button class="btn-outline-dark btn-sm" type="submit">Reject</button></form>
+                            <form method="POST"><?= csrf_field() ?><input type="hidden" name="moderation_action" value="submission_reopen"><input type="hidden" name="campaign_id" value="<?= e($cid) ?>"><input type="hidden" name="subject_id" value="<?= e($sid) ?>"><button class="btn-outline-dark btn-sm" type="submit">Reopen</button></form>
+                        <?php else: ?>
+                            <?php foreach (['sample_approve' => 'Approve', 'sample_decline' => 'Decline', 'sample_ship' => 'Mark shipped'] as $act => $lab): ?>
+                                <form method="POST"><?= csrf_field() ?><input type="hidden" name="moderation_action" value="<?= e($act) ?>"><input type="hidden" name="campaign_id" value="<?= e($cid) ?>"><input type="hidden" name="subject_id" value="<?= e($sid) ?>"><button class="btn-outline-dark btn-sm" type="submit"><?= e($lab) ?></button></form>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </span>
+                </div>
+            <?php endforeach; endif; ?>
+        <?php endforeach; ?>
+        <?php endif; ?>
     </div>
 </div>
 
