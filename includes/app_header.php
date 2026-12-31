@@ -1531,6 +1531,9 @@ body.nav-open { overflow: hidden; touch-action: none; }
           <a href="<?= url('calendar') ?>" class="nav-item <?= $_appPage==='calendar'?'active':'' ?>">
             <i class="ph ph-calendar-blank"></i> <span>Content calendar</span>
           </a>
+          <a href="<?= url('inbox') ?>" class="nav-item <?= $_appPage==='inbox'?'active':'' ?>">
+            <i class="ph ph-inbox"></i> <span>Inbox</span>
+          </a>
           <a href="<?= url('post-history') ?>" class="nav-item <?= $_appPage==='post-history'?'active':'' ?>">
             <i class="ph ph-clock-counter-clockwise"></i> <span>Post history</span>
           </a>
