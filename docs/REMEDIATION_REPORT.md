@@ -121,3 +121,86 @@ none were taken on the previous report's word.
 - Apache/Laragon-specific behaviour (`.htaccess` rewrites, mod_php) not re-tested; the PHP built-in server was used with a router mirroring the rewrite rules.
 - **Data-protection decision:** `livedbsqlfile.sql` (35 MB live export: real users, emails, password hashes) is deliberately **NOT committed** to this PUBLIC repository. Note `database/dbfile.sql` (a similar live export) is already public on `origin/main` — recommend the owner removes it from history and rotates affected credentials.
 - The broader writing-block transformation (Zernio-only gateway migration, full frontend redesign, legal overhaul, CI hardening, final database audit) remains outstanding; this session executed the mandatory §20 remediation checklist.
+
+---
+
+# Session 3 — Ultimate Master Prompt (2026-12-30/31) cross-check + delivery
+
+Scope: the two attached master prompts (1288-line writing-block successor and the
+266-line "Ultimate" prompt). Method per instructions: **repository reviewed before
+any coding** — three parallel read-only audits (media-proxy, §4 findings,
+autopilot/inbox/encryption gaps) verified every claim in source; only verified
+gaps were implemented, one feature per PR (branch → PR → CI green → merge).
+
+## §4 mandatory audit items — verification results
+
+| # | Finding | Status | Evidence / fix |
+|---|---------|--------|----------------|
+| 4.1 | PHP 8.3.38+/8.4.29+ floor | **FIXED AND VERIFIED** (PR #23) | Was: no `require.php`, docs said 8.1+/8.2+/8.3+. Now composer require + platform pin (lock refreshed), README/installation/DEPLOYMENT aligned |
+| 4.2 | `charset=utf8mb4` on every PDO DSN | **FIXED AND VERIFIED** (PR #23) | Canonical path already enforced it (`config/db.php`); the one exception `database/smoke_http.php` DSN fixed |
+| 4.3 | Canonical DB bootstrap conflict | **FIXED AND VERIFIED** (PR #23) | DEPLOYMENT.md rewritten to the canonical path (create DB → db.local.php/env → guarded self-installer); nonexistent `adsbooster_master.sql` ref and fictitious `define()` snippet removed; installation.md `db.local.php` example keys corrected to `dbname/username/password` (old keys silently ignored by `config/db.php`) |
+| 4.4a | Broad `chown -R www-data` | **FIXED AND VERIFIED** (PR #23) | `root:www-data` ownership; write access only `assets/uploads` + `cache` |
+| 4.4b | Truncated `find` in DEPLOYMENT.md | **NOT FIXED — did not reproduce** | Lines 107–108 are complete (`{} \;` intact) |
+| 4.5 | Duplicate Groq row in installation.md | **FIXED AND VERIFIED** (PR #23) | Row replaced with Gemini + NVIDIA rows |
+| 4.6 | Leading-space site_settings keys in apikeys.php | **NOT FIXED — did not reproduce** | Repo-wide grep: zero `(api_key\|get_setting)\(' ` matches |
+| 4.7 | scratch/ hygiene + doc images | **FIXED AND VERIFIED** (PR #23) | `scratch/` untracked (held inspector scripts + a password-hash dump) + git-ignored; broken `screenshots/*.jpg` refs removed from features.md (no images ever existed in scratch/) |
+| 4.8 | Root SECURITY.md | **FIXED AND VERIFIED** (PR #23) | Added: disclosure process, supported versions, credential hygiene |
+| 4.9 | oauth-callback.php state/Zernio-only | **PASS — no fix needed** | Initiator shim: routes via gateway connect URLs which issue the HMAC session state; validation at the real callbacks; legacy `code+state` path errors explicitly. No direct platform exchange anywhere |
+| 4.10 | media-proxy.php hardening | **FIXED AND VERIFIED** (PR #22) | `is_public_http_url()` was defined but never called here; SVG passed the `image/*` prefix check; 12s/75s timeouts; Range-only size cap; 3xx fell through. All fixed + `MediaProxyHardeningTest`. Out-of-scope flag: `api/v1/webhooks.php` POSTs to user-registered URLs without the SSRF helper — separate follow-up |
+
+## §5 AI Autopilot
+
+| Item | Status |
+|------|--------|
+| `ai_autopilot_configs` (7 guardrail fields) | **FIXED AND VERIFIED** (PR #25 schema, PR #27 UI/engine) |
+| SCALE/HOLD/REWORK/KILL classifier in daemon | **FIXED AND VERIFIED** (PR #27; pure unit matrix + integration queue/audit tests) |
+| Kill rule exact (spend ≥ floor ∧ (CPA > target ∨ conversions = 0); PATCH pause via worker job) | **FIXED AND VERIFIED** |
+| Scale capped by step % + max daily budget + wallet | **FIXED AND VERIFIED** |
+| Audit trail actor_type='ai_autopilot' | **FIXED AND VERIFIED** (unified `audit_logs`, PR #25/#27) |
+| LLM (Groq/Gemini) in the loop | **NOT FIXED — by design**: deterministic rules classifier; the tool-calling agent remains decreases-only (existing money rules preserved) |
+| Auto-boost organic / auto-post loop | **NOT FIXED — reason provided** (PR #27): no documented Zernio "boost post" endpoint verified in V2 docs; flags stored, nothing invented. Organic promotion of confirmed launches already exists (`organic_promote_ad`) |
+
+## §6 migrations / §8 hardening
+
+| Item | Status |
+|------|--------|
+| `zernio_config` AES-256-GCM + master key env | **FIXED AND VERIFIED** (PR #25 cipher, PR #28 api_key()/webhook wiring; fail-closed, plaintext migration path retained) |
+| `zernio_profiles` mapping table | **FIXED AND VERIFIED** (PR #25/#28; cache-first outside sandbox, write-on-confirm, simulated never cached) |
+| `webhook_events` UNIQUE event_id | **ALREADY IMPLEMENTED** as `zernio_webhook_events` (verified, PR #25 audit) |
+| `audit_logs` append-only unified | **FIXED AND VERIFIED** (PR #25 table, PR #26 writer; INSERT-only by convention) |
+| `async_job_queue.zernio_job_id` + `retry_after` | **FIXED AND VERIFIED** (PR #25 columns, PR #28 failJob mirror + handler stamp) |
+| 2FA step-up for cap raises / key rotation / impersonation expiry 15–30 min | **FIXED AND VERIFIED** (PR #26: 20-min action-scoped proofs, 30-min admin freshness + impersonation expiry, step-up page, disable-2FA gating. Key *rotation* itself remains env/file-side per admin key policy — the gate exists for when a rotation endpoint is added) |
+| Security headers CSP/nosniff/XFO/Referrer | **ALREADY IMPLEMENTED** (PR #14, verified in session) |
+
+## §7F Unified Inbox & automations
+
+| Item | Status |
+|------|--------|
+| Gateway inbox reads (conversations/messages/comments) | **FIXED AND VERIFIED** against live V2 docs (PR #29) |
+| Webhook ingestion comment.*/mention.*/conversation.started/message.received | **FIXED AND VERIFIED** (PR #29; integration tests incl. dedupe) |
+| Keyword comment-to-DM (`POST /v2/comments/{id}/private-replies`) | **FIXED AND VERIFIED** (PR #29 worker job, ownership-checked, subject-deduped) |
+| DM send (`POST /v2/messages`) + inbox page + rules UI | **FIXED AND VERIFIED** (PR #30/#32 sandbox-hold + refusal tests) |
+| Creators & payouts via Zernio | **NOT FIXED — reason provided**: no creator-tracking endpoint was verified against the V2 docs in this pass; escrow bounties remain the existing independent implementation. Needs a docs-verified contract before any code |
+
+## §7A–E, §7G, §8–9 (advertising, destinations, WhatsApp/CTWA, tracking+GTM, GBP, networks, teams, billing, legal, fake-data)
+
+**Already delivered and re-verified this session** (PRs #2–#19, ENGINEERING_REPORT §4–5): Zernio-only V2 gateway + SDK, Meta destinations incl. CTWA + lead forms, server-side tracking with `GTM-NZDVJ9PK` consent-gated loader, GBP locations/reviews/insights, 13-network matrix, team RBAC + audit, fake-proof purge, legal suite (content still needs qualified legal review). No regressions: full suite re-run below.
+
+## Verification executed (session 3)
+
+| Check | Result |
+|-------|--------|
+| `php -l` every touched file | clean |
+| PHPUnit full suite (MySQL 3307, `DB_PORT=3307`) | **368 tests, 1221 assertions — OK** (was 330/1121) |
+| `database/smoke_gateways.php` | **36/36** |
+| `database/smoke_simulated_guards.php` | **5/5** |
+| `database/smoke_http.php` | **20/20** |
+| CI (GitHub Actions, PRs #20–#32) | phpunit + security green on every PR |
+| Live Zernio mutating flows | **NOT RUN** — no connected accounts/live key in this environment; all new gateway paths sandbox-tested with fail-closed simulated holds (`InboxReplyTest`) |
+
+## Honest limitations (session 3)
+
+- Live Zernio verification of the new inbox sends, autopilot mutations and encrypted-config resolution still needs a live key + connected accounts; sandbox evidence only.
+- Full page-by-page frontend overhaul and legal-substance review remain open (incremental design system already landed in earlier sessions).
+- `database/dbfile.sql` in public history + credential rotation still require owner authorization (unchanged from session 2).
+- One lost-work incident: an unpushed Autopilot worktree was wiped by an environment restart; the feature was rebuilt and shipped (PR #27). Branches are now pushed at every commit.
