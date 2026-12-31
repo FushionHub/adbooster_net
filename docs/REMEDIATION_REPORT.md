@@ -146,7 +146,7 @@ gaps were implemented, one feature per PR (branch → PR → CI green → merge)
 | 4.7 | scratch/ hygiene + doc images | **FIXED AND VERIFIED** (PR #23) | `scratch/` untracked (held inspector scripts + a password-hash dump) + git-ignored; broken `screenshots/*.jpg` refs removed from features.md (no images ever existed in scratch/) |
 | 4.8 | Root SECURITY.md | **FIXED AND VERIFIED** (PR #23) | Added: disclosure process, supported versions, credential hygiene |
 | 4.9 | oauth-callback.php state/Zernio-only | **PASS — no fix needed** | Initiator shim: routes via gateway connect URLs which issue the HMAC session state; validation at the real callbacks; legacy `code+state` path errors explicitly. No direct platform exchange anywhere |
-| 4.10 | media-proxy.php hardening | **FIXED AND VERIFIED** (PR #22) | `is_public_http_url()` was defined but never called here; SVG passed the `image/*` prefix check; 12s/75s timeouts; Range-only size cap; 3xx fell through. All fixed + `MediaProxyHardeningTest`. Out-of-scope flag: `api/v1/webhooks.php` POSTs to user-registered URLs without the SSRF helper — separate follow-up |
+| 4.10 | media-proxy.php hardening | **FIXED AND VERIFIED** (PR #22) | `is_public_http_url()` was defined but never called here; SVG passed the `image/*` prefix check; 12s/75s timeouts; Range-only size cap; 3xx fell through. All fixed + `MediaProxyHardeningTest`. Flagged follow-up also closed: `api/v1/webhooks.php` now fail-closed SSRF-gates registration, test ping and every delivery; PolicyScanner fail-open guard + redirect follow fixed (PR #37) |
 
 ## §5 AI Autopilot
 
@@ -158,7 +158,7 @@ gaps were implemented, one feature per PR (branch → PR → CI green → merge)
 | Scale capped by step % + max daily budget + wallet | **FIXED AND VERIFIED** |
 | Audit trail actor_type='ai_autopilot' | **FIXED AND VERIFIED** (unified `audit_logs`, PR #25/#27) |
 | LLM (Groq/Gemini) in the loop | **NOT FIXED — by design**: deterministic rules classifier; the tool-calling agent remains decreases-only (existing money rules preserved) |
-| Auto-boost organic / auto-post loop | **FIXED AND VERIFIED (sandbox)** (PR #34 manual path; PR #35 autopilot): boost contract verified from the OpenAPI spec (goal free-string, ad-account `currency` field); autopilot queues at most one lifetime boost per run for the top-decile recent post, once per post/week, converting USD→NGN only for NGN accounts and skipping (logged) any other currency; sandbox never boosts. Auto-post generation remains stored-only. Live verification still needs a live key + connected accounts |
+| Auto-boost organic / auto-post loop | **FIXED AND VERIFIED (sandbox)** (PR #34 manual boost; PR #35 autopilot boost; PR #39 auto-post): boost contract verified from the OpenAPI spec (goal free-string, ad-account `currency` field); autopilot queues at most one lifetime boost per run for the top-decile recent post, once per post/week, converting USD→NGN only for NGN accounts and skipping (logged) any other currency; auto-post schedules at most one AI variation per user/week modeled on the winning post (credits refunded on any AI failure, nothing scheduled). Sandbox never boosts/posts. Live verification still needs a live key + connected accounts |
 
 ## §6 migrations / §8 hardening
 
@@ -180,7 +180,7 @@ gaps were implemented, one feature per PR (branch → PR → CI green → merge)
 | Webhook ingestion comment.*/mention.*/conversation.started/message.received | **FIXED AND VERIFIED** (PR #29; integration tests incl. dedupe) |
 | Keyword comment-to-DM (`POST /v2/comments/{id}/private-replies`) | **FIXED AND VERIFIED** (PR #29 worker job, ownership-checked, subject-deduped) |
 | DM send (`POST /v2/messages`) + inbox page + rules UI | **FIXED AND VERIFIED** (PR #30/#32 sandbox-hold + refusal tests) |
-| Creators & payouts via Zernio | **PARTIALLY FIXED** (PR #36): full OpenAPI spec fetched (`zernio.com/openapi-v2.json`, 1029 paths) — creator-campaigns list/get/create implemented from exact schemas (economics oneOf variants, const types, required fields), worker-only creation with spec builder, live-mode list page. Remaining (participant/sample/submission moderation, creator portal, treasury payouts) needs live verification + its own epic; escrow bounties remain the on-platform payout rail today |
+| Creators & payouts via Zernio | **PARTIALLY FIXED** (PR #36 create+list; PR #38 moderation): full OpenAPI spec fetched (`zernio.com/openapi-v2.json`, 1029 paths) — campaign create/list/get, participants/submissions/samples moderation queues, lifecycle actions (activate/pause/close, invite links, adjustments) all from exact schemas, worker-only with live ownership re-verification. Remaining: creator-portal hosted pages and treasury payouts (Zernio pays by card from a saved payout card — needs live account setup to verify); escrow bounties remain the on-platform payout rail today |
 | Post boost (create-ad-account-boost) | **FIXED AND VERIFIED (manual path)** (PR #34): documented `POST /v2/ad-accounts/{id}/boosts` gateway + worker job + post-history Boost form; autopilot auto-boost stays unwired (per-network goal/currency semantics not live-verifiable here — no autonomous spend) |
 
 ## §7A–E, §7G, §8–9 (advertising, destinations, WhatsApp/CTWA, tracking+GTM, GBP, networks, teams, billing, legal, fake-data)
