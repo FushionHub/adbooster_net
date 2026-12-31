@@ -113,9 +113,11 @@ final class ZernioWebhookTest extends TestCase
         self::assertTrue(ZernioWebhook::isHandled('post.published'));
         self::assertTrue(ZernioWebhook::isHandled('post.platform.failed'));
         self::assertTrue(ZernioWebhook::isHandled('account.recovered'));
-        // Inbox/comment families are OUT of product scope and must never be applied.
-        self::assertFalse(ZernioWebhook::isHandled('message.received'));
-        self::assertFalse(ZernioWebhook::isHandled('comment.received'));
+        // Inbox families entered scope with master prompt §7F (unified
+        // inbox + comment-to-DM): they are now applied by the worker.
+        self::assertTrue(ZernioWebhook::isHandled('message.received'));
+        self::assertTrue(ZernioWebhook::isHandled('comment.received'));
+        self::assertTrue(ZernioWebhook::isHandled('comment.deleted'));
         self::assertFalse(ZernioWebhook::isHandled(''));
     }
 }

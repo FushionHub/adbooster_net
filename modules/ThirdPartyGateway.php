@@ -3621,6 +3621,110 @@ class ThirdPartyGateway
         return self::makeV2Request('reviews', 'GET', [], ['query' => $query]);
     }
 
+    // ------------------------------------------------------------------
+    // Unified inbox (§7F) — documented V2 surfaces (docs.zernio.com/v2):
+    //   GET  /v2/conversations (profileId/accountId/platform/status/unread)
+    //   GET  /v2/conversations/{conversationId}/messages
+    //   GET  /v2/comments?accountId=&postId=|adId=
+    //   POST /v2/comments/{commentId}/private-replies  (comment-to-DM)
+    //   POST /v2/messages                              (DM send, worker-only)
+    // Reads may run in-request (no mutation); sends are worker-only jobs.
+    // ------------------------------------------------------------------
+
+    /** List inbox conversations, newest message first. READ-ONLY. */
+    public static function listInboxConversations(array $filters = []): array
+    {
+        $query = [];
+        foreach ([
+            'profile_id' => 'profileId',
+            'account_id' => 'accountId',
+            'platform'   => 'platform',
+            'status'     => 'status',
+            'cursor'     => 'cursor',
+        ] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        if (isset($filters['unread'])) {
+            $query['unread'] = $filters['unread'] ? 'true' : 'false';
+        }
+        if (!empty($filters['tags']) && is_array($filters['tags'])) {
+            $query['tags'] = implode(',', array_slice(array_map('strval', $filters['tags']), 0, 20));
+        }
+        return self::makeV2Request('conversations', 'GET', [], ['query' => $query]);
+    }
+
+    /** List one conversation's messages. READ-ONLY. */
+    public static function listConversationMessages(string $conversationId, array $options = []): array
+    {
+        $query = [];
+        $accountId = trim((string)($options['account_id'] ?? ''));
+        if ($accountId !== '') {
+            $query['accountId'] = $accountId;
+        }
+        if (!empty($options['limit'])) {
+            $query['limit'] = (int)$options['limit'];
+        }
+        if (!empty($options['cursor'])) {
+            $query['cursor'] = (string)$options['cursor'];
+        }
+        return self::makeV2Request('conversations/' . rawurlencode($conversationId) . '/messages', 'GET', [], ['query' => $query]);
+    }
+
+    /** List comments of a post (or ad) read live from the platform. READ-ONLY. */
+    public static function listPostComments(array $filters): array
+    {
+        $query = [];
+        foreach (['account_id' => 'accountId', 'post_id' => 'postId', 'ad_id' => 'adId', 'cursor' => 'cursor'] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        return self::makeV2Request('comments', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * Answer a comment's author in DM (POST /v2/comments/{id}/private-replies).
+     * MUTATING — worker-only (job zernio_comment_private_reply). $commentId
+     * is the documented composite id "{accountId}:{platformPostId}:
+     * {platformCommentId}". Idempotency-Key is required by the endpoint;
+     * derived from the comment id so queue retries send at most once
+     * server-side even if the job is re-run.
+     */
+    public static function replyToCommentPrivate(string $commentId, string $text): array
+    {
+        $commentId = trim($commentId);
+        return self::makeV2Request('comments/' . rawurlencode($commentId) . '/private-replies', 'POST', [
+            'text' => $text,
+        ], ['headers' => ['Idempotency-Key: comment-dm-' . substr(hash('sha256', $commentId), 0, 48)]]);
+    }
+
+    /**
+     * Send a DM in a conversation (POST /v2/messages). MUTATING —
+     * worker-only. Body per docs: conversationId + message (the account is
+     * read from the conversation). Idempotency-Key required by the endpoint.
+     */
+    public static function sendInboxMessage(string $conversationId, string $message, ?string $accountId = null, ?string $idempotencyKey = null): array
+    {
+        $body = ['conversationId' => $conversationId, 'message' => $message];
+        if ($accountId !== null && trim($accountId) !== '') {
+            $body['accountId'] = trim($accountId);
+        }
+        $key = $idempotencyKey !== null && trim($idempotencyKey) !== ''
+            ? trim($idempotencyKey)
+            : 'inbox-send-' . substr(hash('sha256', $conversationId . '|' . $message . '|' . time()), 0, 48);
+        return self::makeV2Request('messages', 'POST', $body, ['headers' => ['Idempotency-Key: ' . $key]]);
+    }
+
     /**
      * Read a Google Business location's daily performance metrics
      * (GET /v2/metrics/insights — impressions, website clicks, call clicks,
