@@ -1,6 +1,7 @@
 <?php declare(strict_types=1);
 
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../includes/security.php';
 
 /**
  * Ad Policy & Brand-Safety Scanner Module for Adsbooster.net
@@ -197,7 +198,7 @@ class PolicyScanner
 
         // SSRF GUARD: the URL came from a submission — it must never point at
         // private, loopback or link-local targets before this server dials it.
-        if (function_exists('is_public_http_url') && !is_public_http_url($url)) {
+        if (!function_exists('is_public_http_url') || !is_public_http_url($url)) {
             return ['reachable' => false, 'error' => 'URL is not a public web address'];
         }
 
@@ -207,7 +208,7 @@ class PolicyScanner
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 10,
             CURLOPT_NOBODY => true,
-            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_FOLLOWLOCATION => false,
                 CURLOPT_SSL_VERIFYPEER => true,
             ]);
             ca_curl_setopt($ch);

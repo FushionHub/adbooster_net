@@ -9,9 +9,39 @@
  */
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../includes/security.php';
 
 class WebhookSender
 {
+    /**
+     * SSRF gate for user-registered targets: fail-closed public-URL check
+     * (is_public_http_url) plus http/https scheme and no URL userinfo.
+     * Used at registration AND immediately before every dial (a once-safe
+     * host can rebind later), in both fire() delivery and testPing().
+     */
+    public static function isAllowedTarget(string $url): bool
+    {
+        $parts = parse_url($url);
+        if ($parts === false || empty($parts['scheme']) || empty($parts['host'])) {
+            return false;
+        }
+        if (!in_array(strtolower($parts['scheme']), ['http', 'https'], true)) {
+            return false;
+        }
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return false;
+        }
+        return function_exists('is_public_http_url') && is_public_http_url($url);
+    }
+
+    private static function pinProtocols($ch): void
+    {
+        if (defined('CURLOPT_PROTOCOLS') && defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) {
+            curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        }
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+    }
+
     public static function fire(int $userId, string $eventType, array $payload): void
     {
         $webhooks = db()->fetchAll(
@@ -38,6 +68,10 @@ class WebhookSender
 
     private static function deliver(array $webhook, string $eventType, string $body): void
     {
+        if (!self::isAllowedTarget((string)($webhook['target_url'] ?? ''))) {
+            error_log('Webhook delivery refused (non-public target): webhook #' . (int)($webhook['id'] ?? 0));
+            return;
+        }
         $signature = hash_hmac('sha256', $body, $webhook['secret']);
 
         $ch = curl_init($webhook['target_url']);
@@ -55,6 +89,7 @@ class WebhookSender
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
 
+        self::pinProtocols($ch);
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
@@ -128,6 +163,9 @@ class WebhookSender
         if (!$hook) {
             return ['success' => false, 'error' => 'Webhook endpoint not found'];
         }
+        if (!self::isAllowedTarget((string)($hook['target_url'] ?? ''))) {
+            return ['success' => false, 'http_code' => 0, 'latency_ms' => 0, 'signature' => '', 'error' => 'Target URL is not a public web address (SSRF guard).'];
+        }
 
         $deliveryId = bin2hex(random_bytes(16));
         $body = json_encode([
@@ -160,6 +198,7 @@ class WebhookSender
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
 
+        self::pinProtocols($ch);
         $response = curl_exec($ch);
         $latencyMs = round((microtime(true) - $start) * 1000, 1);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
