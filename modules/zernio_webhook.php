@@ -152,6 +152,15 @@ final class ZernioWebhook
             'account.recovered'          => 'Mark the connected account connected',
             'account.disconnected'       => 'Mark the connected account disconnected',
             'account.restricted'         => 'Flag the connected account as errored',
+            // Unified inbox (§7F, documented webhook families): stored by
+            // the worker into social_inbox_messages; comment.received also
+            // runs keyword rules -> comment-to-DM private reply job.
+            'comment.received'           => 'Store inbound comment (keyword rules may enqueue a DM reply)',
+            'comment.updated'            => 'Update the stored inbound comment text',
+            'comment.deleted'            => 'Close the stored inbound comment row',
+            'mention.received'           => 'Store inbound mention',
+            'conversation.started'       => 'Store conversation-start message',
+            'message.received'           => 'Store inbound DM message',
         ];
     }
 

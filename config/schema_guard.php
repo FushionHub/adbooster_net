@@ -48,6 +48,14 @@ class SchemaGuard
             'zernio_job_id' => 'VARCHAR(191) NULL',
             'retry_after'   => 'DATETIME NULL',
         ],
+        // Inbox provider identity for rows created by the older
+        // migrate_features.php DDL (guard TABLES only fires when absent).
+        'social_inbox_messages' => [
+            'external_id'         => 'VARCHAR(191) NULL',
+            'conversation_id'     => 'VARCHAR(191) NULL',
+            'platform_account_id' => 'VARCHAR(191) NULL',
+            'raw_json'            => 'LONGTEXT NULL',
+        ],
         // Email-based 2FA / password reset codes.
         'users' => [
             'email_2fa_code'       => 'VARCHAR(255) NULL',
@@ -299,6 +307,54 @@ class SchemaGuard
             `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (`user_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Unified inbox storage (master prompt §7F): comment/DM/mention
+        // events ingested from Zernio webhooks by the queue worker.
+        // Schema extends the orphaned migrate_features.php shape with the
+        // provider identity columns the worker needs for dedupe
+        // (external_id unique via INDEXES) and reply routing.
+        'social_inbox_messages' => "CREATE TABLE IF NOT EXISTS `social_inbox_messages` (
+            `id` int NOT NULL AUTO_INCREMENT,
+            `user_id` int NOT NULL,
+            `platform` enum('instagram','facebook','tiktok','whatsapp','p2p') NOT NULL,
+            `sender_id` varchar(255) NOT NULL,
+            `sender_name` varchar(255) NOT NULL,
+            `sender_avatar` varchar(500) DEFAULT NULL,
+            `message_type` enum('comment','dm','whatsapp_chat') NOT NULL,
+            `post_context_id` varchar(255) DEFAULT NULL,
+            `message_text` text NOT NULL,
+            `ai_auto_replied` tinyint(1) DEFAULT '0',
+            `auto_reply_text` text,
+            `status` enum('unread','read','replied','closed') DEFAULT 'unread',
+            `sentiment` enum('positive','neutral','negative','high_intent_buy') DEFAULT 'neutral',
+            `external_id` varchar(191) NULL,
+            `conversation_id` varchar(191) NULL,
+            `platform_account_id` varchar(191) NULL,
+            `raw_json` longtext NULL,
+            `received_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+            `replied_at` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            KEY `idx_inbox_user` (`user_id`),
+            KEY `idx_inbox_status` (`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // Keyword automation rules (§7F): on an inbound comment matching
+        // trigger_keywords for an active platform, the worker enqueues a
+        // comment-to-DM private reply (POST /v2/comments/{id}/private-replies).
+        'social_inbox_rules' => "CREATE TABLE IF NOT EXISTS `social_inbox_rules` (
+            `id` int NOT NULL AUTO_INCREMENT,
+            `user_id` int NOT NULL,
+            `trigger_keywords` varchar(500) DEFAULT 'price, how to buy, link, cost, where to get, info',
+            `platforms` varchar(255) DEFAULT 'instagram,facebook,tiktok,whatsapp',
+            `auto_dm_enabled` tinyint(1) DEFAULT '1',
+            `promo_discount_code` varchar(100) DEFAULT 'FLASH15',
+            `product_link` varchar(500) DEFAULT NULL,
+            `reply_template` text,
+            `is_active` tinyint(1) DEFAULT '1',
+            `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_inbox_rules_user` (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
         // AI agent execution records (modules/ai_agent.php +
@@ -567,6 +623,11 @@ class SchemaGuard
         // callback can never open a second order for the same purchase.
         'lead_orders' => [
             'uq_lead_orders_transaction' => 'UNIQUE KEY `uq_lead_orders_transaction` (`transaction_id`)',
+        ],
+        // One stored inbox row per provider event object: webhook redelivery
+        // (at-least-once) can never double-store or double-DM a comment.
+        'social_inbox_messages' => [
+            'uq_inbox_external_id' => 'UNIQUE KEY `uq_inbox_external_id` (`external_id`)',
         ],
     ];
 

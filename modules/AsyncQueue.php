@@ -41,6 +41,7 @@ class AsyncQueue
         'zernio_review_reply',   // Google Business review reply via Zernio V2
         'zernio_poll_leads',     // lead-form submissions pull via Zernio V2
         'zernio_webhook_event',  // inbound Zernio webhook event application (state truth sync)
+        'zernio_comment_private_reply', // comment-to-DM via POST /v2/comments/{id}/private-replies
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -547,6 +548,9 @@ class AsyncQueue
                 return;
             case 'zernio_webhook_event':
                 self::handleZernioWebhookEvent($payload, $log);
+                return;
+            case 'zernio_comment_private_reply':
+                self::handleZernioCommentPrivateReply($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -1640,6 +1644,10 @@ class AsyncQueue
                 case in_array($type, ['account.connected', 'account.recovered', 'account.disconnected', 'account.restricted'], true):
                     $note = self::applyWebhookAccountStatus($type, $object, $log);
                     break;
+
+                case in_array($type, ['comment.received', 'comment.updated', 'comment.deleted', 'mention.received', 'conversation.started', 'message.received'], true):
+                    $note = self::applyWebhookInbox($type, $data, $object, $log);
+                    break;
             }
 
             db()->update('zernio_webhook_events', [
@@ -1656,6 +1664,209 @@ class AsyncQueue
             ], 'event_id = ?', [$eventId]);
             throw $e; // let the queue's retry/backoff handle transient DB issues
         }
+    }
+
+    /**
+     * Inbox families (§7F) → social_inbox_messages, owned by the user whose
+     * connected_accounts row matches data.account.id. Payload shapes are
+     * the documented ones (comment.received: object.id is the composite
+     * "{accountId}:{platformPostId}:{platformCommentId}", object.message
+     * is the text, object.from is the author); every field is read
+     * defensively so an unexpected shape stores nothing rather than junk.
+     * comment.received additionally runs the owner's keyword rules: a
+     * match enqueues ONE comment-to-DM job (subject-deduped per comment,
+     * so webhook redelivery can never double-DM).
+     */
+    private static function applyWebhookInbox(string $type, array $data, array $object, callable $log): string
+    {
+        $accountId = trim((string)($data['account']['id'] ?? ($object['accountId'] ?? '')));
+        $externalId = trim((string)($object['id'] ?? ''));
+        if ($externalId === '') {
+            return 'no object id in payload';
+        }
+
+        if ($type === 'comment.updated' || $type === 'comment.deleted') {
+            $row = db()->fetchOne('SELECT id, status FROM social_inbox_messages WHERE external_id = ? LIMIT 1', [$externalId]);
+            if (!$row) {
+                return 'comment not stored locally';
+            }
+            if ($type === 'comment.updated') {
+                $text = trim((string)($object['message'] ?? ''));
+                if ($text !== '') {
+                    db()->update('social_inbox_messages', ['message_text' => $text], 'id = ?', [(int)$row['id']]);
+                }
+                return "comment #{$row['id']} text updated";
+            }
+            db()->update('social_inbox_messages', ['status' => 'closed'], 'id = ?', [(int)$row['id']]);
+            return "comment #{$row['id']} closed (deleted on platform)";
+        }
+
+        // Deduped store: UNIQUE(external_id) is the belt; this check is the braces.
+        $existing = db()->fetchOne('SELECT id FROM social_inbox_messages WHERE external_id = ? LIMIT 1', [$externalId]);
+        if ($existing) {
+            return "inbox row #{$existing['id']} already stored";
+        }
+
+        $owner = $accountId !== ''
+            ? db()->fetchOne('SELECT user_id FROM connected_accounts WHERE external_account_id = ? LIMIT 1', [$accountId])
+            : null;
+        if (!$owner) {
+            return 'account not connected in Adsbooster';
+        }
+        $userId = (int)$owner['user_id'];
+
+        $platformRaw = strtolower(trim((string)($object['platform'] ?? ($data['account']['platform'] ?? ''))));
+        $platform = match (true) {
+            str_contains($platformRaw, 'instagram') => 'instagram',
+            str_contains($platformRaw, 'facebook') || $platformRaw === 'meta' => 'facebook',
+            str_contains($platformRaw, 'tiktok') => 'tiktok',
+            str_contains($platformRaw, 'whatsapp') => 'whatsapp',
+            default => null,
+        };
+        if ($platform === null) {
+            return 'unsupported inbox platform';
+        }
+
+        $text = trim((string)($object['message'] ?? ($object['text'] ?? ($object['body'] ?? ''))));
+        $from = is_array($object['from'] ?? null) ? $object['from'] : [];
+        $senderId = trim((string)($from['id'] ?? ($object['senderId'] ?? '')));
+        $senderName = trim((string)($from['username'] ?? ($from['name'] ?? $senderId)));
+        if ($senderId === '' || $text === '') {
+            return 'missing sender/text in payload';
+        }
+
+        $messageType = in_array($type, ['message.received', 'conversation.started'], true) ? 'dm' : 'comment';
+        // Composite comment id "{accountId}:{platformPostId}:{platformCommentId}".
+        $postContextId = null;
+        $parts = explode(':', $externalId);
+        if ($messageType === 'comment' && count($parts) >= 3) {
+            $postContextId = $parts[1];
+        }
+        $conversationId = trim((string)($object['conversationId'] ?? ($data['conversation']['id'] ?? ''))) ?: null;
+
+        $rowId = db()->insert('social_inbox_messages', [
+            'user_id'             => $userId,
+            'platform'            => $platform,
+            'sender_id'           => $senderId,
+            'sender_name'         => $senderName !== '' ? $senderName : $senderId,
+            'sender_avatar'       => isset($from['avatar']) ? mb_substr((string)$from['avatar'], 0, 500) : null,
+            'message_type'        => $messageType,
+            'post_context_id'     => $postContextId,
+            'message_text'        => $text,
+            'external_id'         => $externalId,
+            'conversation_id'     => $conversationId,
+            'platform_account_id' => $accountId !== '' ? $accountId : null,
+            'raw_json'            => json_encode($object),
+        ]);
+        $log("[Worker] Webhook inbox: stored {$messageType} #{$rowId} for user {$userId} ({$platform}).");
+
+        // Keyword Comment-to-DM: comments only, owner rules only, once per comment.
+        if ($type === 'comment.received') {
+            $dmNote = self::maybeEnqueueCommentDm($userId, $platform, $text, $externalId, $senderName, (int)$rowId, $log);
+            return "comment #{$rowId} stored; {$dmNote}";
+        }
+        return "{$messageType} #{$rowId} stored";
+    }
+
+    /** Keyword rules (§7F) for one freshly stored comment. Returns a note. */
+    private static function maybeEnqueueCommentDm(int $userId, string $platform, string $text, string $commentId, string $senderName, int $inboxRowId, callable $log): string
+    {
+        try {
+            $rules = db()->fetchAll(
+                'SELECT * FROM social_inbox_rules WHERE user_id = ? AND is_active = 1 AND auto_dm_enabled = 1',
+                [$userId]
+            );
+        } catch (\Throwable $e) {
+            return 'rules unavailable';
+        }
+        foreach ($rules as $rule) {
+            $platforms = array_filter(array_map('trim', explode(',', strtolower((string)($rule['platforms'] ?? '')))));
+            if ($platforms !== [] && !in_array($platform, $platforms, true)) {
+                continue;
+            }
+            $keywords = array_filter(array_map('trim', explode(',', (string)($rule['trigger_keywords'] ?? ''))));
+            $matched = false;
+            foreach ($keywords as $kw) {
+                if ($kw !== '' && stripos($text, $kw) !== false) {
+                    $matched = true;
+                    break;
+                }
+            }
+            if (!$matched) {
+                continue;
+            }
+            $template = trim((string)($rule['reply_template'] ?? ''));
+            if ($template === '') {
+                return 'keyword matched but rule has no reply template';
+            }
+            $rendered = strtr($template, [
+                '{code}'     => (string)($rule['promo_discount_code'] ?? ''),
+                '{link}'     => (string)($rule['product_link'] ?? ''),
+                '{username}' => $senderName,
+            ]);
+            $subject = 'comment-dm:' . substr(hash('sha256', $commentId), 0, 40);
+            $jobId = self::push($userId, 'zernio_comment_private_reply', [
+                'comment_id'       => $commentId,
+                'text'             => mb_substr($rendered, 0, 1000),
+                'inbox_message_id' => $inboxRowId,
+                'rule_id'          => (int)$rule['id'],
+            ], null, $subject);
+            if ($jobId > 0) {
+                db()->update('social_inbox_messages', [
+                    'ai_auto_replied' => 1,
+                    'auto_reply_text' => mb_substr($rendered, 0, 1000),
+                ], 'id = ?', [$inboxRowId]);
+                $log("[Worker] Webhook inbox: comment-to-DM job #{$jobId} queued for comment {$commentId} (rule #{$rule['id']}).");
+                return "comment-to-DM queued (job #{$jobId})";
+            }
+            return 'comment-to-DM could NOT be queued';
+        }
+        return 'no keyword rule matched';
+    }
+
+    /** zernio_comment_private_reply → POST /v2/comments/{id}/private-replies (worker-only). */
+    private static function handleZernioCommentPrivateReply(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/audit_log.php';
+        $commentId = trim((string)($payload['comment_id'] ?? ''));
+        $text = trim((string)($payload['text'] ?? ''));
+        $userId = (int)($payload['user_id'] ?? 0);
+        if ($commentId === '' || $text === '') {
+            throw new \RuntimeException('zernio_comment_private_reply payload missing comment_id/text.');
+        }
+        // Ownership: the comment's embedded account id (first composite
+        // segment) must belong to the queue row's owner — never DM on behalf
+        // of another tenant's account.
+        $accountId = explode(':', $commentId)[0];
+        $owner = $accountId !== ''
+            ? db()->fetchOne('SELECT user_id FROM connected_accounts WHERE external_account_id = ? LIMIT 1', [$accountId])
+            : null;
+        if (!$owner || (int)$owner['user_id'] !== $userId) {
+            throw new \RuntimeException("Comment {$commentId} does not belong to user {$userId} — refused (permanent).");
+        }
+
+        $res = ThirdPartyGateway::replyToCommentPrivate($commentId, $text);
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: comment private reply held — no live Zernio key (job retained for --retry-failed).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Comment private reply refused by Zernio: ' . ThirdPartyGateway::describeFailure('zernio', $res));
+        }
+        $inboxId = (int)($payload['inbox_message_id'] ?? 0);
+        if ($inboxId > 0) {
+            db()->update('social_inbox_messages', [
+                'status'     => 'replied',
+                'replied_at' => date('Y-m-d H:i:s'),
+            ], 'id = ? AND user_id = ?', [$inboxId, $userId]);
+        }
+        if (function_exists('audit_write')) {
+            audit_write('ai_autopilot', $userId, $userId, 'comment_dm_sent', 'social_inbox_message', $inboxId ?: null, [
+                'comment_id' => $commentId,
+                'rule_id'    => (int)($payload['rule_id'] ?? 0),
+                'message_id' => (string)($res['data']['messageId'] ?? ''),
+            ]);
+        }
+        $log("[Worker] Comment-to-DM sent for comment {$commentId} (provider message " . (string)($res['data']['messageId'] ?? '(no id)') . ').');
     }
 
     /** post.published / post.platform.published → flip the local row to published. */
