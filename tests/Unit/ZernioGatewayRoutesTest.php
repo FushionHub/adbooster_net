@@ -81,9 +81,12 @@ final class ZernioGatewayRoutesTest extends TestCase
         self::assertSame(400, $withoutDestination['status_code']);
     }
 
-    public function testLegacyGatewayUsesTheDocumentedV1Root(): void
+    public function testGatewayConfigUsesTheDocumentedV2Root(): void
     {
-        self::assertSame('https://zernio.com/api', ThirdPartyGateway::getGatewayConfig('zernio')['base_url']);
+        // The config base_url is informational (makeV2Request pins
+        // api.zernio.com/v2), but it must not advertise the deprecated
+        // V1 root — pin the documented V2 root here.
+        self::assertSame('https://api.zernio.com/v2', ThirdPartyGateway::getGatewayConfig('zernio')['base_url']);
     }
 
     public function testOfficialSdkBuildsTheV2TrackingRouteAndPayload(): void

@@ -128,6 +128,28 @@ if (!function_exists('api_key')) {
         if (is_string($env) && $env !== '') {
             return $env;
         }
+        // Encrypted-at-rest layer (master prompt §6/§8): zernio_config rows
+        // decrypted with the ZERNIO_CONFIG_MASTER_KEY. Consulted only when
+        // a master key is configured; any failure falls through to the
+        // legacy site_settings row so a missing/rotated master key can
+        // never hard-break resolution. Plaintext site_settings rows remain
+        // supported for one release as the migration path.
+        if ($dbKey !== '') {
+            static $cipherReady = null;
+            if ($cipherReady === null) {
+                $cipherFile = __DIR__ . '/../modules/config_cipher.php';
+                $cipherReady = is_file($cipherFile);
+                if ($cipherReady) {
+                    require_once $cipherFile;
+                }
+            }
+            if ($cipherReady && class_exists('ConfigCipher') && ConfigCipher::isConfigured() && function_exists('config_secret_get')) {
+                $secret = config_secret_get($dbKey);
+                if ($secret !== null && $secret !== '') {
+                    return $secret;
+                }
+            }
+        }
         if ($dbKey !== '' && function_exists('get_setting')) {
             try {
                 $v = get_setting($dbKey, '');

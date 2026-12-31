@@ -93,3 +93,60 @@ final class ConfigCipher
         return $plain === false ? null : $plain;
     }
 }
+
+/**
+ * Encrypted secret store over the `zernio_config` table (SchemaGuard).
+ * Key names match the site_settings keys they supersede (e.g.
+ * 'zernio_api_key', 'zernio_webhook_secret') so api_key() can slot this
+ * layer into its existing resolution chain. Both helpers never throw
+ * into callers: get returns null and set returns false (logged) on any
+ * failure — missing table, missing master key, tampered ciphertext.
+ */
+if (!function_exists('config_secret_get')) {
+    function config_secret_get(string $keyName): ?string
+    {
+        try {
+            if (!ConfigCipher::isConfigured() || !function_exists('db')) {
+                return null;
+            }
+            $row = db()->fetchOne(
+                'SELECT ciphertext, nonce, tag FROM zernio_config WHERE key_name = ?',
+                [$keyName]
+            );
+            if (!is_array($row) || ($row['ciphertext'] ?? null) === null) {
+                return null;
+            }
+            $plain = ConfigCipher::decrypt((string)$row['ciphertext'], (string)$row['nonce'], (string)$row['tag']);
+            if ($plain === null) {
+                error_log('[config-cipher] undecryptable row for key ' . $keyName . ' (wrong master key or tampered data)');
+            }
+            return $plain;
+        } catch (\Throwable $e) {
+            error_log('[config-cipher] get failed for key ' . $keyName . ': ' . $e->getMessage());
+            return null;
+        }
+    }
+}
+
+if (!function_exists('config_secret_set')) {
+    function config_secret_set(string $keyName, string $plaintext): bool
+    {
+        try {
+            if (!ConfigCipher::isConfigured() || !function_exists('db')) {
+                error_log('[config-cipher] set refused for key ' . $keyName . ': no valid master key configured');
+                return false;
+            }
+            $parts = ConfigCipher::encrypt($plaintext);
+            $existing = db()->fetchOne('SELECT id FROM zernio_config WHERE key_name = ?', [$keyName]);
+            if (is_array($existing) && isset($existing['id'])) {
+                db()->update('zernio_config', $parts, 'id = ?', [(int)$existing['id']]);
+            } else {
+                db()->insert('zernio_config', ['key_name' => $keyName] + $parts);
+            }
+            return true;
+        } catch (\Throwable $e) {
+            error_log('[config-cipher] set failed for key ' . $keyName . ': ' . $e->getMessage());
+            return false;
+        }
+    }
+}
