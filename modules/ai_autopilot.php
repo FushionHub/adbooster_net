@@ -32,13 +32,16 @@ require_once __DIR__ . '/audit_log.php';
  *   - Unknown/null metrics never classify into an action (honest-metrics
  *     contract inherited from AutoBuyerEngine::getCampaignCalculatedMetrics).
  *
- * auto_boost_organic / auto_post_enabled are stored in the config but NOT
- * acted on autonomously: the boost endpoint IS documented
- * (POST /v2/ad-accounts/{id}/boosts) and shipped as a manual,
- * user-consented action (post-history Boost form + zernio_boost_post
- * job, PR #34), but per-network goal/currency semantics cannot be
- * live-verified here, so no autonomous spend is wired. Organic promotion
- * of confirmed ad launches already exists (worker job organic_promote_ad).
+ * Auto-boost (auto_boost_organic + auto_boost_budget_usd > 0): at most
+ * ONE lifetime boost per daemon run, for the single highest-engagement
+ * post among the user's recent published posts — only when it sits in
+ * the top decile of sampled posts (>= 3 with engagement data), only
+ * once per post per week, and only when the connected ad account's
+ * currency is USD or NGN (budget converted at the NGN rate; any other
+ * currency skips). Goal is the doc-confirmed Meta `engagement`; the
+ * worker re-verifies ownership and the gateway's answer is what counts.
+ * auto_post_enabled remains stored-only (no generation wired).
+ * Manual boosts stay available regardless (post-history Boost form).
  */
 final class AiAutopilot
 {
@@ -140,6 +143,10 @@ final class AiAutopilot
                     continue;
                 }
                 $actions[] = self::execute($campaign, $config, $metrics, $verdict);
+            }
+            $boost = self::evaluateBoost($config);
+            if ($boost !== null) {
+                $actions[] = $boost;
             }
         }
         return $actions;
@@ -267,6 +274,188 @@ final class AiAutopilot
             'roas' => $metrics['roas'], 'cpa_usd' => $metrics['cpa'],
         ]);
         return $base + ['action' => 'scale_queued', 'job_id' => $jobId, 'details' => $details];
+    }
+
+    /**
+     * Engagement of one metrics object: sum of the numeric engagement keys
+     * actually present (likes/comments/shares). Null when none present —
+     * "unavailable" is never read as zero (honest-metrics contract).
+     */
+    public static function engagementOf(array $metrics): ?float
+    {
+        $sum = 0.0;
+        $found = false;
+        foreach (['likes', 'comments', 'shares'] as $key) {
+            if (isset($metrics[$key]) && is_numeric($metrics[$key])) {
+                $sum += (float)$metrics[$key];
+                $found = true;
+            }
+        }
+        return $found ? $sum : null;
+    }
+
+    /** 90th-percentile threshold of a value list (null when < 3 values). */
+    public static function topDecileThreshold(array $values): ?float
+    {
+        $values = array_values(array_filter($values, static fn ($v): bool => $v !== null));
+        if (count($values) < 3) {
+            return null;
+        }
+        sort($values, SORT_NUMERIC);
+        $idx = (int)ceil(0.9 * count($values)) - 1;
+        return (float)$values[max(0, min(count($values) - 1, $idx))];
+    }
+
+    /**
+     * Auto-boost pass (§5): queue at most one lifetime boost for the
+     * top-decile recent post. Every guard fails closed to a logged skip:
+     * sandbox, sparse data, recent prior boost, no connected ad account,
+     * or an ad-account currency that is neither USD nor NGN.
+     */
+    private static function evaluateBoost(array $config): ?array
+    {
+        $userId = (int)$config['user_id'];
+        $budgetUsd = self::positiveOrNull($config['auto_boost_budget_usd'] ?? null);
+        if (empty($config['auto_boost_organic']) || $budgetUsd === null) {
+            return null;
+        }
+        $base = ['campaign_id' => 0, 'user_id' => $userId, 'verdict' => 'BOOST'];
+
+        try {
+            if (ThirdPartyGateway::isSandboxMode('zernio')) {
+                return null; // no live metrics to rank; never boost on sandbox data
+            }
+            $posts = db()->fetchAll(
+                "SELECT id, gateway_post_id FROM scheduled_posts
+                 WHERE user_id = ? AND status = 'published' AND gateway_post_id IS NOT NULL AND gateway_post_id <> ''
+                   AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+                 ORDER BY created_at DESC LIMIT 10",
+                [$userId]
+            );
+            if (count($posts) < 3) {
+                return null;
+            }
+            $ids = array_column($posts, 'gateway_post_id');
+            $res = ThirdPartyGateway::getOrganicPostsMetrics($ids);
+            if (empty($res['success']) || !empty($res['data']['simulated']) || !is_array($res['data']['data'] ?? null)) {
+                return null;
+            }
+            $byGatewayId = [];
+            foreach ($res['data']['data'] as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $pid = trim((string)($row['postId'] ?? ($row['externalPostId'] ?? '')));
+                $eng = self::engagementOf(is_array($row['metrics'] ?? null) ? $row['metrics'] : []);
+                if ($pid !== '' && $eng !== null) {
+                    $byGatewayId[$pid] = $eng;
+                }
+            }
+            $values = array_values($byGatewayId);
+            $threshold = self::topDecileThreshold($values);
+            if ($threshold === null || $threshold <= 0) {
+                return null;
+            }
+            // Highest-engagement post at/above the top-decile threshold.
+            $bestPost = null;
+            $bestEng = -1.0;
+            foreach ($posts as $post) {
+                $eng = $byGatewayId[(string)$post['gateway_post_id']] ?? null;
+                if ($eng !== null && $eng >= $threshold && $eng > $bestEng) {
+                    $bestEng = $eng;
+                    $bestPost = $post;
+                }
+            }
+            if ($bestPost === null) {
+                return null;
+            }
+            $postId = (int)$bestPost['id'];
+
+            // Once per post per week (audit trail is the ledger).
+            $recent = db()->fetchOne(
+                "SELECT id FROM audit_logs WHERE action = 'post_boost_created' AND entity_type = 'scheduled_post'
+                   AND entity_id = ? AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) LIMIT 1",
+                [(string)$postId]
+            );
+            if ($recent) {
+                $details = "Autopilot boost skipped for post #{$postId}: boosted within the last 7 days.";
+                self::log($userId, $postId, 'autopilot_boost_skipped_recent', $details, ['engagement' => $bestEng]);
+                return $base + ['action' => 'boost_skipped_recent', 'details' => $details];
+            }
+            if (AsyncQueue::hasActive('zernio_boost_post', 'post-boost:' . $postId)) {
+                return null;
+            }
+
+            $acct = db()->fetchOne(
+                "SELECT external_account_id FROM connected_accounts
+                 WHERE user_id = ? AND account_type = 'ad_account' AND status = 'connected'
+                 ORDER BY id ASC LIMIT 1",
+                [$userId]
+            );
+            if (!$acct) {
+                $details = "Autopilot boost skipped for post #{$postId}: no connected ad account.";
+                self::log($userId, $postId, 'autopilot_boost_skipped_no_account', $details, ['engagement' => $bestEng]);
+                return $base + ['action' => 'boost_skipped_no_account', 'details' => $details];
+            }
+            $adAccountId = (string)$acct['external_account_id'];
+
+            // Currency: amounts are read in the AD ACCOUNT's currency.
+            // Convert USD config only for USD/NGN accounts; skip otherwise.
+            $currency = self::adAccountCurrency($adAccountId);
+            if ($currency === 'USD') {
+                $amount = $budgetUsd;
+            } elseif ($currency === 'NGN') {
+                $rate = function_exists('exchange_rate_ngn_per_usd') ? (float)exchange_rate_ngn_per_usd() : 1550.0;
+                $amount = round($budgetUsd * max(1.0, $rate), 2);
+            } else {
+                $details = "Autopilot boost skipped for post #{$postId}: ad account currency '" . ($currency ?? '?') . "' is not USD/NGN — amount not guessed.";
+                self::log($userId, $postId, 'autopilot_boost_skipped_currency', $details, ['engagement' => $bestEng]);
+                return $base + ['action' => 'boost_skipped_currency', 'details' => $details];
+            }
+
+            $jobId = AsyncQueue::push($userId, 'zernio_boost_post', [
+                'post_id'       => $postId,
+                'ad_account_id' => $adAccountId,
+                'budget_amount' => $amount,
+                'budget_type'   => 'lifetime',
+                'goal'          => 'engagement',
+                'name'          => 'Autopilot boost post #' . $postId,
+            ], null, 'post-boost:' . $postId);
+            $details = "Autopilot boost queued for post #{$postId} (engagement {$bestEng}, top-decile): lifetime {$amount} {$currency} on {$adAccountId}"
+                . ($jobId > 0 ? " — job #{$jobId}; spend only on Zernio confirmation." : ' — job could NOT be queued, nothing spent.');
+            self::log($userId, $postId, 'autopilot_boost_queued', $details, ['engagement' => $bestEng], $jobId);
+            audit_write('ai_autopilot', $userId, $userId, 'autopilot_boost_queued', 'scheduled_post', $postId, [
+                'job_id' => $jobId, 'amount' => $amount, 'currency' => $currency, 'engagement' => $bestEng,
+            ]);
+            return $base + ['action' => 'boost_queued', 'job_id' => $jobId, 'details' => $details];
+        } catch (\Throwable $e) {
+            error_log('[autopilot] boost pass failed user=' . $userId . ': ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /** Currency of one of the user's ad accounts via the documented list (null when unknown). */
+    private static function adAccountCurrency(string $adAccountId): ?string
+    {
+        try {
+            $res = ThirdPartyGateway::getZernioAdAccounts();
+            if (empty($res['success']) || !is_array($res['data'] ?? null)) {
+                return null;
+            }
+            $items = $res['data']['data'] ?? $res['data']['adAccounts'] ?? $res['data'] ?? [];
+            foreach ((array)$items as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $ids = [(string)($item['id'] ?? ''), (string)($item['platformAdAccountId'] ?? '')];
+                if (in_array($adAccountId, $ids, true) && !empty($item['currency'])) {
+                    return strtoupper(trim((string)$item['currency']));
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[autopilot] ad account currency lookup failed: ' . $e->getMessage());
+        }
+        return null;
     }
 
     private static function log(int $userId, int $campaignId, string $action, string $details, array $metrics, int $jobId = 0): void
