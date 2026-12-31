@@ -105,3 +105,29 @@ Removed/replaced with real data or true product facts:
 ## 10. Git state
 
 All units land as reviewed pull requests (branch → PR → merge → branch deleted), no force-push, no secrets committed. Key work: `15a657b` Meta destinations + lead forms · `d88bec6` 13-network matrix · `fb43379` tracking/events + attribution · `0bd09da` legal suite · `0357a0c`/`75c2df0` posts lifecycle · `aaa0b51` GBP + schema guard · `e6977e3` fake-proof · `0724274` webhooks · `b436f23` AI text providers · `c9f9daa` team administration · `60e69d1` tool-calling AI agent · PR #5 GBP location analytics · PR #6 tracking KPI dashboard + status-column fix · PR #7 worker heartbeat/alerts · PR #10 live-verified tracking param fixes · PR #11 live-verification record · **PR #12 CI pipeline repaired and green** (DB-backed phpunit job, fixed secret scan, PHPMailer GHSA patch) · PR #13 cookie-inventory completion + HSTS · PR #15 HTTP journey smoke (20/20) · PR #14 announcements + security headers + workspace caps + consent records · PR #17 DB inventory · PR #18 Phase-11 audit record. **CI is green on both jobs for every recent PR.** Final crosscheck: **every PHP file in the repo lints clean; full suite 330/1121; DB smokes 36/36 + 5/5; HTTP smoke 20/20; tree clean and synced with origin.**
+
+---
+
+## 11. Addendum — Ultimate Master Prompt session (2026-12-30/31, PRs #20–#32)
+
+Review-first execution of the two re-attached master prompts. Three parallel
+read-only audits verified findings in source before any code changed; two
+prompt claims did **not** reproduce (truncated `find`, leading-space keys) and
+one was already satisfied (oauth-callback boundary). Full register:
+`docs/REMEDIATION_REPORT.md` Session 3.
+
+| PR | Unit | Outcome |
+|----|------|---------|
+| #20 | config/env sync | V2 base URL, GEMINI_API_KEY constant + env, dead media keys removed, CLAUDE.md Gemini correction |
+| #22 | media-proxy hardening | SSRF helper wired, exact MIME allowlist (no SVG), 5s/10s timeouts, 10MB hard cap, explicit 3xx reject |
+| #23 | deploy/docs hygiene | PHP 8.3.38+/8.4.29+ floor (composer + docs), canonical bootstrap, narrowed chown, `scratch/` untracked, root SECURITY.md |
+| #25 | foundation schema | `zernio_config`, `zernio_profiles`, `audit_logs`, `ai_autopilot_configs`, queue traceability columns; AES-256-GCM ConfigCipher |
+| #26 | step-up security | 20-min action-scoped step-up proofs + page, 30-min admin freshness, bounded impersonation (30 min), unified audit writer |
+| #27 | AI Autopilot | SCALE/HOLD/REWORK/KILL classifier + guardrails UI (step-up-gated cap raises) + daemon hook; auto-boost deferred (no documented endpoint) |
+| #28 | encrypted config wiring | api_key() encrypted layer, webhook secret layer, profile cache, `zernio_job_id`/`retry_after` stamping |
+| #29 | inbox ingestion | comment/DM/mention webhook families stored deduped; keyword comment-to-DM worker job; documented inbox reads |
+| #30/#32 | inbox UI | inbox.php, DM reply job, rules management |
+
+**Final automated state (this session):** phpunit **368 tests / 1,221 assertions OK** · smoke_gateways **36/36** · smoke_simulated_guards **5/5** · smoke_http **20/20** · CI green on every PR (#20–#32).
+
+**Still open (honest):** live mutating-flow verification (needs connected accounts/live key); autopilot auto-boost/auto-post and Zernio creators/payouts (no verified endpoints — not invented); page-by-page frontend overhaul (incremental); legal-substance review; `dbfile.sql` history/rotation (owner-authorized).
