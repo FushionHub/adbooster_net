@@ -582,6 +582,41 @@ class ThirdPartyGateway
             ];
         }
 
+        // Creator moderation reads/actions (sandbox shapes) --------------
+        if (preg_match('~^creator-campaigns/[^/]+/(participants|submissions|samples)$~', $ep) && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if ($ep === 'metrics/creator-campaigns' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'creator-campaigns/') && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'id'        => basename($ep),
+                    'status'    => 'ok',
+                    'simulated' => true,
+                ],
+            ];
+        }
+
         // Campaigns: read / status+budget patch / delete -----------------
         if (str_starts_with($ep, 'campaigns/') && $m === 'GET') {
             return [
@@ -3818,6 +3853,139 @@ class ThirdPartyGateway
     public static function getCreatorCampaign(string $campaignId): array
     {
         return self::makeV2Request('creator-campaigns/' . rawurlencode(trim($campaignId)), 'GET');
+    }
+
+    /** Campaign participants (status/limit/cursor filters). READ-ONLY. */
+    public static function listCreatorParticipants(string $campaignId, array $filters = []): array
+    {
+        $query = [];
+        foreach (['status' => 'status', 'cursor' => 'cursor', 'include' => 'include'] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        return self::makeV2Request('creator-campaigns/' . rawurlencode(trim($campaignId)) . '/participants', 'GET', [], ['query' => $query]);
+    }
+
+    /** Campaign submissions (moderation queue; documented filters). READ-ONLY. */
+    public static function listCreatorSubmissions(string $campaignId, array $filters = []): array
+    {
+        $query = [];
+        foreach ([
+            'participant_id' => 'participantId', 'status' => 'status', 'flag' => 'flag',
+            'platform' => 'platform', 'search' => 'search', 'sort' => 'sort',
+            'cursor' => 'cursor', 'include' => 'include',
+        ] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        foreach (['min_score' => 'minScore', 'max_score' => 'maxScore'] as $key => $param) {
+            if (isset($filters[$key]) && $filters[$key] !== '' && $filters[$key] !== null) {
+                $query[$param] = $filters[$key];
+            }
+        }
+        return self::makeV2Request('creator-campaigns/' . rawurlencode(trim($campaignId)) . '/submissions', 'GET', [], ['query' => $query]);
+    }
+
+    /** Campaign samples (status/limit/cursor filters). READ-ONLY. */
+    public static function listCreatorSamples(string $campaignId, array $filters = []): array
+    {
+        $query = [];
+        foreach (['participant_id' => 'participantId', 'status' => 'status', 'cursor' => 'cursor', 'include' => 'include'] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        return self::makeV2Request('creator-campaigns/' . rawurlencode(trim($campaignId)) . '/samples', 'GET', [], ['query' => $query]);
+    }
+
+    /** Creator-campaign metrics (documented filters). READ-ONLY. */
+    public static function getCreatorCampaignMetrics(array $filters = []): array
+    {
+        $query = [];
+        foreach ([
+            'campaign_id' => 'campaignId', 'group_by' => 'groupBy', 'include' => 'include',
+            'from_date' => 'fromDate', 'to_date' => 'toDate', 'period' => 'period',
+            'rank_by' => 'rankBy', 'cursor' => 'cursor',
+        ] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        return self::makeV2Request('metrics/creator-campaigns', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * One documented creator-campaign moderation/lifecycle action.
+     * MUTATING — worker-only (job zernio_creator_action). $action is an
+     * allowlisted key mapped to the exact documented path; unknown keys
+     * refuse locally. Idempotency-Key is sent on every action that the
+     * spec marks required (and harmlessly on the rest) derived from the
+     * queue job id by the caller.
+     *
+     * @return array{success:bool,path:string,data:mixed,status_code:int}
+     */
+    public static function creatorCampaignAction(string $action, string $campaignId, array $ids = [], array $body = [], string $idempotencyKey = ''): array
+    {
+        $campaignId = trim($campaignId);
+        $routes = [
+            'activate'               => ['creator-campaigns/%s/activate', false],
+            'pause'                  => ['creator-campaigns/%s/pause', false],
+            'close'                  => ['creator-campaigns/%s/close', true],
+            'invite_link'            => ['creator-campaigns/%s/invite-links', true],
+            'adjustment'             => ['creator-campaigns/%s/adjustments', true],
+            'participant_add'        => ['creator-campaigns/%s/participants', true],
+            'participant_approve'    => ['creator-campaigns/%s/participants/%s/approve', false],
+            'participant_deny'       => ['creator-campaigns/%s/participants/%s/deny', false],
+            'participant_remove'     => ['creator-campaigns/%s/participants/%s/remove', false],
+            'submission_approve'     => ['creator-campaigns/%s/submissions/%s/approve', true],
+            'submission_reject'      => ['creator-campaigns/%s/submissions/%s/reject', true],
+            'submission_reopen'      => ['creator-campaigns/%s/submissions/%s/reopen', false],
+            'sample_approve'         => ['creator-campaigns/%s/samples/%s/approve', false],
+            'sample_decline'         => ['creator-campaigns/%s/samples/%s/decline', false],
+            'sample_ship'            => ['creator-campaigns/%s/samples/%s/ship', false],
+            'draft_approve'          => ['creator-campaigns/%s/drafts/%s/approve', false],
+            'draft_reject'           => ['creator-campaigns/%s/drafts/%s/reject', false],
+            'draft_request_revision' => ['creator-campaigns/%s/drafts/%s/request-revision', false],
+        ];
+        if (!isset($routes[$action]) || $campaignId === '') {
+            return ['success' => false, 'status_code' => 400, 'path' => '', 'data' => ['error' => "Unknown creator action '{$action}' (refused locally)."]];
+        }
+        [$template, $needsId] = $routes[$action];
+        $args = [rawurlencode($campaignId)];
+        if (str_contains($template, '%s') && substr_count($template, '%s') > 1) {
+            $subject = trim((string)($ids['subject_id'] ?? ''));
+            if ($subject === '') {
+                return ['success' => false, 'status_code' => 400, 'path' => '', 'data' => ['error' => "Creator action {$action} needs a subject id."]];
+            }
+            $args[] = rawurlencode($subject);
+        }
+        $path = vsprintf($template, $args);
+        $opts = [];
+        if ($needsId || $idempotencyKey !== '') {
+            $key = $idempotencyKey !== '' ? $idempotencyKey : 'creator-' . $action . '-' . substr(hash('sha256', $path . '|' . json_encode($body)), 0, 48);
+            $opts['headers'] = ['Idempotency-Key: ' . mb_substr($key, 0, 255)];
+        }
+        $res = self::makeV2Request($path, 'POST', $body, $opts);
+        $res['path'] = $path;
+        return $res;
     }
 
     /**

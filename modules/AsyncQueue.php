@@ -45,6 +45,7 @@ class AsyncQueue
         'zernio_inbox_reply',     // DM send via POST /v2/messages (inbox UI replies)
         'zernio_boost_post',      // boost an existing post via POST /v2/ad-accounts/{id}/boosts
         'zernio_create_creator_campaign', // POST /v2/creator-campaigns
+        'zernio_creator_action',  // creator-campaign lifecycle/moderation actions
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -563,6 +564,9 @@ class AsyncQueue
                 return;
             case 'zernio_create_creator_campaign':
                 self::handleZernioCreateCreatorCampaign($payload, $log);
+                return;
+            case 'zernio_creator_action':
+                self::handleZernioCreatorAction($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -2033,6 +2037,77 @@ class AsyncQueue
             'name' => $name, 'type' => $type, 'status' => (string)($res['data']['status'] ?? ''),
         ]);
         $log("[Worker] Creator campaign created: {$name} ({$type}) id={$campaignId}.");
+    }
+
+    /**
+     * zernio_creator_action → one documented creator action (worker-only).
+     * Ownership: the campaign is fetched live and its profileId must
+     * match the queue owner's resolved ads profile — a campaign from
+     * another tenant is refused permanently without acting. Simulated
+     * campaign reads (sandbox) hold the job instead of acting blind.
+     * Per-action body validation happens here (spec-required fields).
+     */
+    private static function handleZernioCreatorAction(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/audit_log.php';
+        $userId = (int)($payload['user_id'] ?? 0);
+        $action = trim((string)($payload['action'] ?? ''));
+        $campaignId = trim((string)($payload['campaign_id'] ?? ''));
+        $subjectId = trim((string)($payload['subject_id'] ?? ''));
+        $body = is_array($payload['body'] ?? null) ? $payload['body'] : [];
+        if ($userId <= 0 || $action === '' || $campaignId === '') {
+            throw new \RuntimeException('zernio_creator_action payload missing user/action/campaign_id.');
+        }
+
+        // Spec-required body fields per action (validated before any call).
+        $require = static function (array $fields) use ($body, $action): void {
+            foreach ($fields as $f) {
+                if (!isset($body[$f]) || $body[$f] === '') {
+                    throw new \RuntimeException("Creator action {$action} needs body field {$f} (permanent).");
+                }
+            }
+        };
+        switch ($action) {
+            case 'adjustment':
+                $require(['participantId', 'amountCents', 'cause']);
+                break;
+            case 'participant_add':
+                $require(['displayName']);
+                break;
+            case 'submission_reject':
+                $require(['reason']);
+                break;
+        }
+
+        $profileId = ThirdPartyGateway::userZernioProfileId($userId, 'ads');
+        if ($profileId === '' || $profileId === 'sim_profile') {
+            throw new \RuntimeException('SIMULATED: creator action held — no live Zernio profile (job retained for --retry-failed).');
+        }
+        $res = ThirdPartyGateway::getCreatorCampaign($campaignId);
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: creator action held — campaign ownership cannot be verified in sandbox (job retained).');
+        }
+        if (empty($res['success']) || !is_array($res['data'] ?? null)) {
+            throw new \RuntimeException('Creator campaign could not be read for ownership check: ' . ThirdPartyGateway::describeFailure('zernio', is_array($res) ? $res : []));
+        }
+        $ownerProfile = (string)($res['data']['profileId'] ?? ($res['data']['profile']['id'] ?? ''));
+        if ($ownerProfile === '' || !hash_equals($profileId, $ownerProfile)) {
+            throw new \RuntimeException("Creator campaign {$campaignId} does not belong to user {$userId} — refused (permanent).");
+        }
+
+        $key = 'creator-job-' . (int)($payload['job_id'] ?? 0) . '-' . $action;
+        $res = ThirdPartyGateway::creatorCampaignAction($action, $campaignId, ['subject_id' => $subjectId], $body, $key);
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: creator action held — no live Zernio key (job retained for --retry-failed).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException("Creator action {$action} refused by Zernio: " . ThirdPartyGateway::describeFailure('zernio', $res));
+        }
+        audit_write('user', $userId, $userId, 'creator_action_' . $action, 'creator_campaign', $campaignId, [
+            'subject_id' => $subjectId !== '' ? $subjectId : null,
+            'path' => (string)($res['path'] ?? ''),
+        ]);
+        $log("[Worker] Creator action {$action} applied to campaign {$campaignId}" . ($subjectId !== '' ? " (subject {$subjectId})" : '') . '.');
     }
 
     /** post.published / post.platform.published → flip the local row to published. */
