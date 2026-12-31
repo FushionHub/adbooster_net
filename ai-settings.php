@@ -44,10 +44,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 'min_spend_before_kill_usd' => $num('min_spend_before_kill_usd'),
                 'max_scale_step_pct'        => $num('max_scale_step_pct') ?? 25.0,
                 'auto_boost_organic'        => isset($_POST['auto_boost_organic']) ? 1 : 0,
+                'auto_boost_budget_usd'     => $num('auto_boost_budget_usd'),
                 'auto_post_enabled'         => isset($_POST['auto_post_enabled']) ? 1 : 0,
             ];
             // Raising a spend cap needs a fresh second factor (§8 step-up).
-            foreach (['max_daily_budget_usd', 'max_scale_step_pct'] as $capKey) {
+            foreach (['max_daily_budget_usd', 'max_scale_step_pct', 'auto_boost_budget_usd'] as $capKey) {
                 $old = isset($autopilot[$capKey]) && $autopilot[$capKey] !== null ? (float)$autopilot[$capKey] : null;
                 if ($old !== null && $cfg[$capKey] !== null && (float)$cfg[$capKey] > $old) {
                     require_step_up('autopilot_caps');
@@ -183,6 +184,7 @@ require_once __DIR__ . '/includes/app_header.php';
                         'target_roas'               => 'Target ROAS',
                         'min_spend_before_kill_usd' => 'Min spend before kill (USD)',
                         'max_scale_step_pct'        => 'Max scale step (% per run)',
+                        'auto_boost_budget_usd'     => 'Auto-boost budget per boost (USD)',
                     ];
                     foreach ($apFields as $key => $label): ?>
                         <div class="col-md-4">
@@ -192,7 +194,11 @@ require_once __DIR__ . '/includes/app_header.php';
                         </div>
                     <?php endforeach; ?>
                 </div>
-                <p style="font-size:11px;color:var(--fg3);margin-top:12px">Auto-boost / auto-post flags are stored for future use; no Zernio boost endpoint is acted on today (organic promotion of confirmed ad launches already runs via the queue worker).</p>
+                <div class="form-check" style="margin-top:14px">
+                    <input type="checkbox" class="form-check-input" id="ap-boost" name="auto_boost_organic" value="1" <?= !empty($autopilot['auto_boost_organic']) ? 'checked' : '' ?>>
+                    <label class="form-check-label" for="ap-boost">Auto-boost my top organic post</label>
+                </div>
+                <p style="font-size:11px;color:var(--fg3);margin-top:8px">When enabled (with a budget above), each daemon run may queue ONE lifetime boost for your single highest-engagement recent post — only when it sits in the top decile of your sampled posts, only once per post per week, and only in your connected ad account's currency (converted from USD; skipped when the currency is unsupported). Every boost is queued, audited, and only counts on Zernio confirmation. Auto-post generation remains off (flag stored only).</p>
                 <button type="submit" class="btn-accent btn-sm" style="margin-top:8px">
                     <i class="ph ph-floppy-disk" style="margin-right:4px"></i>Save Autopilot Guardrails
                 </button>

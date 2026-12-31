@@ -48,6 +48,9 @@ class SchemaGuard
             'zernio_job_id' => 'VARCHAR(191) NULL',
             'retry_after'   => 'DATETIME NULL',
         ],
+        'ai_autopilot_configs' => [
+            'auto_boost_budget_usd' => 'DECIMAL(12,2) NULL',
+        ],
         // Inbox provider identity for rows created by the older
         // migrate_features.php DDL (guard TABLES only fires when absent).
         'social_inbox_messages' => [
@@ -303,6 +306,7 @@ class SchemaGuard
             `min_spend_before_kill_usd` DECIMAL(12,2) NULL,
             `max_scale_step_pct` DECIMAL(5,2) NOT NULL DEFAULT 25.00,
             `auto_boost_organic` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            `auto_boost_budget_usd` DECIMAL(12,2) NULL,
             `auto_post_enabled` TINYINT UNSIGNED NOT NULL DEFAULT 0,
             `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
