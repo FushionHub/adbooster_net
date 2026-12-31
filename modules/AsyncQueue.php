@@ -42,6 +42,7 @@ class AsyncQueue
         'zernio_poll_leads',     // lead-form submissions pull via Zernio V2
         'zernio_webhook_event',  // inbound Zernio webhook event application (state truth sync)
         'zernio_comment_private_reply', // comment-to-DM via POST /v2/comments/{id}/private-replies
+        'zernio_inbox_reply',     // DM send via POST /v2/messages (inbox UI replies)
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -551,6 +552,9 @@ class AsyncQueue
                 return;
             case 'zernio_comment_private_reply':
                 self::handleZernioCommentPrivateReply($payload, $log);
+                return;
+            case 'zernio_inbox_reply':
+                self::handleZernioInboxReply($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -1868,6 +1872,46 @@ class AsyncQueue
             ]);
         }
         $log("[Worker] Comment-to-DM sent for comment {$commentId} (provider message " . (string)($res['data']['messageId'] ?? '(no id)') . ').');
+    }
+
+    /** zernio_inbox_reply → POST /v2/messages (worker-only DM send). */
+    private static function handleZernioInboxReply(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/audit_log.php';
+        $conversationId = trim((string)($payload['conversation_id'] ?? ''));
+        $message = trim((string)($payload['message'] ?? ''));
+        $userId = (int)($payload['user_id'] ?? 0);
+        $accountId = trim((string)($payload['platform_account_id'] ?? ''));
+        if ($conversationId === '' || $message === '') {
+            throw new \RuntimeException('zernio_inbox_reply payload missing conversation_id/message.');
+        }
+        // Ownership: the target account must be connected to the queue owner.
+        $owner = $accountId !== ''
+            ? db()->fetchOne('SELECT user_id FROM connected_accounts WHERE external_account_id = ? LIMIT 1', [$accountId])
+            : null;
+        if (!$owner || (int)$owner['user_id'] !== $userId) {
+            throw new \RuntimeException("Inbox account {$accountId} does not belong to user {$userId} — refused (permanent).");
+        }
+
+        $inboxId = (int)($payload['inbox_message_id'] ?? 0);
+        $idempotencyKey = 'inbox-reply-' . ($inboxId > 0 ? $inboxId : 'x') . '-' . substr(hash('sha256', $conversationId . '|' . $message), 0, 32);
+        $res = ThirdPartyGateway::sendInboxMessage($conversationId, $message, $accountId, $idempotencyKey);
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: inbox reply held — no live Zernio key (job retained for --retry-failed).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Inbox reply refused by Zernio: ' . ThirdPartyGateway::describeFailure('zernio', $res));
+        }
+        if ($inboxId > 0) {
+            db()->update('social_inbox_messages', [
+                'status'     => 'replied',
+                'replied_at' => date('Y-m-d H:i:s'),
+            ], 'id = ? AND user_id = ?', [$inboxId, $userId]);
+        }
+        audit_write('user', $userId, $userId, 'inbox_reply_sent', 'social_inbox_message', $inboxId ?: null, [
+            'conversation_id' => $conversationId,
+        ]);
+        $log("[Worker] Inbox reply sent in conversation {$conversationId}.");
     }
 
     /** post.published / post.platform.published → flip the local row to published. */
