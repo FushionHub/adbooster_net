@@ -198,7 +198,11 @@ require_once __DIR__ . '/includes/app_header.php';
                     <input type="checkbox" class="form-check-input" id="ap-boost" name="auto_boost_organic" value="1" <?= !empty($autopilot['auto_boost_organic']) ? 'checked' : '' ?>>
                     <label class="form-check-label" for="ap-boost">Auto-boost my top organic post</label>
                 </div>
-                <p style="font-size:11px;color:var(--fg3);margin-top:8px">When enabled (with a budget above), each daemon run may queue ONE lifetime boost for your single highest-engagement recent post — only when it sits in the top decile of your sampled posts, only once per post per week, and only in your connected ad account's currency (converted from USD; skipped when the currency is unsupported). Every boost is queued, audited, and only counts on Zernio confirmation. Auto-post generation remains off (flag stored only).</p>
+                <div class="form-check" style="margin-top:8px">
+                    <input type="checkbox" class="form-check-input" id="ap-post" name="auto_post_enabled" value="1" <?= !empty($autopilot['auto_post_enabled']) ? 'checked' : '' ?>>
+                    <label class="form-check-label" for="ap-post">Auto-post an AI variation of my winning post</label>
+                </div>
+                <p style="font-size:11px;color:var(--fg3);margin-top:8px">When enabled (with a budget above), each daemon run may queue ONE lifetime boost for your single highest-engagement recent post — only when it sits in the top decile of your sampled posts, only once per post per week, and only in your connected ad account's currency (converted from USD; skipped when the currency is unsupported). Every boost is queued, audited, and only counts on Zernio confirmation. Auto-post, when enabled, schedules at most one AI-generated variation per week (AI credits apply; failures schedule nothing and refund the credit).</p>
                 <button type="submit" class="btn-accent btn-sm" style="margin-top:8px">
                     <i class="ph ph-floppy-disk" style="margin-right:4px"></i>Save Autopilot Guardrails
                 </button>
