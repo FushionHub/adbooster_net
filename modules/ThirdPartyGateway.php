@@ -557,6 +557,31 @@ class ThirdPartyGateway
             ];
         }
 
+        // Creator campaigns (list/create) --------------------------------
+        if ($ep === 'creator-campaigns' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if ($ep === 'creator-campaigns' && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => [
+                    'id'        => 'zern_sim_cc_' . $id,
+                    'name'      => (string)($body['name'] ?? ''),
+                    'status'    => 'draft',
+                    'simulated' => true,
+                ],
+            ];
+        }
+
         // Campaigns: read / status+budget patch / delete -----------------
         if (str_starts_with($ep, 'campaigns/') && $m === 'GET') {
             return [
@@ -3763,6 +3788,201 @@ class ThirdPartyGateway
             return ['success' => true, 'status_code' => 202, 'data' => $data];
         }
         return $result;
+    }
+
+    // ------------------------------------------------------------------
+    // Creator campaigns (documented V2: /v2/creator-campaigns, OpenAPI
+    // spec verified 2026-12-31). Reads are in-request safe; creation is a
+    // worker-only job (zernio_create_creator_campaign). Payout settlement
+    // stays `none`/`external` in our UI — `treasury` (Zernio pays by card,
+    // needs a saved payout card) is deliberately not offered.
+    // ------------------------------------------------------------------
+
+    /** List creator campaigns. READ-ONLY. */
+    public static function listCreatorCampaigns(array $filters = []): array
+    {
+        $query = [];
+        foreach (['profile_id' => 'profileId', 'status' => 'status', 'search' => 'search', 'cursor' => 'cursor', 'include' => 'include'] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        return self::makeV2Request('creator-campaigns', 'GET', [], ['query' => $query]);
+    }
+
+    /** One creator campaign by id. READ-ONLY. */
+    public static function getCreatorCampaign(string $campaignId): array
+    {
+        return self::makeV2Request('creator-campaigns/' . rawurlencode(trim($campaignId)), 'GET');
+    }
+
+    /**
+     * Build a spec-valid economics object (pure). Only documented fields
+     * per variant are emitted (OpenAPI oneOf verified 2026-12-31):
+     *   cpm:            type, metric?(views|engagements), ratePer1kCents*, minViewsToEarn*, budgetCents*, organicViewsOnly?
+     *   per_post:       type, perApprovedPostCents*, budgetCents*, maxPostsPerParticipant?, maxPostsPeriod?(campaign|week), viewBonuses?
+     *   retainer:       type, amountCents*, period*(week|month|once), requiredApprovedPosts*, mode?(standard|smart), budgetCents*
+     *   commission:     type, percentOfSalesBps?, perOrderCents?, attribution?(code_or_link|code|link), budgetCents*
+     *   pool:           type, budgetCents*, minViewsToQualify*, organicViewsOnly?
+     *   ad_performance: type, metric*(spend|purchases|purchase_value|clicks|impressions), rateBps?, centsPerUnit?, maxPayoutPerPostCents?, budgetCents*
+     * Optional documented passthroughs (viewBonuses, retainer commission
+     * object) are included only when the caller supplies arrays.
+     *
+     * @throws \InvalidArgumentException on missing/invalid required fields
+     */
+    public static function buildCreatorEconomics(string $type, array $in): array
+    {
+        $int = static function (string $k, bool $required, int $min = 0) use ($in, $type): ?int {
+            $v = $in[$k] ?? null;
+            if ($v === null || $v === '') {
+                if ($required) {
+                    throw new \InvalidArgumentException("economics.{$k} is required for type {$type}");
+                }
+                return null;
+            }
+            $n = (int)$v;
+            if ($n < $min) {
+                throw new \InvalidArgumentException("economics.{$k} must be >= {$min}");
+            }
+            return $n;
+        };
+        $budget = $int('budget_cents', true, 0);
+        $econ = ['type' => $type, 'budgetCents' => $budget];
+
+        switch ($type) {
+            case 'cpm':
+                $metric = trim((string)($in['metric'] ?? 'views')) ?: 'views';
+                if (!in_array($metric, ['views', 'engagements'], true)) {
+                    throw new \InvalidArgumentException('economics.metric must be views|engagements for cpm');
+                }
+                $econ['metric'] = $metric;
+                $econ['ratePer1kCents'] = $int('rate_per_1k_cents', true, 1);
+                $econ['minViewsToEarn'] = $int('min_views_to_earn', true, 0);
+                if (isset($in['organic_views_only'])) {
+                    $econ['organicViewsOnly'] = (bool)$in['organic_views_only'];
+                }
+                break;
+            case 'per_post':
+                $econ['perApprovedPostCents'] = $int('per_approved_post_cents', true, 0);
+                if (($v = $int('max_posts_per_participant', false, 1)) !== null) {
+                    $econ['maxPostsPerParticipant'] = $v;
+                }
+                $period = trim((string)($in['max_posts_period'] ?? ''));
+                if ($period !== '') {
+                    if (!in_array($period, ['campaign', 'week'], true)) {
+                        throw new \InvalidArgumentException('economics.maxPostsPeriod must be campaign|week');
+                    }
+                    $econ['maxPostsPeriod'] = $period;
+                }
+                if (is_array($in['view_bonuses'] ?? null)) {
+                    $econ['viewBonuses'] = $in['view_bonuses'];
+                }
+                break;
+            case 'retainer':
+                $econ['amountCents'] = $int('amount_cents', true, 1);
+                $period = trim((string)($in['period'] ?? ''));
+                if (!in_array($period, ['week', 'month', 'once'], true)) {
+                    throw new \InvalidArgumentException('economics.period must be week|month|once for retainer');
+                }
+                $econ['period'] = $period;
+                $econ['requiredApprovedPosts'] = $int('required_approved_posts', true, 0);
+                $mode = trim((string)($in['mode'] ?? ''));
+                if ($mode !== '') {
+                    if (!in_array($mode, ['standard', 'smart'], true)) {
+                        throw new \InvalidArgumentException('economics.mode must be standard|smart');
+                    }
+                    $econ['mode'] = $mode;
+                }
+                if (is_array($in['commission'] ?? null)) {
+                    $econ['commission'] = $in['commission'];
+                }
+                break;
+            case 'commission':
+                $bps = $int('percent_of_sales_bps', false, 0);
+                $perOrder = $int('per_order_cents', false, 0);
+                if ($bps === null && $perOrder === null) {
+                    throw new \InvalidArgumentException('economics commission needs percent_of_sales_bps and/or per_order_cents');
+                }
+                if ($bps !== null) {
+                    $econ['percentOfSalesBps'] = $bps;
+                }
+                if ($perOrder !== null) {
+                    $econ['perOrderCents'] = $perOrder;
+                }
+                $attr = trim((string)($in['attribution'] ?? 'code_or_link')) ?: 'code_or_link';
+                if (!in_array($attr, ['code_or_link', 'code', 'link'], true)) {
+                    throw new \InvalidArgumentException('economics.attribution must be code_or_link|code|link');
+                }
+                $econ['attribution'] = $attr;
+                break;
+            case 'pool':
+                $econ['minViewsToQualify'] = $int('min_views_to_qualify', true, 0);
+                if (isset($in['organic_views_only'])) {
+                    $econ['organicViewsOnly'] = (bool)$in['organic_views_only'];
+                }
+                break;
+            case 'ad_performance':
+                $metric = trim((string)($in['metric'] ?? ''));
+                if (!in_array($metric, ['spend', 'purchases', 'purchase_value', 'clicks', 'impressions'], true)) {
+                    throw new \InvalidArgumentException('economics.metric is required for ad_performance (spend|purchases|purchase_value|clicks|impressions)');
+                }
+                $econ['metric'] = $metric;
+                if (($v = $int('rate_bps', false, 0)) !== null) {
+                    $econ['rateBps'] = $v;
+                }
+                if (($v = $int('cents_per_unit', false, 0)) !== null) {
+                    $econ['centsPerUnit'] = $v;
+                }
+                if (($v = $int('max_payout_per_post_cents', false, 0)) !== null) {
+                    $econ['maxPayoutPerPostCents'] = $v;
+                }
+                break;
+            default:
+                throw new \InvalidArgumentException("Unknown creator economics type '{$type}'");
+        }
+        return $econ;
+    }
+
+    /**
+     * Create a creator campaign (POST /v2/creator-campaigns, 201).
+     * MUTATING — worker-only. Required: profileId, name, brandName,
+     * economics. Idempotency-Key required by the endpoint.
+     *
+     * @param array{economics:array, settlement?:string, platforms?:array, store_account_id?:?string, landing_url?:?string, code_discount_percent?:?int, starts_at?:?string, ends_at?:?string} $spec
+     */
+    public static function createCreatorCampaign(string $profileId, string $name, string $brandName, array $spec): array
+    {
+        $body = [
+            'profileId' => trim($profileId),
+            'name'      => mb_substr(trim($name), 0, 200),
+            'brandName' => mb_substr(trim($brandName), 0, 200),
+            'economics' => $spec['economics'] ?? [],
+        ];
+        foreach ([
+            'settlement' => 'settlement', 'store_account_id' => 'storeAccountId',
+            'landing_url' => 'landingUrl', 'code_discount_percent' => 'codeDiscountPercent',
+            'starts_at' => 'startsAt', 'ends_at' => 'endsAt',
+        ] as $key => $param) {
+            if (isset($spec[$key]) && $spec[$key] !== '' && $spec[$key] !== null) {
+                $body[$param] = $spec[$key];
+            }
+        }
+        if (!empty($spec['platforms']) && is_array($spec['platforms'])) {
+            $body['platforms'] = array_values($spec['platforms']);
+        }
+        // Our UI never offers treasury (Zernio pays by card from a saved
+        // payout card) — force the safe settlements at the gateway layer too.
+        if (!in_array((string)($body['settlement'] ?? 'none'), ['none', 'external'], true)) {
+            $body['settlement'] = 'none';
+        }
+        $key = 'creator-campaign-' . substr(hash('sha256', $body['profileId'] . '|' . $body['name'] . '|' . json_encode($body['economics'])), 0, 48);
+        return self::makeV2Request('creator-campaigns', 'POST', $body, [
+            'headers' => ['Idempotency-Key: ' . $key],
+        ]);
     }
 
     /** List one conversation's messages. READ-ONLY. */

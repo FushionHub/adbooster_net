@@ -44,6 +44,7 @@ class AsyncQueue
         'zernio_comment_private_reply', // comment-to-DM via POST /v2/comments/{id}/private-replies
         'zernio_inbox_reply',     // DM send via POST /v2/messages (inbox UI replies)
         'zernio_boost_post',      // boost an existing post via POST /v2/ad-accounts/{id}/boosts
+        'zernio_create_creator_campaign', // POST /v2/creator-campaigns
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -559,6 +560,9 @@ class AsyncQueue
                 return;
             case 'zernio_boost_post':
                 self::handleZernioBoostPost($payload, $log);
+                return;
+            case 'zernio_create_creator_campaign':
+                self::handleZernioCreateCreatorCampaign($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -1977,6 +1981,58 @@ class AsyncQueue
             'campaign_id'   => (string)($res['data']['campaignId'] ?? ''),
         ]);
         $log("[Worker] Boost created for post #{$postId} on ad account {$adAccountId} (goal {$goal}, {$budgetType} {$amount}).");
+    }
+
+    /**
+     * zernio_create_creator_campaign → POST /v2/creator-campaigns
+     * (worker-only). The profile is resolved server-side from the queue
+     * owner (never from payload), economics is rebuilt through the spec
+     * builder (invalid input fails before any gateway call), settlement
+     * is forced to none/external (treasury never offered), and simulated
+     * answers are held — a campaign is never claimed created offline.
+     */
+    private static function handleZernioCreateCreatorCampaign(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/audit_log.php';
+        $userId = (int)($payload['user_id'] ?? 0);
+        $name = trim((string)($payload['name'] ?? ''));
+        $brandName = trim((string)($payload['brand_name'] ?? ''));
+        $econIn = is_array($payload['economics'] ?? null) ? $payload['economics'] : [];
+        $type = trim((string)($econIn['type'] ?? ''));
+        if ($userId <= 0 || $name === '' || $brandName === '' || $type === '') {
+            throw new \RuntimeException('zernio_create_creator_campaign payload missing user/name/brand/economics.type.');
+        }
+        try {
+            $economics = ThirdPartyGateway::buildCreatorEconomics($type, $econIn);
+        } catch (\InvalidArgumentException $e) {
+            // Invalid user input can never succeed on retry: consume the job.
+            $log('[Worker] Creator campaign refused (invalid economics): ' . $e->getMessage());
+            audit_write('user', $userId, $userId, 'creator_campaign_refused', 'creator_campaign', null, ['reason' => $e->getMessage()]);
+            return;
+        }
+        $profileId = ThirdPartyGateway::userZernioProfileId($userId, 'ads');
+        if ($profileId === '' || $profileId === 'sim_profile') {
+            throw new \RuntimeException('SIMULATED: creator campaign held — no live Zernio profile (job retained for --retry-failed).');
+        }
+        $res = ThirdPartyGateway::createCreatorCampaign($profileId, $name, $brandName, [
+            'economics'             => $economics,
+            'settlement'            => trim((string)($payload['settlement'] ?? 'none')) ?: 'none',
+            'platforms'             => is_array($payload['platforms'] ?? null) ? $payload['platforms'] : null,
+            'store_account_id'      => trim((string)($payload['store_account_id'] ?? '')) ?: null,
+            'landing_url'           => trim((string)($payload['landing_url'] ?? '')) ?: null,
+            'code_discount_percent' => isset($payload['code_discount_percent']) && $payload['code_discount_percent'] !== '' ? (int)$payload['code_discount_percent'] : null,
+        ]);
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: creator campaign held — no live Zernio key (job retained for --retry-failed, nothing created).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Creator campaign refused by Zernio: ' . ThirdPartyGateway::describeFailure('zernio', $res));
+        }
+        $campaignId = (string)($res['data']['id'] ?? '');
+        audit_write('user', $userId, $userId, 'creator_campaign_created', 'creator_campaign', $campaignId ?: null, [
+            'name' => $name, 'type' => $type, 'status' => (string)($res['data']['status'] ?? ''),
+        ]);
+        $log("[Worker] Creator campaign created: {$name} ({$type}) id={$campaignId}.");
     }
 
     /** post.published / post.platform.published → flip the local row to published. */
