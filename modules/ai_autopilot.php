@@ -40,7 +40,12 @@ require_once __DIR__ . '/audit_log.php';
  * currency is USD or NGN (budget converted at the NGN rate; any other
  * currency skips). Goal is the doc-confirmed Meta `engagement`; the
  * worker re-verifies ownership and the gateway's answer is what counts.
- * auto_post_enabled remains stored-only (no generation wired).
+ * Auto-post (auto_post_enabled): at most one AI-generated variation
+ * scheduled per user per week, modeled on the winning recent post's
+ * hook, reusing its media, scheduled via SocialPostEngine (worker
+ * publishes). Generation goes through AIEngine::generateText, which
+ * deducts AI credits and refunds on any failure — when no provider
+ * answers, nothing is scheduled and the skip is logged honestly.
  * Manual boosts stay available regardless (post-history Boost form).
  */
 final class AiAutopilot
@@ -147,6 +152,10 @@ final class AiAutopilot
             $boost = self::evaluateBoost($config);
             if ($boost !== null) {
                 $actions[] = $boost;
+            }
+            $autoPost = self::evaluateAutoPost($config);
+            if ($autoPost !== null) {
+                $actions[] = $autoPost;
             }
         }
         return $actions;
@@ -456,6 +465,134 @@ final class AiAutopilot
             error_log('[autopilot] ad account currency lookup failed: ' . $e->getMessage());
         }
         return null;
+    }
+
+    /** Prompt for modeled-on-winning-hook variation (pure, unit-tested). */
+    public static function buildAutoPostPrompt(string $winningCaption, string $platform): string
+    {
+        $hook = mb_substr(trim($winningCaption), 0, 500);
+        return "Write ONE fresh social media caption for {$platform}, modeled on the mechanic/hook of this winning post but not copying it verbatim. "
+            . "Same audience and offer, new wording, natural tone, a clear call to action, no more than 3 hashtags.\n\nWinning post:\n{$hook}";
+    }
+
+    /** Platform-safe caption cap (pure). */
+    public static function capAutoPostCaption(string $caption, string $platform): string
+    {
+        $limit = in_array(strtolower($platform), ['twitter', 'x'], true) ? 280 : 2200;
+        $caption = trim($caption);
+        return mb_strlen($caption) > $limit ? mb_substr($caption, 0, $limit) : $caption;
+    }
+
+    /**
+     * Auto-post pass (§5): schedule one AI variation of the winning
+     * recent post per user per week. Fails closed: sandbox metrics,
+     * sparse engagement data, weekly cap, or any AI failure (credits
+     * refunded by AIEngine) all skip with a log/audit trail.
+     */
+    private static function evaluateAutoPost(array $config): ?array
+    {
+        $userId = (int)$config['user_id'];
+        if (empty($config['auto_post_enabled'])) {
+            return null;
+        }
+        $base = ['campaign_id' => 0, 'user_id' => $userId, 'verdict' => 'AUTOPOST'];
+        try {
+            if (ThirdPartyGateway::isSandboxMode('zernio')) {
+                return null;
+            }
+            $captions = db()->fetchAll(
+                "SELECT id, platform, caption, media_url, media_type, gateway_post_id FROM scheduled_posts
+                 WHERE user_id = ? AND status = 'published' AND gateway_post_id IS NOT NULL AND gateway_post_id <> ''
+                   AND caption IS NOT NULL AND caption <> ''
+                   AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+                 ORDER BY created_at DESC LIMIT 10",
+                [$userId]
+            );
+            if (count($captions) < 3) {
+                return null;
+            }
+            $ids = array_column($captions, 'gateway_post_id');
+            $res = ThirdPartyGateway::getOrganicPostsMetrics($ids);
+            if (empty($res['success']) || !empty($res['data']['simulated']) || !is_array($res['data']['data'] ?? null)) {
+                return null;
+            }
+            $byGatewayId = [];
+            foreach ($res['data']['data'] as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $pid = trim((string)($row['postId'] ?? ($row['externalPostId'] ?? '')));
+                $eng = self::engagementOf(is_array($row['metrics'] ?? null) ? $row['metrics'] : []);
+                if ($pid !== '' && $eng !== null) {
+                    $byGatewayId[$pid] = $eng;
+                }
+            }
+            $threshold = self::topDecileThreshold(array_values($byGatewayId));
+            if ($threshold === null || $threshold <= 0) {
+                return null;
+            }
+            $winner = null;
+            $bestEng = -1.0;
+            foreach ($captions as $post) {
+                $eng = $byGatewayId[(string)$post['gateway_post_id']] ?? null;
+                if ($eng !== null && $eng >= $threshold && $eng > $bestEng) {
+                    $bestEng = $eng;
+                    $winner = $post;
+                }
+            }
+            if ($winner === null) {
+                return null;
+            }
+            $winnerPostId = (int)$winner['id'];
+
+            $weekly = db()->fetchOne(
+                "SELECT id FROM audit_logs WHERE action = 'autopilot_auto_post_scheduled' AND actor_type = 'ai_autopilot'
+                   AND user_id = ? AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) LIMIT 1",
+                [$userId]
+            );
+            if ($weekly) {
+                return null;
+            }
+
+            require_once __DIR__ . '/ai_engine.php';
+            $prompt = self::buildAutoPostPrompt((string)$winner['caption'], (string)$winner['platform']);
+            $generated = AIEngine::generateText($prompt, $userId);
+            if (empty($generated['success'])) {
+                $details = "Autopilot auto-post skipped for user {$userId}: AI generation unavailable (" . ($generated['message'] ?? 'unknown') . ') — nothing scheduled, credits refunded by the AI engine.';
+                self::log($userId, $winnerPostId, 'autopilot_auto_post_skipped_ai', $details, ['engagement' => $bestEng]);
+                audit_write('ai_autopilot', $userId, $userId, 'autopilot_auto_post_skipped_ai', 'scheduled_post', $winnerPostId, [
+                    'message' => (string)($generated['message'] ?? ''),
+                ]);
+                return $base + ['action' => 'auto_post_skipped_ai', 'details' => $details];
+            }
+            $caption = self::capAutoPostCaption((string)$generated['result'], (string)$winner['platform']);
+            if ($caption === '') {
+                return null;
+            }
+
+            require_once __DIR__ . '/social_post_engine.php';
+            $when = date('Y-m-d 09:00:00', strtotime('+1 day'));
+            $newPostId = SocialPostEngine::createPost(
+                $userId,
+                (string)$winner['platform'],
+                $caption,
+                $winner['media_url'] !== null ? (string)$winner['media_url'] : null,
+                (string)($winner['media_type'] ?? 'text'),
+                $when
+            );
+            audit_write('ai_autopilot', $userId, $userId, 'autopilot_auto_post_scheduled', 'scheduled_post', $newPostId, [
+                'modeled_on_post_id' => $winnerPostId,
+                'platform' => (string)$winner['platform'],
+                'provider' => (string)($generated['provider'] ?? ''),
+                'engagement' => $bestEng,
+            ]);
+            $details = "Autopilot auto-post scheduled (post #{$newPostId} for {$when}, modeled on winning post #{$winnerPostId} on " . (string)$winner['platform'] . '); the worker publishes it at that time.';
+            self::log($userId, $winnerPostId, 'autopilot_auto_post_scheduled', $details, ['engagement' => $bestEng]);
+            return $base + ['action' => 'auto_post_scheduled', 'post_id' => $newPostId, 'details' => $details];
+        } catch (\Throwable $e) {
+            error_log('[autopilot] auto-post pass failed user=' . $userId . ': ' . $e->getMessage());
+            return null;
+        }
     }
 
     private static function log(int $userId, int $campaignId, string $action, string $details, array $metrics, int $jobId = 0): void
