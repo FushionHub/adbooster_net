@@ -53,6 +53,7 @@ class AsyncQueue
         'organic_edit_post',      // edit a published post's content via Zernio
         'zernio_webhook_subscription', // admin create/delete/test of inbound webhook subscription
         'tracking_routing_enable', // server-tracking ad-account routing setup
+        'zernio_provision_profile', // dedicated Zernio profile provisioning (owner or per-client agency brand)
         'zernio_create_managed_onboarding', // open managed ad account (Ads by Zernio)
     ];
 
@@ -594,6 +595,9 @@ class AsyncQueue
                 return;
             case 'tracking_routing_enable':
                 self::handleTrackingRoutingEnable($payload, $log);
+                return;
+            case 'zernio_provision_profile':
+                self::handleZernioProvisionProfile($payload, $log);
                 return;
             case 'zernio_create_managed_onboarding':
                 self::handleZernioCreateManagedOnboarding($payload, $log);
@@ -2494,6 +2498,41 @@ class AsyncQueue
      * only enqueue). Simulated reports are HELD so nothing claims routing
      * was turned on offline.
      */
+    /**
+     * Dedicated Zernio profile provisioning (owner scope, or an agency's
+     * isolated per-client brand). Worker-only: sandbox answers throw a
+     * SIMULATED hold; only gateway-confirmed profile ids are cached by
+     * ensureZernioClientProfileId (client_id column scopes agency brands).
+     */
+    private static function handleZernioProvisionProfile(array $payload, callable $log): void
+    {
+        $ownerId = (int)($payload['user_id'] ?? 0);
+        if ($ownerId <= 0) {
+            throw new \RuntimeException('zernio_provision_profile requires an owner user id.');
+        }
+        $journey = trim((string)($payload['journey'] ?? 'organic')) === 'ads' ? 'ads' : 'organic';
+        $clientId = isset($payload['client_id']) && (int)$payload['client_id'] > 0 ? (int)$payload['client_id'] : null;
+        if ($clientId !== null) {
+            $owned = db()->fetchOne(
+                "SELECT id FROM agency_client_accounts WHERE id = ? AND agency_user_id = ?",
+                [$clientId, $ownerId]
+            );
+            if (!$owned) {
+                throw new \RuntimeException("Client #{$clientId} does not belong to this queue job's agency user.");
+            }
+            $profileId = ThirdPartyGateway::ensureZernioClientProfileId($ownerId, $clientId, $journey);
+        } else {
+            $profileId = ThirdPartyGateway::ensureZernioProfileId($ownerId, $journey);
+        }
+        if ($profileId === 'sim_profile') {
+            throw new \RuntimeException('SIMULATED: Zernio sandbox profile provision — nothing created on the gateway.');
+        }
+        if ($profileId === '') {
+            throw new \RuntimeException('Zernio refused profile provisioning: ' . (ThirdPartyGateway::lastConnectFailure() ?? 'gateway refused'));
+        }
+        $log('[Worker] Zernio profile provisioned for user #' . $ownerId . ' (' . $journey . ($clientId !== null ? ', client #' . $clientId : '') . ').');
+    }
+
     private static function handleTrackingRoutingEnable(array $payload, callable $log): void
     {
         require_once __DIR__ . '/server_tracking.php';

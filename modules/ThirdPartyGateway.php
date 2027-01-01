@@ -2316,7 +2316,7 @@ class ThirdPartyGateway
         return '';
     }
 
-    private static function ensureZernioProfileId(int $userId, string $journey): string
+    public static function ensureZernioProfileId(int $userId, string $journey): string
     {
         // Profile cache (zernio_profiles, §6): Zernio stays the source of
         // truth — the cache is consulted first only outside sandbox mode,
@@ -4386,6 +4386,77 @@ class ThirdPartyGateway
     public static function getZernioPost(string $postId): array
     {
         return self::makeV2Request('posts/' . rawurlencode(trim($postId)), 'GET');
+    }
+
+    /**
+     * Per-client agency profile (externalId adsbooster_user_{agency}_client_{client}).
+     * Sandbox: sentinel 'sim_profile', nothing persisted (fail-closed).
+     * Live: resolves/creates via POST|GET /v2/profiles and caches only
+     * confirmed, non-simulated answers in zernio_profiles (client-scoped).
+     *
+     * @return string profile id (or the sim_profile sentinel in sandbox)
+     */
+    public static function ensureZernioClientProfileId(int $agencyUserId, int $clientAccountId, string $journey): string
+    {
+        if ($agencyUserId <= 0 || $clientAccountId <= 0) {
+            return 'sim_profile';
+        }
+        $cacheJourney = str_starts_with(strtolower($journey), 'ads') ? 'ads' : 'organic';
+        $cached = self::cachedClientProfileId($agencyUserId, $clientAccountId, $cacheJourney);
+        if ($cached !== null) {
+            return $cached;
+        }
+        $externalId = 'adsbooster_user_' . $agencyUserId . '_client_' . $clientAccountId;
+        $res = self::makeV2Request('profiles', 'POST', [
+            'name'       => 'Adsbooster Client ' . $clientAccountId . ' (agency ' . $agencyUserId . ')',
+            'externalId' => $externalId,
+        ]);
+        if (!empty($res['data']['simulated'])) {
+            return 'sim_profile'; // never cached, never persisted
+        }
+        $profileId = (string)($res['data']['id'] ?? '');
+        if ($profileId === '') {
+            $find = self::makeV2Request('profiles', 'GET', [], ['query' => ['externalId' => $externalId, 'limit' => 1]]);
+            $items = is_array($find['data'] ?? null) ? ((array)($find['data']['data'] ?? [])) : [];
+            foreach ($items as $first) {
+                if (is_array($first) && !empty($first['id'])) {
+                    $profileId = (string)$first['id'];
+                    break;
+                }
+            }
+        }
+        if ($profileId === '') {
+            return 'sim_profile';
+        }
+        try {
+            db()->insert('zernio_profiles', [
+                'user_id'    => $agencyUserId,
+                'journey'    => $cacheJourney,
+                'profile_id' => $profileId,
+                'client_id'  => $clientAccountId,
+            ]);
+        } catch (\Throwable $e) {
+            error_log('[gateway] client profile cache write failed agency=' . $agencyUserId . ' client=' . $clientAccountId . ': ' . $e->getMessage());
+        }
+        return $profileId;
+    }
+
+    /** Cached client-scoped profile id (null on miss / sandbox sentinel). */
+    public static function cachedClientProfileId(int $agencyUserId, int $clientAccountId, string $journey): ?string
+    {
+        if ($agencyUserId <= 0 || $clientAccountId <= 0) {
+            return null;
+        }
+        try {
+            $row = db()->fetchOne(
+                'SELECT profile_id FROM zernio_profiles WHERE user_id = ? AND client_id = ? AND journey = ?',
+                [$agencyUserId, $clientAccountId, str_starts_with(strtolower($journey), 'ads') ? 'ads' : 'organic']
+            );
+        } catch (\Throwable $e) {
+            return null;
+        }
+        $id = is_array($row) ? (string)($row['profile_id'] ?? '') : '';
+        return ($id !== '' && $id !== 'sim_profile') ? $id : null;
     }
 
     /** One creator campaign by id. READ-ONLY. */
