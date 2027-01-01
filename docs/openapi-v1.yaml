@@ -1,0 +1,189 @@
+openapi: 3.1.0
+info:
+  title: Adsbooster.net REST API v1
+  version: 1.2.1
+  description: |
+    Canonical OpenAPI description of the Adsbooster REST API (api/v1/*.php).
+    Hand-maintained alongside the handlers; developer-docs.php renders the
+    human-readable companion. All amounts are Nigerian Naira (NGN) unless a
+    field says otherwise. Mutations are ASYNC: handlers validate, persist a
+    local row and enqueue a job — status flips only on Zernio confirmation.
+    Retired routes (UGC generation) answer 410 GONE and are listed for
+    completeness only.
+  contact:
+    name: Adsbooster.net
+    url: https://adsbooster.net/developer-docs
+servers:
+  - url: https://adsbooster.net/api/v1
+security:
+  - ApiKeyAuth: []
+paths:
+  /campaigns.php:
+    get:
+      summary: List campaigns (offset pagination)
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 25 } }
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200': { description: 'Paged list {success,page,limit,total,total_pages,data}' }
+        '429': { description: Rate limited (60/min/key) — Retry-After header set }
+    post:
+      summary: Create a campaign (one network per campaign)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [campaign_name, campaign_type, budget_amount]
+              properties:
+                campaign_name: { type: string }
+                campaign_type: { type: string, enum: [meta, instagram, tiktok, google_ads, linkedin, pinterest, x, reddit, openai, snapchat, microsoft_ads, amazon, apple, trade_desk, whatsapp], description: combo_pack is rejected (400) }
+                objective: { type: string }
+                budget_type: { type: string, enum: [daily, lifetime] }
+                budget_amount: { type: number, description: NGN }
+                campaign_days: { type: integer }
+                headline: { type: string }
+                primary_text: { type: string }
+                destination_url: { type: string, format: uri }
+                creative_media_url: { type: string }
+                call_to_action: { type: string }
+                bid_strategy: { type: string }
+                bid_amount: { type: number }
+                roas_average_floor: { type: number }
+                start_date: { type: string }
+                end_date: { type: string }
+                platforms: { type: array, items: { type: string }, description: Exactly one network }
+                targeting:
+                  type: object
+                  properties:
+                    age_min: { type: integer }
+                    age_max: { type: integer }
+                    geo: { type: string }
+                    interests: { type: string }
+                    destination_type: { type: string }
+                    utm: { type: object }
+                    placements: { type: object }
+                execution_mode: { type: string, enum: [autopilot, copilot] }
+      responses:
+        '201': { description: Queued (status pending until gateway confirms) }
+        '400': { description: Validation error (error envelope) }
+    put:
+      summary: Update a campaign (budget/status changes are queued)
+      responses: { '200': { description: Queued/applied } }
+    patch:
+      summary: Partial update (same async semantics as PUT)
+      responses: { '200': { description: Queued/applied } }
+  /campaigns.php/{id}:
+    get:
+      summary: Fetch one campaign
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: Campaign } , '404': { description: Not found } }
+  /posts.php:
+    get:
+      summary: List posts (offset pagination page/limit/total/total_pages)
+      responses: { '200': { description: Paged list } }
+    post:
+      summary: Create/schedule an organic post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [platform, caption]
+              properties:
+                platform: { type: string, enum: [facebook, instagram, tiktok, twitter, linkedin, pinterest, youtube, meta] }
+                caption: { type: string }
+                media_url: { type: string }
+                media_type: { type: string }
+                scheduled_time: { type: string, format: date-time }
+      responses: { '201': { description: Queued } }
+  /posts.php/{id}:
+    get: { summary: Fetch one post, responses: { '200': { description: Post } } }
+    delete: { summary: Cancel/delete a post, responses: { '200': { description: Cancelled } } }
+  /credits.php:
+    get:
+      summary: Wallet balances (ad_credits NGN-native; ai_credits)
+      responses: { '200': { description: Balances } }
+  /capi-bridge.php:
+    post:
+      summary: Ingest a server-side conversion event (idempotent by attribution.event_id)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pixel_token, event_name]
+              properties:
+                pixel_token: { type: string }
+                event_name: { type: string, enum: [PageView, ViewContent, Lead, CompleteRegistration, AddToCart, InitiateCheckout, Purchase] }
+                event_id: { type: string, description: Client idempotency key (also attribution.eventId) }
+                user_data: { type: object }
+                custom_data: { type: object }
+                source_url: { type: string, format: uri }
+                attribution:
+                  type: object
+                  properties:
+                    clickIds: { type: object }
+                    visitorId: { type: string }
+                    eventId: { type: string }
+      responses:
+        '200': { description: 'Queued (duplicate:true on idempotent replay)' }
+  /webhooks.php:
+    get:
+      summary: List registered webhook endpoints (or ?ping=<registered-url> test)
+      responses: { '200': { description: Endpoints / ping result } }
+  /directory.php:
+    get: { summary: Browse directory listings, responses: { '200': { description: Listings } } }
+    post: { summary: Create a listing, responses: { '201': { description: Created } } }
+  /reviews.php:
+    get: { summary: List public reviews, responses: { '200': { description: Reviews } } }
+    post: { summary: Submit/update own review, responses: { '200': { description: Saved } } }
+  /zernio-webhook.php:
+    post:
+      summary: Inbound Zernio webhook receiver (signature-authed; stored + deduped, processed async)
+      security: []
+      parameters:
+        - { name: webhook-id, in: header, required: true, schema: { type: string } }
+        - { name: webhook-timestamp, in: header, required: true, schema: { type: integer } }
+        - { name: webhook-signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: Verbatim Zernio v2 event envelope }
+      responses:
+        '200': { description: Accepted (duplicates idempotent) }
+        '400': { description: Bad signature/freshness (±300s) }
+
+  /public-analytics.php:
+    get:
+      summary: Public aggregate analytics feed (no auth, 30/min/IP)
+      security: []
+      responses: { '200': { description: Aggregates } }
+  /ugc.php:
+    get: { summary: RETIRED — AI UGC generation deleted 2026-12, responses: { '410': { description: Gone (code ugc_retired) } } }
+    post: { summary: RETIRED — 410 GONE, responses: { '410': { description: Gone (code ugc_retired) } } }
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Master API key from the developer console. Rate limit 60/min/key with Retry-After on 429.
+  schemas:
+    ErrorEnvelope:
+      type: object
+      properties:
+        success: { type: boolean, enum: [false] }
+        error: { type: string }
+        code: { type: string }
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema: { type: integer, default: 1 }
