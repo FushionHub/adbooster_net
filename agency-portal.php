@@ -24,6 +24,34 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
     $action = $_POST['action'] ?? '';
 
+    if ($action === 'provision_client_profile') {
+        require_once __DIR__ . '/modules/AsyncQueue.php';
+        $clientId = (int)($_POST['client_account_id'] ?? 0);
+        $journey = trim((string)($_POST['journey'] ?? 'organic')) === 'ads' ? 'ads' : 'organic';
+        $client = $clientId > 0 ? db()->fetchOne(
+            "SELECT id, client_name FROM agency_client_accounts WHERE id = ? AND agency_user_id = ?",
+            [$clientId, $userId]
+        ) : null;
+        if (!$client) {
+            set_flash('error', 'Client account not found for your agency.');
+            redirect(url('agency-portal'));
+        }
+        $jobId = AsyncQueue::push($userId, 'zernio_provision_profile', [
+            'journey' => $journey,
+            'client_id' => $clientId,
+        ], null, 'client-profile:' . $clientId . ':' . $journey);
+        if ($jobId > 0) {
+            if (function_exists('audit_write')) {
+                require_once __DIR__ . '/modules/audit_log.php';
+                audit_write('user', $userId, $userId, 'agency_client_profile_queued', 'agency_client', $clientId, ['journey' => $journey, 'job_id' => $jobId]);
+            }
+            set_flash('success', "Dedicated {$journey} Zernio profile queued for {$client['client_name']} (job #{$jobId}, isolated per client brand) — it shows as provisioned after the worker confirms it on Zernio. In sandbox it is held, never created.");
+        } else {
+            set_flash('error', 'The background queue is unavailable, so no profile was provisioned. Nothing was stored.');
+        }
+        redirect(url('agency-portal'));
+    }
+
     if ($action === 'add_client') {
         $newClient = AgencyEngine::addClientAccount($userId, $_POST);
         set_flash('success', "Client added! Magic Approval Link: {$newClient['magic_link']}");
@@ -158,6 +186,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
 // Fetch all agency clients
 $clients = db()->fetchAll("SELECT * FROM agency_client_accounts WHERE agency_user_id = ? ORDER BY id DESC", [$userId]);
+
+// Dedicated per-client Zernio profiles already provisioned (confirmed only).
+$clientProfiles = [];
+try {
+    require_once __DIR__ . '/modules/ThirdPartyGateway.php';
+    foreach ((array)$clients as $clRow) {
+        $cid = (int)$clRow['id'];
+        $clientProfiles[$cid] = [
+            'organic' => ThirdPartyGateway::cachedClientProfileId($userId, $cid, 'organic'),
+            'ads' => ThirdPartyGateway::cachedClientProfileId($userId, $cid, 'ads'),
+        ];
+    }
+} catch (\Throwable $e) {
+    $clientProfiles = [];
+}
 $totalRetainer = array_sum(array_map(fn($c) => (float)$c['monthly_retainer'], $clients));
 
 // Approval pipeline — the deliverables this agency has sent to clients.
@@ -305,6 +348,21 @@ require_once __DIR__ . '/includes/app_header.php';
                     <i class="ph ph-arrow-square-out"></i>
                   </a>
                 </div>
+                <div class="mt-2 small text-secondary">
+                  Zernio profiles:
+                  organic <?= !empty($clientProfiles[(int)$cl['id']]['organic']) ? '<span class="badge bg-success-subtle text-success">provisioned</span>' : '<span class="badge bg-warning-subtle text-warning">not created</span>' ?>
+                  · ads <?= !empty($clientProfiles[(int)$cl['id']]['ads']) ? '<span class="badge bg-success-subtle text-success">provisioned</span>' : '<span class="badge bg-warning-subtle text-warning">not created</span>' ?>
+                </div>
+                <form method="POST" action="<?= url('agency-portal') ?>" class="mt-2 d-flex gap-2" style="max-width:320px">
+                  <?= csrf_field() ?>
+                  <input type="hidden" name="action" value="provision_client_profile">
+                  <input type="hidden" name="client_account_id" value="<?= (int)$cl['id'] ?>">
+                  <select name="journey" class="form-control form-control-sm">
+                    <option value="organic">Organic profile</option>
+                    <option value="ads">Ads profile</option>
+                  </select>
+                  <button type="submit" class="btn btn-primary btn-sm text-nowrap">Provision</button>
+                </form>
               </td>
             </tr>
             <?php endforeach; ?>
