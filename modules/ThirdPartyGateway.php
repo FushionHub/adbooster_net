@@ -4134,7 +4134,14 @@ class ThirdPartyGateway
             $key = 'boost-' . substr(hash('sha256', $adAccountId . '|' . json_encode($body)), 0, 48);
         }
 
-        $result = self::makeV2Request('ad-accounts/' . rawurlencode($adAccountId) . '/boosts', 'POST', $body, [
+        // Pre-flight: documented POST …/boosts/validations (spec-verified);
+        // a 4xx refusal returns before any spend is created.
+        $endpoint = 'ad-accounts/' . rawurlencode($adAccountId) . '/boosts';
+        if (($validationFailure = self::validateAdCreation($endpoint, $body)) !== null) {
+            return $validationFailure;
+        }
+
+        $result = self::makeV2Request($endpoint, 'POST', $body, [
             'headers' => ['Idempotency-Key: ' . mb_substr($key, 0, 255)],
         ]);
 

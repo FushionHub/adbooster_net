@@ -14,6 +14,7 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/ThirdPartyGateway.php';
+require_once __DIR__ . '/policy_scanner.php';
 
 class SocialPostEngine
 {
@@ -106,6 +107,13 @@ class SocialPostEngine
             return ['success' => false, 'platform' => $platform, 'error' => $e->getMessage(), 'queued' => false];
         }
 
+        // Preflight policy scan (text-only, no external dial): caught here
+        // so NOTHING is queued/debited for non-compliant copy.
+        $refusal = PolicyScanner::refusalMessage(PolicyScanner::scanTextOnly($caption, $platform));
+        if ($refusal !== null) {
+            return ['success' => false, 'platform' => $platform, 'error' => $refusal, 'queued' => false];
+        }
+
         $postId = self::enqueuePostJob([
             'user_id'        => $userId,
             'platform'       => $platform,
@@ -180,6 +188,12 @@ class SocialPostEngine
         }
         $platform = strtolower(trim($platform));
         self::assertOrganicPlatform($platform);
+
+        // Same preflight as publishLive: refuse before anything is queued.
+        $refusal = PolicyScanner::refusalMessage(PolicyScanner::scanTextOnly($caption, $platform));
+        if ($refusal !== null) {
+            throw new \InvalidArgumentException($refusal);
+        }
 
         $scheduledTimestamp = strtotime($scheduledTime);
         if ($scheduledTimestamp === false) {

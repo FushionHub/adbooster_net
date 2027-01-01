@@ -456,7 +456,10 @@ $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
             <div style="font-size:12.5px;color:var(--fg3)">One of your recent posts is outperforming 90% of your others. Boost it as a paid ad with Autopilot guardrails.</div>
         </div>
     </div>
-    <a href="<?= url('post-history') ?>" class="btn-accent btn-sm">Boost Winning Post</a>
+    <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <a href="<?= url('post-history') ?>" class="btn-accent btn-sm">Boost Winning Post</a>
+        <a href="<?= url('create-ad') ?>?post_id=<?= (int)($winnerSuggestion['post_id'] ?? 0) ?>" class="btn-outline-dark btn-sm">Turn into Ad</a>
+    </span>
 </div>
 <?php endif; ?>
 

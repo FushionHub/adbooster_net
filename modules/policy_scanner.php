@@ -112,6 +112,45 @@ class PolicyScanner
     }
 
     /**
+     * Text-only preflight scan for request handlers: NO media URL is
+     * dialled (no external HTTP in the request loop — reachability-media
+     * checks stay out of this path). A scanner outage fails OPEN to
+     * compliant=true (logged) so legitimate posts/ads are never blocked
+     * by a broken rules table; the gateway + network remain the final
+     * arbiters at dispatch.
+     *
+     * @return array{score:int,issues:array,compliant:bool,scanned_at:string}
+     */
+    public static function scanTextOnly(string $text, string $platform): array
+    {
+        try {
+            return self::scan($text, null, $platform !== '' ? $platform : 'meta');
+        } catch (\Throwable $e) {
+            error_log('[policy-scanner] text scan failed (failing open): ' . $e->getMessage());
+            return ['score' => 100, 'issues' => [], 'compliant' => true, 'scanned_at' => date('Y-m-d H:i:s')];
+        }
+    }
+
+    /** First human-readable refusal for a non-compliant scan, or null. */
+    public static function refusalMessage(array $scan): ?string
+    {
+        if (!empty($scan['compliant'])) {
+            return null;
+        }
+        $msgs = [];
+        foreach ((array)($scan['issues'] ?? []) as $issue) {
+            if (is_array($issue) && !empty($issue['message'])) {
+                $msgs[] = (string)$issue['message'];
+            }
+            if (count($msgs) >= 2) {
+                break;
+            }
+        }
+        return 'Content policy preflight failed (score ' . (int)($scan['score'] ?? 0) . '/100): '
+            . ($msgs !== [] ? implode(' ', $msgs) : 'revise the copy and retry.');
+    }
+
+    /**
      * Get policy rules for a platform
      *
      * @param string|null $platform Platform name or null for all rules
