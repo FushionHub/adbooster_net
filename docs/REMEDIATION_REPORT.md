@@ -205,3 +205,63 @@ gaps were implemented, one feature per PR (branch → PR → CI green → merge)
 - Full page-by-page frontend overhaul and legal-substance review remain open (incremental design system already landed in earlier sessions).
 - `database/dbfile.sql`: **untracked from HEAD** in commit `217231f` (verified: not in `origin/main` tree) — but the file remains in older public history, so purging history still needs a force-push (prohibited by §23) plus rotation of every credential it contained. Owner action, unchanged from session 2. Legal pages re-verified 2026-12-31: all six carry effective-date/version + print/TOC presentation; substance still needs qualified legal review.
 - One lost-work incident: an unpushed Autopilot worktree was wiped by an environment restart; the feature was rebuilt and shipped (PR #27). Branches are now pushed at every commit.
+
+---
+
+# Session 4 — Repository-Aligned Master Prompt (2027-01-01, PRs #43–#50)
+
+Method per §7: three parallel read-only audits verified every §5/§6 claim
+against source before any edit; one audit claim (agency-portal sync
+mutation) did not reproduce on origin/main and was not acted on.
+
+## §5 verified discrepancies — PR #43
+
+| # | Status |
+|---|--------|
+| 1 Canonical dump | **FIXED** — CLAUDE.md claimed dumps absent; `adsbooster_complete.sql` (80 tables, CI-imported) + root cpanel dump exist. Canonical path documented (empty DB → db.local.php/env → guarded installer + SchemaGuard); live exports stay git-ignored |
+| 2 Upload limits | **FIXED** — advertised 50 MB vs sampled 32M/48M php.ini (effective 32 MiB); DEPLOYMENT sample raised to 50M/64M |
+| 3 Zernio V2 URL | **FIXED** — architecture diagram → `api.zernio.com/v2/campaigns/{id}` (runtime already V2-only); stale v1 seed base_url in both dumps updated |
+| 4 Timezone | **FIXED** — DEPLOYMENT sample UTC → Africa/Lagos; cron comments relabelled (code already pinned Lagos) |
+| 5 Stale refs | **FIXED** — 'resume parsing' removed; llms.txt Bundle.social lines → Zernio profiles (SDK pointer/README verified already clean) |
+| 6 features.md TOC | **FIXED** — duplicate §5 resolved; headings renumbered 5–22 with TOC/anchors synced |
+| 7 SECURITY.md | **PASS already** (private reporting + PHP 8.3.38+/8.4.29+) |
+| 8 installsql-now.php | **PASS + placement** — DEPLOYMENT Step 2 now documents deletion after the cPanel installer |
+| 9 Permissions | **PASS already** (root:www-data, writable only uploads+cache) |
+
+## §6 improvements — PRs #44–#48
+
+| Area | PR | Outcome |
+|---|---|---|
+| 2 Async boundary closure | #44 | Last 3 sync handler mutations (edit-post, admin webhook subscriptions, tracking routing) → worker jobs with ownership re-verification + SIMULATED holds; agency-portal claim did not reproduce on main |
+| 2 Co-Pilot + cooldowns | #45 | `execution_mode` copilot/autopilot per campaign; KILL/SCALE proposals (audited, notified, queued NOTHING) with once-per-week pending dedupe, dashboard approval queueing the same worker job; one scale per campaign/24h |
+| 3 Pre-flight + handoff | #46 | Text-only policy scan at every producer BEFORE queue/debit (fail-open on scanner outage, API maps refusal to 400); boosts validated via documented `/validations`; Organic Winner → `create-ad?post_id=` handoff (own-published only) |
+| 5 Account health + truncation | #47 | Dashboard 'Reconnect needed' card for webhook-synced expired/error accounts with per-type reconnect; `dataTruncated` payloads refetched (GET accounts/{id}, posts/{id}) or skipped honestly — partial state never applied |
+| 1 Capability matrix | #48 | Single-source `CapabilityMatrix` (Live/Permission-dependent/Coming soon/Unavailable per network × organic/own-ads/managed, from the verified spec + Zernio's own page); rendered on pricing + developer-docs; blanket 'Live' homepage claim trimmed; fabricated 99.99% badge removed; managed-ad-accounts surface (reads + worker onboarding) built from the spec |
+| 4 API/SDK alignment | #49 | Canonical `api/v1/openapi.json` (11 paths, honest shapes incl. 202-queued campaigns, 410 UGC shim, signature-authed inbound webhook); developer-docs inventory generated from the spec + drift fixes (400-not-422, NGN balances, `gateway_post_id: null`, honest 503); inbound `Idempotency-Key` (replay/409/fail-open) via `api_idempotency_keys`; webhooks double-auth fixed; SDK `Retry-After` honoured + `Idempotency-Key` passthrough + `.d.ts` synced; CI checks sdk-publish copy + spec JSON |
+| 6 SEO/AEO/GEO | #50 | robots.txt RFC 9309 single-group fix (per-bot Allow groups had silently un-blocked AI bots from all Disallows); `/oauth-callback` + `/installsql-now.php` blocked; noindex on app/admin/auth; single JSON-LD graph (USD AggregateOffer duplicate removed); h1 fixes (index 3→1, register dup, about h1); sitemap static lastmod from file mtimes; AEO answer blocks on pricing; llms.txt/llms-full truth (master-key scopes, PUT pause/resume, one-network create, NGN wallet rule, OpenAPI/SDK links) |
+
+## Invariant confirmation (re-verified on final tree)
+
+- Async boundary: zero mutating gateway calls in request handlers (read-only GETs remain, as allowed). Flock single-instance daemon confirmed.
+- No-fabrication: SIMULATED holds in every mutating handler; `pull_campaign_metrics` refuses simulated; terminal states never resurrected.
+- Money path: `price_ngn_fmt`/`price_fmt`/`credit_units_to_ngn` at wallet boundary; crediting only post-verification (callback/webhook/admin) with `FOR UPDATE` + idempotent status flip.
+- Timezone Africa/Lagos (PHP + MySQL session `date('P')`); roles/2FA unchanged; text-only AI (Groq → Gemini → NVIDIA → heuristic) intact; cron cadence unchanged.
+- Retired features: UGC/portfolio/Bundle.social/direct-OAuth — no reintroduction anywhere (llms.txt + llms-full now state it too; `api/v1/ugc.php` stays 410).
+
+## Final verification (2027-01-01, on `main` after PR #50)
+
+| Check | Result |
+|---|---|
+| PHPUnit full suite (MySQL 8.4, DB_PORT=3308) | **447 tests / 1,527 assertions OK** |
+| `smoke_gateways` | 36/36 |
+| `smoke_simulated_guards` | 5/5 |
+| `smoke_http` | 21/21 |
+| `php -l` every tracked PHP file | 0 failures |
+| `node --check` (both SDK copies + UI js) | pass |
+| CI | phpunit + security green on every PR #43–#50 |
+
+## External blockers (unchanged, not code)
+
+- Live Zernio mutating verification (no live key/connected accounts here).
+- Companion `adsbooster-js-sdk` repo (npm): re-publish to npm to ship the SDK fixes (served UMD is already updated byte-identically in-repo).
+- Owner actions: `dbfile.sql` history purge (force-push) + credential rotation; legal-substance review per `docs/LEGAL_REVIEW_CHECKLIST.md`.
