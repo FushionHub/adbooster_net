@@ -460,7 +460,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'destination_url'    => $old['destination_url'],
                             'creative_media_url' => $creativePath,
                             'status'             => 'pending',
-                            'autopilot_enabled'  => 1
+                            'autopilot_enabled'  => 1,
+                            'execution_mode'     => in_array(trim((string)($_POST['execution_mode'] ?? 'autopilot')), ['copilot', 'autopilot'], true) ? trim((string)$_POST['execution_mode']) : 'autopilot',
                         ]);
 
                         db()->insert('transactions', [
@@ -942,6 +943,18 @@ require_once __DIR__ . '/includes/app_header.php';
                             · <?= price_ngn_fmt(RateSheet::ratePer1kLeads('managed')) ?> per 1,000 leads (Adsbooster-managed ads)
                             · <?= price_ngn_fmt(RateSheet::costPerLead('campaign')) ?> per lead.
                             The campaign keeps running for exactly as long as the committed budget lasts — the timeline only sets daily pacing, topping up extends it.
+                        </div>
+                    </div>
+
+                    <div class="mb-4">
+                        <label class="form-label" style="font-size:12.5px">Autopilot mode</label>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="execution_mode" id="mode-autopilot" value="autopilot" checked>
+                            <label class="form-check-label" for="mode-autopilot" style="font-size:12.5px">Auto-Pilot — the daemon pauses/scales automatically within your guardrails (single-step caps + cooldowns, audited)</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="execution_mode" id="mode-copilot" value="copilot">
+                            <label class="form-check-label" for="mode-copilot" style="font-size:12.5px">Co-Pilot (approve-first) — the daemon only proposes pauses/scales; nothing changes until you approve on the dashboard</label>
                         </div>
                     </div>
 
