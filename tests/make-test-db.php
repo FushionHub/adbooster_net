@@ -38,6 +38,8 @@ $tables = [
     // Gateway migration (database/migrate_gateways.php) extends ad_campaigns
     // and scheduled_posts — both must exist or the auto-migration aborts.
     'scheduled_posts',
+    // Developer API tables (bootstrap auth + idempotency tests).
+    'api_keys', 'api_idempotency_keys', 'api_rate_limits',
 ];
 
 $pdo->exec("SET FOREIGN_KEY_CHECKS = 0");

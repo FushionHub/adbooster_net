@@ -318,6 +318,23 @@ class SchemaGuard
 
         // Inbound API idempotency (api/v1/bootstrap.php): first response
         // per (key_id, Idempotency-Key) stored for byte-identical replay.
+        // Developer API keys (api/v1/bootstrap.php authenticates against
+        // this table; it existed only in the SQL dumps, so a SchemaGuard-
+        // only install had no api_keys table at all — CI caught this).
+        'api_keys' => "CREATE TABLE IF NOT EXISTS `api_keys` (
+            `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+            `user_id` int NOT NULL,
+            `key_hash` char(64) COLLATE utf8mb4_general_ci NOT NULL,
+            `key_prefix` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL,
+            `scopes` text COLLATE utf8mb4_general_ci,
+            `status` varchar(20) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active',
+            `last_used_at` datetime DEFAULT NULL,
+            `created_at` datetime DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uniq_api_keys_hash` (`key_hash`),
+            KEY `idx_api_keys_user` (`user_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
         'api_idempotency_keys' => "CREATE TABLE IF NOT EXISTS `api_idempotency_keys` (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `key_id` INT NOT NULL,
