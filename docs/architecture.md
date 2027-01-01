@@ -96,7 +96,7 @@ confirmed, non-simulated answer ever updates your data.
  cron/pull_campaign_metrics.php   (every run)
         │
         ├─ for EVERY mapped campaign (any local status):
-        │     GET https://zernio.com/api/v2/ads/campaigns/{id}
+        │     GET https://api.zernio.com/v2/campaigns/{id}   (via ThirdPartyGateway::makeV2Request)
         │
         ├─ remote 'paused'  ──► local 'paused'     ──► email: "Campaign paused"
         ├─ remote 'ended'   ──► local 'completed'  ──► email: "Campaign finished"

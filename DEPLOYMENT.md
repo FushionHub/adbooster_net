@@ -141,7 +141,11 @@ CREATE DATABASE `adsbooster`
    `database/adsbooster_complete.sql` ships only as a reference/manual
    alternative for operators who prefer phpMyAdmin imports; the guarded
    installer (`database/install.php`, invoked from the bootstrap) still
-   guarantees any tables still missing afterwards.
+   guarantees any tables still missing afterwards. If you instead used the
+   cPanel web installer (`installsql-now.php`), delete that file after
+   installing — it self-locks once `config/db.local.php` or
+   `cache/installer.lock` exists, but deletion is the documented step,
+   not just the lock.
 
 4. (Optional, legacy/manual installs only) Re-run the gateway migration if
    you imported a pre-Zernio-only dump:
@@ -316,11 +320,11 @@ sudo systemctl reload nginx
 
 In `/etc/php/8.3/fpm/php.ini` or `/etc/php/8.3/apache2/php.ini`:
 ```ini
-upload_max_filesize = 32M
-post_max_size = 48M
+upload_max_filesize = 50M
+post_max_size = 64M
 memory_limit = 256M
 max_execution_time = 120
-date.timezone = UTC
+date.timezone = Africa/Lagos
 session.cookie_httponly = 1
 session.cookie_samesite = "Lax"
 expose_php = Off
@@ -331,7 +335,7 @@ expose_php = Off
 ## 4. Third-Party Services & API Keys
 
 ### Groq Cloud LPU (text) + NVIDIA NIM fallback
-Adsbooster utilizes Groq's high-speed LPUs for ultra-fast ad copy generation, campaign audits, P2P AI chat, and resume parsing. (Image and video generation engines were retired in December 2026 — creatives are attached by direct upload; the AI now focuses on ads optimization, A/B testing and competitive briefs.)
+Adsbooster utilizes Groq's high-speed LPUs for ultra-fast ad copy generation, campaign audits, and P2P AI chat. (Image and video generation engines were retired in December 2026 — creatives are attached by direct upload; the AI now focuses on ads optimization, A/B testing and competitive briefs.)
 1. Obtain a Groq API key from [Groq Console](https://console.groq.com/keys); NVIDIA NIM is the automatic text fallback.
 2. The system automatically handles model failovers in priority order:
    - Text (Groq): `openai/gpt-oss-120b` (Default High Performance), `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, `llama-3.3-70b-versatile`
@@ -454,10 +458,10 @@ Add the following production schedule:
 # 4. Autonomous AI Media Buyer & Anti-Burn Kill-Switch daemon (every 15 minutes)
 */15 * * * * php /var/www/adsbooster/cron/auto_buyer_daemon.php >> /var/log/adsbooster_cron.log 2>&1
 
-# 5. Campaign Doctor — Health analysis & safe autopilot optimizations (daily at 03:00 UTC)
+# 5. Campaign Doctor — Health analysis & safe autopilot optimizations (daily at 03:00 Africa/Lagos)
 0 3 * * * php /var/www/adsbooster/cron/campaign_doctor.php >> /var/log/adsbooster_cron.log 2>&1
 
-# 6. A/B Split Test Winner Evaluation & budget reallocation (daily at 04:00 UTC)
+# 6. A/B Split Test Winner Evaluation & budget reallocation (daily at 04:00 Africa/Lagos)
 0 4 * * * php /var/www/adsbooster/cron/ab_test_winner.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 7. Check wallet auto-refill thresholds and notifications (hourly at :30)
