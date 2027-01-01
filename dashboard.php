@@ -90,6 +90,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') ==
     redirect(url('dashboard'));
 }
 
+// Co-Pilot approval: queue the proposed pause/scale (worker applies it).
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'approve_copilot') {
+    if (!csrf_verify()) {
+        set_flash('error', 'Invalid security token. Please try again.');
+        redirect(url('dashboard'));
+    }
+    if (!\TeamManager::memberMay($userId, 'manage_ads')) {
+        set_flash('error', \TeamManager::capabilityRefusal('manage_ads'));
+        redirect(url('dashboard'));
+    }
+    require_once __DIR__ . '/modules/ai_autopilot.php';
+    $result = AiAutopilot::approveProposal((int)($_POST['proposal_id'] ?? 0), (int)$userId);
+    set_flash($result['success'] ? 'success' : 'error', (string)$result['message']);
+    redirect(url('dashboard'));
+}
+
 // Campaign delete / duplicate — async via the Zernio queue, mirroring the
 // toggle: delete flips local status only on gateway confirmation (worker);
 // duplicate is a NEW campaign (fresh commitment debit + queued launch).
@@ -302,6 +318,15 @@ if ($campaignStatusFilter !== '') {
 $campaignLimit = ($campaignQ !== '' || $campaignStatusFilter !== '') ? 25 : 6;
 $recentCampaigns = db()->fetchAll("SELECT id, campaign_name, campaign_type, status, budget_amount, zernio_campaign_id, created_at FROM ad_campaigns WHERE {$campaignWhere} ORDER BY created_at DESC LIMIT {$campaignLimit}", $campaignParams);
 
+// Pending Co-Pilot proposals (approve-first campaigns).
+$copilotProposals = [];
+try {
+    require_once __DIR__ . '/modules/ai_autopilot.php';
+    $copilotProposals = AiAutopilot::pendingCopilotProposals((int)$userId);
+} catch (\Throwable $e) {
+    error_log('Dashboard copilot proposals failed: ' . $e->getMessage());
+}
+
 // Autopilot proof-of-savings (confirmed kills only; see AutopilotSavings).
 $savings = ['total_ngn' => 0.0, 'total_usd' => 0.0, 'days_paused' => 0, 'kills' => 0, 'recent' => []];
 try {
@@ -385,6 +410,22 @@ $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
         </div>
     </div>
 </div>
+
+<?php if ($copilotProposals !== []): ?>
+<div class="card-dark" style="padding:18px 22px;margin-bottom:20px">
+    <div style="font-size:12px;color:var(--fg3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px">Co-Pilot proposals — waiting for your approval</div>
+    <?php foreach ($copilotProposals as $prop): $pd = json_decode((string)($prop['diff_json'] ?? ''), true) ?: []; ?>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;border-bottom:1px solid var(--border);padding:10px 0">
+        <div>
+            <strong style="font-size:13.5px"><?= e((string)($prop['campaign_name'] ?? $pd['campaign_name'] ?? 'Campaign')) ?></strong>
+            <span class="badge-status"><?= e(strtoupper((string)($pd['verdict'] ?? ''))) ?></span>
+            <div style="font-size:12.5px;color:var(--fg3)"><?= e((string)($pd['explanation'] ?? '')) ?> <span>(<?= e((string)$prop['created_at']) ?>)</span></div>
+        </div>
+        <form method="POST"><?= csrf_field() ?><input type="hidden" name="action" value="approve_copilot"><input type="hidden" name="proposal_id" value="<?= (int)$prop['id'] ?>"><button type="submit" class="btn-accent btn-sm">Approve &amp; queue</button></form>
+    </div>
+    <?php endforeach; ?>
+</div>
+<?php endif; ?>
 
 <?php if ($savings['kills'] > 0): ?>
 <div class="card-dark" style="padding:18px 22px;margin-bottom:20px">

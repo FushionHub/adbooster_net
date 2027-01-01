@@ -39,7 +39,7 @@ function handleListCampaigns(int $userId, ?int $campaignId): void
     if ($campaignId !== null) {
         $campaign = db()->fetchOne(
             "SELECT id, campaign_name, campaign_type, objective, budget_type,
-                    budget_amount, status, autopilot_enabled, zernio_campaign_id, zernio_ad_account_id,
+                    budget_amount, status, autopilot_enabled, execution_mode, zernio_campaign_id, zernio_ad_account_id,
                     created_at, updated_at
              FROM ad_campaigns
              WHERE id = ? AND user_id = ?",
@@ -59,7 +59,7 @@ function handleListCampaigns(int $userId, ?int $campaignId): void
     $status = $_GET['status'] ?? null;
 
     $sql = "SELECT id, campaign_name, campaign_type, objective, budget_type,
-                   budget_amount, status, autopilot_enabled, zernio_campaign_id, zernio_ad_account_id,
+                   budget_amount, status, autopilot_enabled, execution_mode, zernio_campaign_id, zernio_ad_account_id,
                    created_at, updated_at
             FROM ad_campaigns
             WHERE user_id = ?";
@@ -239,6 +239,7 @@ function handleCreateCampaign(int $userId): void
             'creative_media_url' => trim($body['creative_media_url'] ?? '') ?: null,
             'status'             => 'pending',
             'autopilot_enabled'  => (int)($body['autopilot_enabled'] ?? 1),
+            'execution_mode'     => in_array(trim((string)($body['execution_mode'] ?? 'autopilot')), ['copilot', 'autopilot'], true) ? trim((string)$body['execution_mode']) : 'autopilot',
             'created_at'         => date('Y-m-d H:i:s'),
             'updated_at'         => date('Y-m-d H:i:s'),
         ]);
@@ -372,8 +373,11 @@ function handleUpdateCampaign(int $userId, int $campaignId): void
     $allowedFields = [
         'campaign_name', 'objective',
         'headline', 'primary_text', 'destination_url', 'creative_media_url',
-        'autopilot_enabled',
+        'autopilot_enabled', 'execution_mode',
     ];
+    if (isset($body['execution_mode']) && !in_array(trim((string)$body['execution_mode']), ['copilot', 'autopilot'], true)) {
+        jsonResponse(400, ['success' => false, 'error' => 'execution_mode must be copilot or autopilot.']);
+    }
 
     $updates = [];
     foreach ($allowedFields as $field) {

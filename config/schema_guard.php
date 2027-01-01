@@ -90,6 +90,9 @@ class SchemaGuard
         'ad_campaigns' => [
             'bid_amount'  => 'DECIMAL(10,2) NULL',
             'ad_rotation' => 'VARCHAR(50) NULL',
+            // Per-campaign pilot mode: 'autopilot' (daemon acts) or
+            // 'copilot' (daemon only proposes; owner approves on dashboard).
+            'execution_mode' => "VARCHAR(20) NOT NULL DEFAULT 'autopilot'",
         ],
         // When a bell notification was read.
         'notifications' => [
