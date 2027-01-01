@@ -84,41 +84,7 @@ function _navSubActive(string $page): string {
   <meta name="twitter:image" content="<?= htmlspecialchars($seo['og_image']) ?>">
   <meta name="twitter:image:alt" content="<?= htmlspecialchars($siteName . ' — advertising automation platform') ?>">
 
-  <!-- Schema.org JSON-LD for Search Engines & Answer Engines (AEO) -->
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "Organization",
-        "@id": "<?= BASE_URL ?>/#organization",
-        "name": "<?= e($siteName) ?>",
-        "url": "<?= BASE_URL ?>",
-        "logo": "<?= $siteLogoUrl ?>",
-        "sameAs": [
-          "https://twitter.com/adsbooster",
-          "https://facebook.com/adsbooster",
-          "https://linkedin.com/company/adsbooster"
-        ],
-        "description": "Multi-network AI advertising and organic social media automation platform."
-      },
-      {
-        "@type": "SoftwareApplication",
-        "@id": "<?= BASE_URL ?>/#application",
-        "name": "Adsbooster.net Ad & Social Cloud",
-        "applicationCategory": "MarketingApplication",
-        "operatingSystem": "Web, Cloud, Windows, macOS, iOS, Android",
-        "description": "Comprehensive ad launch platform for Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft, Pinterest and more, with server-side conversion tracking and AI text generation.",
-        "offers": {
-          "@type": "AggregateOffer",
-          "lowPrice": "29.00",
-          "highPrice": "499.00",
-          "priceCurrency": "USD"
-        }
-      }
-    ]
-  }
-  </script>
+  <!-- Structured data: single source SeoMeta::structuredData() above (no duplicate graph here). -->
 
   <link rel="icon" href="<?= $faviconUrl ?>" type="image/png">
   <link rel="stylesheet" href="<?= ASSETS_URL ?>/css/bootstrap.min.css">

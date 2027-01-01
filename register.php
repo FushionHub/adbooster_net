@@ -161,8 +161,6 @@ require_once __DIR__ . '/includes/header.php';
         <div class="auth-card">
         <div class="text-center tw-mb-10">
             <h1 class="h2 text-white fw-bold">Create Your Account</h1>
-        <div class="text-center tw-mb-10">
-            <h1 class="h2 text-white fw-bold">Create Your Account</h1>
             <?php if ($inviteData): ?>
                 <p class="text-white-50 tw-mt-2">You've been invited to join a team on <?= e(get_setting('site_name', 'Adsbooster.net')) ?>.</p>
             <?php elseif ($referrerUser): ?>

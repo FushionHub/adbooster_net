@@ -19,7 +19,7 @@ require_once __DIR__ . '/includes/header.php';
                         <li class="text-white tw-text-lg">/</li>
                         <li> <span class="text-white"> About Us </span> </li>
                     </ul>
-                    <h2 class="text-center tw-mb-6 text-white tw-mt-6 cursor-big"> About Company</h2>
+                    <h1 class="text-center tw-mb-6 text-white tw-mt-6 cursor-big"> About Company</h1>
                 </div>
             </div>
         </div>

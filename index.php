@@ -69,7 +69,7 @@ $publicStats = PublicStats::homepage();
                 </div>
             </div>
             <div class="">
-                <h1 class="text-main-600 text-222-px letter-spacing--10-px max-w-1140-px tw-leading-none text-to-right md-text-to-left-none z-n1 text-hover-animation-scale">ALL NETWORKS</h1>
+                <h2 class="text-main-600 text-222-px letter-spacing--10-px max-w-1140-px tw-leading-none text-to-right md-text-to-left-none z-n1 text-hover-animation-scale">ALL NETWORKS</h2>
             </div>
         </div>
     </div>
@@ -1214,7 +1214,7 @@ $latestPosts = db()->fetchAll("SELECT id, title, slug, excerpt, featured_image, 
     <div class="container max-w-1700-px">
         <div class="text-center tw-mb-17 max-w-780-px mx-auto" data-aos="fade-up" data-aos-duration="1000"
             data-aos-delay="200">
-            <h1 class="fw-bold text-white text-uppercase">Latest blog to boost your productivity</h1>
+            <h2 class="fw-bold text-white text-uppercase">Latest blog to boost your productivity</h2>
         </div>
         <div class="row gy-5">
             <?php foreach ($latestPosts as $index => $post): ?>
