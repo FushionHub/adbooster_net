@@ -197,7 +197,26 @@ final class AiAutopilot
             return self::executeScale($campaign, $config, $metrics, $base, $userId, $campaignId);
         }
 
-        // REWORK — real in-app notification, no gateway mutation.
+        // REWORK — real in-app notification, no gateway mutation. Deduped:
+        // one REWORK notice per campaign per 7 days (the daemon runs every
+        // ~20 minutes now and must not spam the same warning).
+        $recentRework = 0;
+        try {
+            $row = db()->fetchOne(
+                "SELECT COUNT(*) AS n FROM ai_media_buyer_logs
+                  WHERE user_id = ? AND campaign_id = ? AND action_taken = 'autopilot_rework'
+                    AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)",
+                [$userId, $campaignId]
+            );
+            $recentRework = (int)($row['n'] ?? 0);
+        } catch (\Throwable $e) {
+            $recentRework = 0;
+        }
+        if ($recentRework > 0) {
+            $details = "Autopilot REWORK still applies to '{$campaign['campaign_name']}' — notification sent within the last 7 days, skipped duplicate.";
+            self::log($userId, $campaignId, 'autopilot_rework', $details, $metrics);
+            return $base + ['action' => 'rework_skipped_recent', 'details' => $details];
+        }
         $details = "Autopilot flagged '{$campaign['campaign_name']}' REWORK (underperforming, below kill floor): refresh creative/targeting.";
         try {
             require_once __DIR__ . '/notification_service.php';

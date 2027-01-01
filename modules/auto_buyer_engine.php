@@ -471,6 +471,76 @@ class AutoBuyerEngine
     }
 
     /**
+     * 7-day fatigue trend (pure): compares the latest 7 days against the
+     * prior 7 using daily rows {date,impressions,clicks,reach}. Fatigue
+     * signal = CTR down >=20% AND frequency up >=20% (both windows have
+     * impressions). Nulls stay null — sparse windows never "prove" fatigue.
+     *
+     * @param array<int,array{impressions:int,clicks:int,reach:?int}> $prior
+     * @param array<int,array{impressions:int,clicks:int,reach:?int}> $latest
+     * @return array{available:bool,ctr_prior:?float,ctr_latest:?float,freq_prior:?float,freq_latest:?float,ctr_decline_pct:?float,freq_rise_pct:?float,fatigued:bool}
+     */
+    public static function fatigueTrend(array $prior, array $latest): array
+    {
+        $agg = static function (array $rows): array {
+            $imp = 0; $clk = 0; $reach = 0; $hasReach = false;
+            foreach ($rows as $r) {
+                $imp += max(0, (int)($r['impressions'] ?? 0));
+                $clk += max(0, (int)($r['clicks'] ?? 0));
+                if (isset($r['reach']) && $r['reach'] !== null && (int)$r['reach'] > 0) {
+                    $reach += (int)$r['reach'];
+                    $hasReach = true;
+                }
+            }
+            return [
+                'ctr' => $imp > 0 ? round($clk / $imp * 100, 2) : null,
+                'freq' => ($imp > 0 && $hasReach && $reach > 0) ? round($imp / $reach, 2) : null,
+                'imp' => $imp,
+            ];
+        };
+        $p = $agg($prior);
+        $l = $agg($latest);
+        $available = $p['ctr'] !== null && $l['ctr'] !== null && $p['freq'] !== null && $l['freq'] !== null;
+        $ctrDecline = ($available && $p['ctr'] > 0) ? round(($p['ctr'] - $l['ctr']) / $p['ctr'] * 100, 1) : null;
+        $freqRise = ($available && $p['freq'] > 0) ? round(($l['freq'] - $p['freq']) / $p['freq'] * 100, 1) : null;
+        return [
+            'available' => $available,
+            'ctr_prior' => $p['ctr'], 'ctr_latest' => $l['ctr'],
+            'freq_prior' => $p['freq'], 'freq_latest' => $l['freq'],
+            'ctr_decline_pct' => $ctrDecline, 'freq_rise_pct' => $freqRise,
+            'fatigued' => $available && $ctrDecline !== null && $ctrDecline >= 20.0 && $freqRise !== null && $freqRise >= 20.0,
+        ];
+    }
+
+    /** Daily metrics rows for the two trailing 7-day windows. */
+    public static function fatigueWindows(int $campaignId): array
+    {
+        try {
+            $hasReach = self::metricsColumnExists('reach');
+            $reachSel = $hasReach ? ', reach' : ', NULL AS reach';
+            $rows = db()->fetchAll(
+                "SELECT date, impressions, clicks{$reachSel} FROM campaign_metrics_daily
+                  WHERE campaign_id = ? AND date >= DATE_SUB(CURDATE(), INTERVAL 13 DAY)
+                  ORDER BY date ASC",
+                [$campaignId]
+            );
+        } catch (\Throwable $e) {
+            return [[], []];
+        }
+        $latest = [];
+        $prior = [];
+        foreach ((array)$rows as $r) {
+            $daysAgo = (int)floor((time() - strtotime((string)$r['date'])) / 86400);
+            if ($daysAgo < 7) {
+                $latest[] = $r;
+            } else {
+                $prior[] = $r;
+            }
+        }
+        return [$prior, $latest];
+    }
+
+    /**
      * Predict creative fatigue.
      *
      * Without observed performance data there is NOTHING to predict — the
@@ -496,6 +566,14 @@ class AutoBuyerEngine
         if ($metrics['frequency'] !== null && $metrics['frequency'] > 2.0) $score += 35;
         if ($metrics['cpa'] !== null && $metrics['cpa'] > 25.0) $score += 20;
 
+        // 7-day trend: declining CTR + rising frequency is the fatigue
+        // signature (the audience has seen this creative too often).
+        [$prior, $latest] = self::fatigueWindows($campaignId);
+        $trend = self::fatigueTrend($prior, $latest);
+        if ($trend['fatigued']) {
+            $score += 30;
+        }
+
         $riskLevel = 'Low';
         $badgeClass = 'bg-success';
         if ($score >= 65) {
@@ -506,11 +584,20 @@ class AutoBuyerEngine
             $badgeClass = 'bg-warning text-dark';
         }
 
+        $recommendation = $score >= 65 ? '1-Click Creative Refresh Recommended' : 'Optimal Delivery Active';
+        if ($trend['available'] && $trend['fatigued']) {
+            $recommendation = 'Refresh headlines, hooks or audiences — CTR fell ' . $trend['ctr_decline_pct']
+                . '% over 7 days while frequency rose ' . $trend['freq_rise_pct'] . '% (ad fatigue).';
+        } elseif ($trend['available']) {
+            $recommendation .= ' (7-day CTR ' . $trend['ctr_latest'] . '% vs ' . $trend['ctr_prior'] . '% prior; frequency ' . $trend['freq_latest'] . ' vs ' . $trend['freq_prior'] . '.)';
+        }
+
         return [
             'fatigue_score' => min(100, $score),
             'risk_level'    => $riskLevel,
             'badge_class'   => $badgeClass,
-            'recommendation' => $score >= 65 ? '1-Click Creative Refresh Recommended' : 'Optimal Delivery Active'
+            'recommendation' => $recommendation,
+            'trend' => $trend,
         ];
     }
 }

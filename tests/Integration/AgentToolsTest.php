@@ -163,7 +163,7 @@ final class AgentToolsTest extends TestCase
         // A queue job exists for the change.
         $job = db()->fetchOne(
             "SELECT job_type, status FROM async_job_queue WHERE subject_key = ? ORDER BY id DESC LIMIT 1",
-            ['campaign:' . $this->campaignId]
+            ['campaign-budget:' . $this->campaignId]
         );
         self::assertSame('zernio_set_budget', (string)($job['job_type'] ?? ''));
     }
@@ -176,7 +176,7 @@ final class AgentToolsTest extends TestCase
 
         $job = db()->fetchOne(
             "SELECT job_type, payload FROM async_job_queue WHERE subject_key = ? ORDER BY id DESC LIMIT 1",
-            ['campaign:' . $this->campaignId]
+            ['campaign-toggle:' . $this->campaignId]
         );
         self::assertSame('zernio_toggle_status', (string)($job['job_type'] ?? ''));
         self::assertStringContainsString('paused', (string)($job['payload'] ?? ''));

@@ -19,6 +19,36 @@ $account = db()->fetchOne(
 
 // ─── POST actions (publish / reply) — enqueue only, zero gateway mutations ──
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // AI review-reply draft (AJAX): text generation only — the draft lands
+    // in the textarea for the user to edit; sending still queues a reply.
+    if (($_POST['action'] ?? '') === 'draft_review_reply') {
+        header('Content-Type: application/json');
+        if (!csrf_verify()) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'error' => 'Invalid security token.']);
+            exit;
+        }
+        $reviewText = mb_substr(trim((string)($_POST['review_text'] ?? '')), 0, 1500);
+        $rating = trim((string)($_POST['rating'] ?? ''));
+        if ($reviewText === '') {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'error' => 'No review text to draft from.']);
+            exit;
+        }
+        require_once __DIR__ . '/modules/ai_engine.php';
+        $prompt = "Draft a short, warm, professional public reply (under 120 words, no markdown) to this Google review"
+            . ($rating !== '' ? " (rated {$rating} stars)" : '')
+            . ". Thank the reviewer, address their specific point, and invite them back. Review: \"{$reviewText}\". Reply text only:";
+        $gen = AIEngine::generateText($prompt, $userId);
+        if (!($gen['success'] ?? false)) {
+            http_response_code(502);
+            echo json_encode(['success' => false, 'error' => (string)($gen['message'] ?? 'AI draft failed.')]);
+            exit;
+        }
+        echo json_encode(['success' => true, 'draft' => trim((string)$gen['result']), 'provider' => (string)($gen['provider'] ?? '')]);
+        exit;
+    }
+
     if (!csrf_verify()) {
         set_flash('error', 'Invalid security token. Refresh the page and try again.');
         redirect(url('google-business'));
@@ -106,6 +136,7 @@ $reviews = null;
 $reviewsSimulated = false;
 $reviewsError = '';
 $insights = null;
+$insightRows = [];
 $insightsSimulated = false;
 $insightsError = '';
 $keywords = null;
@@ -142,8 +173,21 @@ if ($account) {
     if (!empty($insRes['data']['simulated'])) {
         $insightsSimulated = true;
     } elseif (!empty($insRes['success'])) {
-        $row = is_array($insRes['data']['data'][0] ?? null) ? $insRes['data']['data'][0] : [];
-        $insights = is_array($row['metrics'] ?? null) ? $row['metrics'] : [];
+        // Keep EVERY row: the endpoint may answer one row per location.
+        // Tiles below sum across rows; the per-location table renders rows
+        // that carry a location identifier.
+        $insightRows = is_array($insRes['data']['data'] ?? null) ? $insRes['data']['data'] : [];
+        $insights = [];
+        foreach ($insightRows as $row) {
+            if (!is_array($row) || !is_array($row['metrics'] ?? null)) {
+                continue;
+            }
+            foreach ($row['metrics'] as $mk => $mv) {
+                if (is_numeric($mv)) {
+                    $insights[$mk] = ($insights[$mk] ?? 0) + $mv;
+                }
+            }
+        }
     } else {
         $insightsError = mb_substr(ThirdPartyGateway::describeFailure('zernio', is_array($insRes) ? $insRes : []), 0, 200);
     }
@@ -414,9 +458,13 @@ require_once __DIR__ . '/includes/app_header.php';
                             <?= csrf_field() ?>
                             <input type="hidden" name="action" value="reply_review">
                             <input type="hidden" name="review_id" value="<?= e($rid) ?>">
-                            <textarea name="reply_text" class="form-control" rows="2" maxlength="4000" required placeholder="Write a public reply (max 4,000 characters)."></textarea>
+                            <textarea name="reply_text" class="form-control reply-text" rows="2" maxlength="4000" required placeholder="Write a public reply (max 4,000 characters)."></textarea>
                             <button type="submit" class="btn-outline-dark btn-sm text-nowrap">Queue reply</button>
                         </form>
+                        <div class="mt-1">
+                            <button type="button" class="btn btn-sm btn-outline-light draft-reply-btn" data-review-text="<?= e(mb_substr((string)($review['text'] ?? ''), 0, 1500)) ?>" data-rating="<?= e((string)($review['starRating'] ?? ($review['rating'] ?? ''))) ?>"><i class="ph ph-sparkle"></i> Draft with AI</button>
+                            <span class="draft-status text-white-50 small ms-2"></span>
+                        </div>
                     </div>
                 <?php endforeach; ?>
             </div>
@@ -489,6 +537,25 @@ require_once __DIR__ . '/includes/app_header.php';
                 </div>
                 <?php endforeach; ?>
             </div>
+            <?php if (count($insightRows) > 1): ?>
+            <h3 class="h6 text-white mb-2">By location</h3>
+            <div class="table-responsive mb-3">
+                <table class="table table-dark table-sm align-middle small mb-0">
+                    <thead><tr><th>Location</th><th>Impressions</th><th>Website clicks</th><th>Calls</th><th>Directions</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($insightRows as $iRow): if (!is_array($iRow)) { continue; } $m = is_array($iRow['metrics'] ?? null) ? $iRow['metrics'] : []; $imp = 0; foreach (['BUSINESS_IMPRESSIONS_MOBILE_SEARCH','BUSINESS_IMPRESSIONS_DESKTOP_SEARCH','BUSINESS_IMPRESSIONS_MOBILE_MAPS','BUSINESS_IMPRESSIONS_DESKTOP_MAPS'] as $ik) { $imp += (int)($m[$ik] ?? 0); } $locLabel = (string)($iRow['locationId'] ?? ($iRow['location_id'] ?? ($iRow['name'] ?? 'Location'))); ?>
+                        <tr>
+                            <td class="text-white"><?= e(mb_substr($locLabel, 0, 80)) ?></td>
+                            <td class="text-white-50"><?= number_format($imp) ?></td>
+                            <td class="text-white-50"><?= number_format((int)($m['WEBSITE_CLICKS'] ?? 0)) ?></td>
+                            <td class="text-white-50"><?= number_format((int)($m['CALL_CLICKS'] ?? 0)) ?></td>
+                            <td class="text-white-50"><?= number_format((int)($m['BUSINESS_DIRECTION_REQUESTS'] ?? 0)) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <?php endif; ?>
         <?php else: ?>
             <p class="text-white-50 mb-3">No insights returned for this range yet (Google reports metrics with a 2–3 day delay).</p>
         <?php endif; ?>
@@ -543,5 +610,35 @@ require_once __DIR__ . '/includes/app_header.php';
         <?php endif; ?>
     </div>
 </div>
+
+<script>
+document.querySelectorAll('.draft-reply-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var wrap = btn.closest('div').parentElement;
+        var textarea = wrap.querySelector('.reply-text');
+        var status = btn.parentElement.querySelector('.draft-status');
+        var token = wrap.querySelector('input[name="_token"], input[name="csrf_token"]');
+        var fd = new FormData();
+        fd.append('action', 'draft_review_reply');
+        fd.append('review_text', btn.dataset.reviewText || '');
+        fd.append('rating', btn.dataset.rating || '');
+        if (token) fd.append(token.name, token.value);
+        status.textContent = 'Drafting…';
+        btn.disabled = true;
+        fetch(window.location.pathname, {method: 'POST', body: fd, headers: {'X-Requested-With': 'XMLHttpRequest'}})
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data.success && data.draft) {
+                    textarea.value = data.draft;
+                    status.textContent = 'Draft ready — edit before queuing.';
+                } else {
+                    status.textContent = data.error || 'Draft failed.';
+                }
+            })
+            .catch(function () { status.textContent = 'Draft request failed.'; })
+            .finally(function () { btn.disabled = false; });
+    });
+});
+</script>
 
 <?php require_once __DIR__ . '/includes/app_footer.php'; ?>

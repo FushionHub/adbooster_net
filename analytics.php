@@ -16,12 +16,39 @@ $summary = db()->fetchOne(
         COALESCE(SUM(impressions),0) as total_impressions,
         COALESCE(SUM(clicks),0) as total_clicks,
         COALESCE(SUM(spend),0) as total_spend,
-        COALESCE(SUM(conversions),0) as total_conversions
+        COALESCE(SUM(conversions),0) as total_conversions,
+        SUM(revenue) as total_revenue,
+        SUM(reach) as total_reach
      FROM campaign_metrics_daily m
      JOIN ad_campaigns c ON c.id = m.campaign_id
      WHERE c.user_id = ? AND m.date BETWEEN ? AND ?",
     [$userId, $dateFrom, $dateTo]
 );
+
+// True revenue attribution (spec §3): gateway-reported purchase value
+// (revenue) vs ad spend -> real ROAS and net profit. Revenue is NULL
+// until the gateway reports it — shown as "not reported", never as $0
+// profit. Lead-form conversions join for a REAL cost-per-lead
+// (spend / collected leads), replacing the published rate-board figure.
+$profitRevenue = isset($summary['total_revenue']) && $summary['total_revenue'] !== null ? (float)$summary['total_revenue'] : null;
+$profitSpend = (float)($summary['total_spend'] ?? 0);
+$profitNet = $profitRevenue !== null ? round($profitRevenue - $profitSpend, 2) : null;
+$profitRoas = ($profitRevenue !== null && $profitSpend > 0) ? round($profitRevenue / $profitSpend, 2) : null;
+$leadCount = 0;
+try {
+    $leadRow = db()->fetchOne(
+        "SELECT COUNT(*) AS n FROM lead_form_submissions l
+          JOIN ad_campaigns c ON c.id = l.campaign_id
+          WHERE c.user_id = ? AND DATE(l.created_at) BETWEEN ? AND ?",
+        [$userId, $dateFrom, $dateTo]
+    );
+    $leadCount = (int)($leadRow['n'] ?? 0);
+} catch (\Throwable $e) {
+    $leadCount = 0;
+}
+$costPerLead = $leadCount > 0 ? round($profitSpend / $leadCount, 2) : null;
+$costPerClose = ($profitRevenue !== null && (int)($summary['total_conversions'] ?? 0) > 0)
+    ? round($profitSpend / (int)$summary['total_conversions'], 2) : null;
 
 $platformStats = [];
 $networkCondition = '';
@@ -36,7 +63,8 @@ $platformRows = db()->fetchAll(
             COALESCE(SUM(m.impressions),0) as impressions,
             COALESCE(SUM(m.clicks),0) as clicks,
             COALESCE(SUM(m.spend),0) as spend,
-            COALESCE(SUM(m.conversions),0) as conversions
+            COALESCE(SUM(m.conversions),0) as conversions,
+            SUM(m.revenue) as revenue
      FROM campaign_metrics_daily m
      JOIN ad_campaigns c ON c.id = m.campaign_id
      WHERE c.user_id = ? AND m.date BETWEEN ? AND ?
@@ -68,7 +96,8 @@ $needsAttention = db()->fetchAll(
     "SELECT c.id, c.campaign_name, c.campaign_type, c.status,
             COALESCE(SUM(m.spend),0) as spend,
             COALESCE(SUM(m.conversions),0) as conversions,
-            CASE WHEN COALESCE(SUM(m.spend),0) > 0 THEN COALESCE(SUM(m.conversions),0) / COALESCE(SUM(m.spend),0) ELSE 0 END as roas
+            SUM(m.revenue) as revenue,
+            CASE WHEN SUM(m.revenue) IS NOT NULL AND COALESCE(SUM(m.spend),0) > 0 THEN SUM(m.revenue) / COALESCE(SUM(m.spend),0) ELSE NULL END as roas
      FROM campaign_metrics_daily m
      JOIN ad_campaigns c ON c.id = m.campaign_id
      WHERE c.user_id = ? AND m.date BETWEEN ? AND ? AND c.status = 'active'
@@ -84,7 +113,8 @@ $auditRows = db()->fetchAll(
             COALESCE(SUM(m.impressions),0) as impressions,
             COALESCE(SUM(m.clicks),0) as clicks,
             COALESCE(SUM(m.spend),0) as spend,
-            COALESCE(SUM(m.conversions),0) as conversions
+            COALESCE(SUM(m.conversions),0) as conversions,
+            SUM(m.revenue) as revenue
      FROM campaign_metrics_daily m
      JOIN ad_campaigns c ON c.id = m.campaign_id
      WHERE c.user_id = ? AND m.date BETWEEN ? AND ?
@@ -100,10 +130,14 @@ foreach ($auditRows as $r) {
     $ctr  = $r['impressions'] > 0 ? ($r['clicks'] / $r['impressions']) * 100 : 0.0;
     $cpc  = $r['clicks'] > 0 ? $r['spend'] / $r['clicks'] : 0.0;
     $cpa  = $r['conversions'] > 0 ? $r['spend'] / $r['conversions'] : 0.0;
-    $roas = $r['spend'] > 0 ? $r['conversions'] / $r['spend'] : 0.0;
+    // ROAS is revenue/spend (true return). The old conversions/spend was
+    // conversions-per-dollar mislabeled as ROAS. Null revenue -> null ROAS.
+    $revenue = isset($r['revenue']) && $r['revenue'] !== null ? (float)$r['revenue'] : null;
+    $roas = ($revenue !== null && $r['spend'] > 0) ? $revenue / $r['spend'] : null;
+    $convPerDollar = $r['spend'] > 0 ? $r['conversions'] / $r['spend'] : 0.0;
 
     $ctrScore  = min(1.0, $ctr / 2.0);              // 2%+ CTR is excellent
-    $convScore = $roas >= 0.15 ? 1.0 : ($roas / 0.15); // 0.15 conv/$ is solid
+    $convScore = $convPerDollar >= 0.15 ? 1.0 : ($convPerDollar / 0.15); // 0.15 conv/$ is solid
     $volScore  = min(1.0, $r['impressions'] / 5000);   // 5k+ impressions = signal
     $score     = (int)round(($ctrScore * 55 + $convScore * 30 + $volScore * 15) * 100);
 
@@ -122,7 +156,7 @@ foreach ($auditRows as $r) {
     }
 
     $audit[] = array_merge($r, [
-        'ctr' => round($ctr, 2), 'cpc' => round($cpc, 2), 'cpa' => round($cpa, 2), 'roas' => round($roas, 4),
+        'ctr' => round($ctr, 2), 'cpc' => round($cpc, 2), 'cpa' => round($cpa, 2), 'roas' => $roas === null ? null : round($roas, 4), 'revenue' => $revenue,
         'score' => $score, 'verdict' => $verdict,
     ]);
 }
@@ -222,6 +256,23 @@ require_once __DIR__ . '/includes/app_header.php';
                     <div class="stat-value"><?= $sc['value'] ?></div>
                 </div>
             <?php endforeach; ?>
+        </div>
+
+        <!-- True Revenue Attribution / Profit -->
+        <div class="card-dark" style="margin-bottom:32px">
+            <h5 style="font-weight:700;margin-bottom:6px;color:var(--fg)">Revenue &amp; Profit <span style="font-size:12px;color:var(--fg3);font-weight:400">(ad spend vs gateway-reported purchase value)</span></h5>
+            <?php if ($profitRevenue === null): ?>
+                <p style="font-size:13px;color:var(--fg2);margin:0">The ad gateway has not reported purchase-value revenue for this period yet, so profit and ROAS are <strong>not reported</strong> rather than shown as zero. Spend, clicks and conversions above are live from Zernio metrics.</p>
+            <?php else: ?>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:20px;margin-top:14px">
+                <div><div style="font-size:12px;color:var(--fg3)">Revenue (gateway-reported)</div><div style="font-size:20px;font-weight:700;color:var(--fg)"><?= price_fmt($profitRevenue) ?></div></div>
+                <div><div style="font-size:12px;color:var(--fg3)">Ad Spend</div><div style="font-size:20px;font-weight:700;color:var(--fg)"><?= price_fmt($profitSpend) ?></div></div>
+                <div><div style="font-size:12px;color:var(--fg3)">Net Profit (revenue − spend)</div><div style="font-size:20px;font-weight:700;color:<?= ($profitNet ?? 0) >= 0 ? 'var(--green)' : '#ff8a8a' ?>"><?= price_fmt((float)$profitNet) ?></div></div>
+                <div><div style="font-size:12px;color:var(--fg3)">Real ROAS (revenue ÷ spend)</div><div style="font-size:20px;font-weight:700;color:var(--fg)"><?= $profitRoas === null ? 'Not reported' : $profitRoas . '×' ?></div></div>
+                <div><div style="font-size:12px;color:var(--fg3)">Cost per Lead (<?= number_format($leadCount) ?> collected leads)</div><div style="font-size:20px;font-weight:700;color:var(--fg)"><?= $costPerLead === null ? 'No leads yet' : price_fmt($costPerLead) ?></div></div>
+                <div><div style="font-size:12px;color:var(--fg3)">Cost per Conversion</div><div style="font-size:20px;font-weight:700;color:var(--fg)"><?= $costPerClose === null ? 'Not reported' : price_fmt($costPerClose) ?></div></div>
+            </div>
+            <?php endif; ?>
         </div>
 
         <!-- Trend Chart (SVG Sparkline) + Platform Breakdown -->

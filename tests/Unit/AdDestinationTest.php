@@ -37,6 +37,42 @@ final class AdDestinationTest extends TestCase
         self::assertFalse(AdDestination::isMessaging('website'));
     }
 
+    public function testCtaNormalization(): void
+    {
+        self::assertSame('LEARN_MORE', AdDestination::normalizeCta(''));
+        self::assertSame('LEARN_MORE', AdDestination::normalizeCta('nonsense'));
+        self::assertSame('SHOP_NOW', AdDestination::normalizeCta(' shop_now '));
+        self::assertSame('GET_QUOTE', AdDestination::normalizeCta('get_quote'));
+        self::assertArrayHasKey('SIGN_UP', AdDestination::CTAS);
+    }
+
+    public function testApplyUtmAppendsAndPreservesFragment(): void
+    {
+        $utm = AdDestination::utmParams([
+            'utm_source' => 'facebook', 'utm_medium' => 'cpc', 'utm_campaign' => 'summer launch',
+        ]);
+        self::assertSame(
+            'https://x.co/offer?utm_source=facebook&utm_medium=cpc&utm_campaign=summer+launch',
+            AdDestination::applyUtm('https://x.co/offer', $utm)
+        );
+        self::assertSame(
+            'https://x.co/offer?a=1&utm_source=facebook#top',
+            AdDestination::applyUtm('https://x.co/offer?a=1#top', ['utm_source' => 'facebook'])
+        );
+    }
+
+    public function testApplyUtmNeverOverwritesExistingTags(): void
+    {
+        self::assertSame(
+            'https://x.co/offer?utm_source=hand',
+            AdDestination::applyUtm('https://x.co/offer?utm_source=hand', ['utm_source' => 'facebook'])
+        );
+        // No UTM, empty params, or an invalid URL pass through untouched.
+        self::assertSame('https://x.co/offer', AdDestination::applyUtm('https://x.co/offer', []));
+        self::assertSame('not-a-url', AdDestination::applyUtm('not-a-url', ['utm_source' => 'facebook']));
+        self::assertSame([], AdDestination::utmParams(['utm_source' => '  ', 'utm_medium' => '']));
+    }
+
     public function testWebsiteRequiresValidUrl(): void
     {
         $ok = AdDestination::validate('website', 'meta', ['destination_url' => 'https://adsbooster.net/offer']);

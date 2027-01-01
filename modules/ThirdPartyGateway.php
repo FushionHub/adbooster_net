@@ -58,6 +58,96 @@ class ThirdPartyGateway
     /** Human-readable reason the last connect-URL build refused (null when none). */
     private static ?string $lastConnectFailure = null;
 
+    /**
+     * Provider-advised retry delay (seconds) from the most recent error —
+     * the queue worker resets this before each job and reads it in failJob
+     * so a 429's Retry-After wins over the generic exponential backoff.
+     */
+    public static ?int $lastRetryAfterSeconds = null;
+
+    /** Pull retry_after_seconds / retryAfter out of a V2 error details tree. */
+    private static function extractRetryAfter(mixed $node): ?int
+    {
+        if (is_array($node)) {
+            foreach (['retry_after_seconds', 'retryAfterSeconds', 'retry_after', 'retryAfter'] as $key) {
+                if (isset($node[$key]) && is_numeric($node[$key]) && (float)$node[$key] > 0) {
+                    return (int)ceil((float)$node[$key]);
+                }
+            }
+            foreach ($node as $value) {
+                $found = self::extractRetryAfter($value);
+                if ($found !== null) {
+                    return $found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Follow V2 cursor pagination (cursor / limit / pagination.nextCursor /
+     * hasMore) across pages and concatenate the items. Bounded by
+     * $maxPages so a pathological provider answer can never loop forever.
+     * Simulated answers keep their flag and yield no items.
+     *
+     * @return array{success:bool,status_code:int,items:array,simulated:bool,error:?string}
+     */
+    public static function fetchAllPages(string $endpoint, array $query = [], int $maxPages = 10, int $limit = 100): array
+    {
+        $items = [];
+        $cursor = '';
+        $statusCode = 200;
+        for ($page = 0; $page < max(1, $maxPages); $page++) {
+            $q = $query;
+            $q['limit'] = max(1, min(100, $limit));
+            if ($cursor !== '') {
+                $q['cursor'] = $cursor;
+            }
+            $res = self::makeV2Request($endpoint, 'GET', [], ['query' => $q]);
+            $statusCode = (int)($res['status_code'] ?? 0);
+            if (empty($res['success'])) {
+                return [
+                    'success' => false, 'status_code' => $statusCode, 'items' => $items,
+                    'simulated' => !empty($res['data']['simulated']),
+                    'error' => (string)($res['error'] ?? 'Zernio refused the paged list request.'),
+                ];
+            }
+            $data = $res['data'];
+            $pageItems = [];
+            $nextCursor = '';
+            $hasMore = false;
+            if (is_array($data)) {
+                if (isset($data['pagination']) && is_array($data['pagination'])) {
+                    $nextCursor = (string)($data['pagination']['nextCursor'] ?? '');
+                    $hasMore = (bool)($data['pagination']['hasMore'] ?? ($nextCursor !== ''));
+                }
+                $list = $data['data'] ?? ($data['items'] ?? null);
+                if (is_array($list)) {
+                    $pageItems = $list;
+                } elseif (array_is_list($data)) {
+                    $pageItems = $data;
+                }
+            }
+            if (is_array($res['data'] ?? null) && !empty($res['data']['simulated'])) {
+                // Sandbox page: never surface its rows as real items.
+                return [
+                    'success' => true, 'status_code' => $statusCode, 'items' => [],
+                    'simulated' => true, 'error' => null,
+                ];
+            }
+            $items = array_merge($items, $pageItems);
+            if (!$hasMore || $nextCursor === '' || $nextCursor === $cursor) {
+                break;
+            }
+            $cursor = $nextCursor;
+        }
+        $simulated = false;
+        return [
+            'success' => true, 'status_code' => $statusCode, 'items' => $items,
+            'simulated' => $simulated, 'error' => null,
+        ];
+    }
+
     /** Why did the last getOrganicConnectUrl/getZernioAdConnectUrl call return ''? */
     public static function lastConnectFailure(): ?string
     {
@@ -333,6 +423,17 @@ class ThirdPartyGateway
                 'raw'         => $raw,
             ];
         } catch (\Zernio\V2\Client\ZernioV2Error $e) {
+            // Preserve the full unified error surface (code / retryable /
+            // requestId / details) and the provider's retry guidance: the
+            // queue worker reads $lastRetryAfterSeconds to honour Retry-After
+            // on 429s instead of guessing its own backoff.
+            $retryAfter = self::extractRetryAfter($e->details);
+            if ($retryAfter === null && (int)$e->status === 429) {
+                $retryAfter = 60;
+            }
+            if ($retryAfter !== null) {
+                self::$lastRetryAfterSeconds = $retryAfter;
+            }
             return [
                 'success'     => false,
                 'status_code' => $e->status,
@@ -340,6 +441,8 @@ class ThirdPartyGateway
                 'code'        => $e->errorCode,
                 'retryable'   => $e->retryable,
                 'request_id'  => $e->requestId,
+                'details'     => $e->details,
+                'retry_after_seconds' => $retryAfter,
                 'data'        => null,
                 'raw'         => '',
             ];
@@ -1649,6 +1752,20 @@ class ThirdPartyGateway
         if (!empty($opts['includeZernioPosts'])) {
             $query['includeZernioPosts'] = 'true';
         }
+        if (!empty($opts['allPages'])) {
+            // Cursor-follow the full list; the merged rows ride back in the
+            // same envelope shape callers already read.
+            $pageQuery = $query;
+            unset($pageQuery['cursor']);
+            $paged = self::fetchAllPages('external-posts', $pageQuery, (int)($opts['maxPages'] ?? 10), (int)$query['limit']);
+            if (!$paged['success']) {
+                return ['success' => false, 'status_code' => $paged['status_code'], 'data' => ['error' => $paged['error']], 'error' => $paged['error']];
+            }
+            return [
+                'success' => true, 'status_code' => $paged['status_code'],
+                'data' => ['data' => $paged['items'], 'simulated' => $paged['simulated']],
+            ];
+        }
         return self::makeV2Request('external-posts', 'GET', [], ['query' => $query]);
     }
 
@@ -2304,7 +2421,7 @@ class ThirdPartyGateway
             || (bool)preg_match('~\.(mp4|mov|webm|m4v)(\?|$)~i', $mediaUrl);
 
         $goal = strtolower((string)($adPayload['objective'] ?? 'conversions'));
-        $cta  = (string)($adPayload['call_to_action'] ?? 'LEARN_MORE');
+        $cta  = AdDestination::normalizeCta((string)($adPayload['call_to_action'] ?? 'LEARN_MORE'));
 
         // ── Destination resolution (single contract: modules/ad_destination.php) ──
         // The destination decides what a click opens. Legacy callers that only
@@ -2363,6 +2480,32 @@ class ThirdPartyGateway
             'callToAction' => $cta,
             'linkUrl'      => (string)($adPayload['destination_url'] ?? BASE_URL),
         ];
+
+        // Optional bidding policy + flight window (documented V2 fields on
+        // both the ads and messaging-ads creates). Only whitelisted values
+        // are forwarded; an invalid strategy is dropped, never guessed.
+        $bidStrategy = strtoupper(trim((string)($adPayload['bid_strategy'] ?? '')));
+        if (in_array($bidStrategy, self::BID_STRATEGIES, true)) {
+            $body['bidStrategy'] = $bidStrategy;
+        }
+        $bidAmount = (float)($adPayload['bid_amount'] ?? 0);
+        if ($bidAmount > 0) {
+            $body['bidAmount'] = $bidAmount;
+        }
+        $roasFloor = (float)($adPayload['roas_average_floor'] ?? 0);
+        if ($roasFloor > 0) {
+            $body['roasAverageFloor'] = $roasFloor;
+        }
+        foreach (['start_date' => 'startDate', 'end_date' => 'endDate'] as $inKey => $outKey) {
+            $when = trim((string)($adPayload[$inKey] ?? ''));
+            if ($when !== '' && (is_numeric($when) || strtotime($when) !== false)) {
+                $body[$outKey] = $when;
+            }
+        }
+        $placements = self::normalizePlacements(is_array($adPayload['placements'] ?? null) ? $adPayload['placements'] : []);
+        if ($placements !== [] && in_array($requestedPlatform, ['meta', 'whatsapp', 'facebook', 'instagram', ''], true)) {
+            $body['placements'] = $placements;
+        }
 
         // Destination-dictated bindings on the ads request: page destinations
         // force goal page_visits + their destinationType; instant forms force
@@ -2547,6 +2690,9 @@ class ThirdPartyGateway
             // explicit destination list (V2 …/messaging-ads). The CTA and the
             // ad-set destination_type follow the destination — Meta picks
             // WHATSAPP_MESSAGE / MESSAGE_PAGE / INSTAGRAM_MESSAGE / CALL_NOW.
+            // Carry the bidding/flight/placement choices onto the
+            // messaging-ads request (same documented fields there).
+            $carry = array_intersect_key($body, array_flip(['bidStrategy', 'bidAmount', 'roasAverageFloor', 'startDate', 'endDate', 'placements']));
             $body = [
                 'name'         => (string)$body['name'],
                 'campaignName' => (string)$body['campaignName'],
@@ -2556,6 +2702,7 @@ class ThirdPartyGateway
                 'headline'     => (string)$body['headline'],
                 'body'         => (string)$body['body'],
             ];
+            $body = array_merge($body, $carry);
             if ($messagingDest === 'call') {
                 // Call ads: `call` goes alone in destinations, phoneNumber
                 // must be E.164, and linkUrl is a REQUIRED real landing page
@@ -2721,11 +2868,23 @@ class ThirdPartyGateway
         $platform = strtolower(trim($platform)) === 'linkedin' ? 'linkedin' : 'meta';
 
         $questions = [];
-        foreach ((array)($spec['questions'] ?? []) as $qType) {
-            if (!is_scalar($qType)) {
+        foreach ((array)($spec['questions'] ?? []) as $qEntry) {
+            // Custom questions ride as {label} entries (key derived from the
+            // label): the V2 contract for CUSTOM is key + label.
+            if (is_array($qEntry)) {
+                $label = trim((string)($qEntry['label'] ?? ''));
+                if ($label === '') {
+                    continue;
+                }
+                $key = strtolower((string)preg_replace('/[^a-z0-9]+/', '_', strtolower($label)));
+                $key = trim($key, '_') ?: 'custom_question';
+                $questions[] = ['type' => 'CUSTOM', 'key' => $key, 'label' => mb_substr($label, 0, 120)];
                 continue;
             }
-            $qType = strtoupper(trim((string)$qType));
+            if (!is_scalar($qEntry)) {
+                continue;
+            }
+            $qType = strtoupper(trim((string)$qEntry));
             if (in_array($qType, AdDestination::LEAD_QUESTIONS, true)) {
                 $questions[] = ['type' => $qType];
             }
@@ -2889,6 +3048,160 @@ class ThirdPartyGateway
         return self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId), 'DELETE');
     }
 
+    /** Documented V2 bid strategies (PATCH /v2/campaigns/{id} + ad create). */
+    public const BID_STRATEGIES = ['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_BID_CAP', 'COST_CAP', 'LOWEST_COST_WITH_MIN_ROAS'];
+
+    /**
+     * Patch a live campaign's name / bidding (PATCH /v2/campaigns/{id}).
+     * Only whitelisted fields are forwarded; anything else is dropped
+     * rather than guessed at. Worker-only (job zernio_update_campaign) —
+     * budget changes keep their own priced path (setCampaignBudget).
+     *
+     * @param array{name?:string,bid_strategy?:string,bid_amount?:float,roas_average_floor?:float} $fields
+     */
+    public static function updateCampaign(string $zernioCampaignId, array $fields): array
+    {
+        $zernioCampaignId = trim($zernioCampaignId);
+        if ($zernioCampaignId === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A Zernio campaign id is required.']];
+        }
+        $body = [];
+        $name = trim((string)($fields['name'] ?? ''));
+        if ($name !== '') {
+            $body['name'] = mb_substr($name, 0, 255);
+        }
+        $strategy = strtoupper(trim((string)($fields['bid_strategy'] ?? '')));
+        if ($strategy !== '' && in_array($strategy, self::BID_STRATEGIES, true)) {
+            $body['bidStrategy'] = $strategy;
+        }
+        $bid = (float)($fields['bid_amount'] ?? 0);
+        if ($bid > 0) {
+            $body['bidAmount'] = $bid;
+        }
+        $roasFloor = (float)($fields['roas_average_floor'] ?? 0);
+        if ($roasFloor > 0) {
+            $body['roasAverageFloor'] = $roasFloor;
+        }
+        if ($body === []) {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'No updatable campaign fields were provided.']];
+        }
+        return self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId), 'PATCH', $body);
+    }
+
+    /**
+     * Patch a live campaign's targeting (PATCH /v2/campaigns/{id}/targeting).
+     * Only structured values the endpoint documents are forwarded — country
+     * codes, devices, languages, audience include/exclude ids. Free-text
+     * locations from the legacy form are NOT guessed into codes.
+     *
+     * @param array{country_codes?:string[],devices?:string[],languages?:string[],audience_include?:string[],audience_exclude?:string[]} $targeting
+     */
+    public static function patchCampaignTargeting(string $zernioCampaignId, array $targeting): array
+    {
+        $zernioCampaignId = trim($zernioCampaignId);
+        if ($zernioCampaignId === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A Zernio campaign id is required.']];
+        }
+        $body = [];
+        $codes = array_values(array_filter(array_map(
+            static fn ($c): string => strtoupper(trim((string)$c)),
+            (array)($targeting['country_codes'] ?? [])
+        ), static fn (string $c): bool => (bool)preg_match('/^[A-Z]{2}$/', $c)));
+        if ($codes !== []) {
+            $body['locations'] = ['countries' => $codes];
+        }
+        $devices = array_values(array_intersect(
+            array_map(static fn ($d): string => strtoupper(trim((string)$d)), (array)($targeting['devices'] ?? [])),
+            ['MOBILE', 'DESKTOP', 'TABLET', 'CONNECTED_TV']
+        ));
+        if ($devices !== []) {
+            $body['devices'] = $devices;
+        }
+        $languages = array_values(array_filter(array_map(
+            static fn ($l): string => trim((string)$l),
+            (array)($targeting['languages'] ?? [])
+        )));
+        if ($languages !== []) {
+            $body['languages'] = $languages;
+        }
+        foreach (['audience_include' => 'audienceInclude', 'audience_exclude' => 'audienceExclude'] as $in => $out) {
+            $ids = array_values(array_filter(array_map(
+                static fn ($i): string => trim((string)$i),
+                (array)($targeting[$in] ?? [])
+            )));
+            if ($ids !== []) {
+                $body[$out] = $ids;
+            }
+        }
+        if ($body === []) {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'No structured targeting fields to patch.']];
+        }
+        return self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId) . '/targeting', 'PATCH', $body);
+    }
+
+    // =========================================================================
+    // WHATSAPP BUSINESS CHANNEL (Zernio V2 /channels/whatsapp/{accountId}/* →
+    // templates, business profile, flows). Connection/registration itself
+    // still happens through the Zernio account connect flow; these are the
+    // management reads/writes on an already-connected channel. Worker-only
+    // for writes.
+    // =========================================================================
+
+    public static function listWhatsAppTemplates(string $accountId): array
+    {
+        $accountId = trim($accountId);
+        if ($accountId === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A connected WhatsApp channel account id is required.']];
+        }
+        return self::makeV2Request('channels/whatsapp/' . rawurlencode($accountId) . '/templates', 'GET');
+    }
+
+    /**
+     * Create a WhatsApp message template. $spec: name (snake_case),
+     * category AUTHENTICATION|MARKETING|UTILITY, language (e.g. en_US),
+     * body_text (the template body; {{1}}-style params allowed when
+     * examples are supplied via parameterFormat).
+     *
+     * @param array{name?:string,category?:string,language?:string,body_text?:string} $spec
+     */
+    public static function createWhatsAppTemplate(string $accountId, array $spec): array
+    {
+        $accountId = trim($accountId);
+        $name = trim((string)($spec['name'] ?? ''));
+        $category = strtoupper(trim((string)($spec['category'] ?? '')));
+        $language = trim((string)($spec['language'] ?? 'en_US'));
+        $bodyText = trim((string)($spec['body_text'] ?? ''));
+        if ($accountId === '' || !preg_match('/^[a-z0-9_]+$/', $name)
+            || !in_array($category, ['AUTHENTICATION', 'MARKETING', 'UTILITY'], true)
+            || $bodyText === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'Template creation needs a channel id, a snake_case name, a category (AUTHENTICATION|MARKETING|UTILITY) and body text.']];
+        }
+        return self::makeV2Request('channels/whatsapp/' . rawurlencode($accountId) . '/templates', 'POST', [
+            'name' => $name,
+            'category' => $category,
+            'language' => $language,
+            'components' => [['type' => 'body', 'text' => $bodyText]],
+        ]);
+    }
+
+    public static function getWhatsAppBusinessProfile(string $accountId): array
+    {
+        $accountId = trim($accountId);
+        if ($accountId === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A connected WhatsApp channel account id is required.']];
+        }
+        return self::makeV2Request('channels/whatsapp/' . rawurlencode($accountId) . '/business-profile', 'GET');
+    }
+
+    public static function listWhatsAppFlows(string $accountId): array
+    {
+        $accountId = trim($accountId);
+        if ($accountId === '') {
+            return ['success' => false, 'status_code' => 400, 'data' => ['error' => 'A connected WhatsApp channel account id is required.']];
+        }
+        return self::makeV2Request('channels/whatsapp/' . rawurlencode($accountId) . '/flows', 'GET');
+    }
+
     /**
      * REAL Zernio connected accounts (GET /v2/accounts), normalized to
      * [{id, platform, isActive, name, profile_id}]. The provider's own list
@@ -2988,7 +3301,40 @@ class ThirdPartyGateway
      * @param string $adAccountId Platform ad account id (V2 search lives on
      *        the ad account, not the connection).
      */
-    private static function zernioNormalizeTargeting(array $raw, string $adAccountId): array
+    /**
+     * Whitelist-normalize a Meta placements block against the documented
+     * V2 enums (pure, unit tested). Unknown keys/values are dropped;
+     * an empty result means "automatic placements" (field omitted).
+     *
+     * @param array<string,mixed> $raw
+     * @return array<string,string[]>
+     */
+    public static function normalizePlacements(array $raw): array
+    {
+        $allowed = [
+            'publisherPlatforms'      => ['facebook', 'instagram', 'threads', 'messenger', 'audience_network', 'whatsapp'],
+            'facebookPositions'       => ['feed', 'right_hand_column', 'marketplace', 'story', 'search', 'instream_video', 'facebook_reels', 'facebook_reels_overlay', 'profile_feed', 'notification'],
+            'instagramPositions'      => ['stream', 'story', 'explore', 'explore_home', 'reels', 'profile_feed', 'ig_search', 'profile_reels'],
+            'messengerPositions'      => ['messenger_home', 'sponsored_messages', 'story'],
+            'audienceNetworkPositions' => ['classic', 'rewarded_video'],
+            'threadsPositions'        => ['threads_stream'],
+            'whatsappPositions'       => ['status'],
+            'devicePlatforms'         => ['mobile', 'desktop'],
+        ];
+        $out = [];
+        foreach ($allowed as $key => $enum) {
+            $values = array_values(array_intersect(
+                array_map(static fn ($v): string => strtolower(trim((string)$v)), (array)($raw[$key] ?? [])),
+                $enum
+            ));
+            if ($values !== []) {
+                $out[$key] = $values;
+            }
+        }
+        return $out;
+    }
+
+    public static function zernioNormalizeTargeting(array $raw, string $adAccountId): array
     {
         $out = [];
         $accId = $adAccountId !== '' ? $adAccountId : 'default';
@@ -4539,3 +4885,7 @@ class ThirdPartyGateway
         }
     }
 }
+
+// Domain service facades (ZernioClient, ZernioCampaignService, …) — thin
+// delegations over this gateway; see modules/ZernioServices.php.
+require_once __DIR__ . '/ZernioServices.php';

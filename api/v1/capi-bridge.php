@@ -62,21 +62,38 @@ if (isset($_GET['js'])) {
     return { clickIds: ids, visitorId: visitorId(), consent: consent };
   }
 
-  window.AdsboosterTrack = function(eventName, customData, userData) {
+  window.AdsboosterTrack = function(eventName, customData, userData, opts) {
     var token = window._adsbooster_token || '';
     if (!token) return;
-    fetch('{$baseUrl}/api/v1/capi-bridge.php', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    var attr = attribution();
+    // Idempotency: one stable id per logical event — an explicit opts.id
+    // (e.g. order id for Purchase) or a generated one reused across
+    // automatic retries of this very call.
+    attr.eventId = (opts && opts.id) ? String(opts.id)
+      : 'evt_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+    var payload = JSON.stringify({
         pixel_token: token,
         event_name: eventName || 'PageView',
         user_data: userData || {},
         custom_data: customData || {},
         source_url: window.location.href,
-        attribution: attribution()
-      })
-    }).catch(function(){});
+        attribution: attr
+      });
+    fetch('{$baseUrl}/api/v1/capi-bridge.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload
+    }).catch(function(){
+      // One honest retry with the SAME payload/id — server dedupe makes
+      // it safe; a second failure is dropped, never queued client-side.
+      setTimeout(function(){
+        fetch('{$baseUrl}/api/v1/capi-bridge.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload
+        }).catch(function(){});
+      }, 1500);
+    });
   };
   // Replace the pre-load queue stub with a real dispatcher, then drain the
   // calls the snippet pushed before this library arrived (init / consent /
@@ -136,6 +153,9 @@ $attribution = [
     'action_source' => (string)($rawAttribution['actionSource'] ?? ($rawAttribution['action_source'] ?? 'web')),
     'messaging'     => is_array($rawAttribution['messaging'] ?? null) ? $rawAttribution['messaging'] : [],
     'campaign'      => is_array($rawAttribution['campaign'] ?? null) ? $rawAttribution['campaign'] : [],
+    // Client idempotency key: the SDK generates one per logical event so
+    // network retries of the same POST never double-count a conversion.
+    'event_id'      => (string)($rawAttribution['eventId'] ?? ($rawAttribution['event_id'] ?? ($body['event_id'] ?? ''))),
 ];
 // Legacy top-level fields (older SDK builds / server-side callers).
 if ($attribution['click_ids'] === [] && is_array($body['click_ids'] ?? null)) {

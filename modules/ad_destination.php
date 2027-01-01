@@ -29,6 +29,84 @@ final class AdDestination
     /** Prefilled Meta question types a lead form may ask (V2 LeadFormRequest). */
     public const LEAD_QUESTIONS = ['FULL_NAME', 'EMAIL', 'PHONE'];
 
+    /** CTA button types the ads endpoint accepts (callToAction enum). */
+    public const CTAS = [
+        'LEARN_MORE'  => 'Learn more',
+        'SHOP_NOW'    => 'Shop now',
+        'SIGN_UP'     => 'Sign up',
+        'GET_QUOTE'   => 'Get quote',
+        'CONTACT_US'  => 'Contact us',
+        'CALL_NOW'    => 'Call now',
+        'APPLY_NOW'   => 'Apply now',
+        'BOOK_NOW'    => 'Book now',
+        'DOWNLOAD'    => 'Download',
+        'SUBSCRIBE'   => 'Subscribe',
+        'SEND_MESSAGE' => 'Send message',
+        'GET_OFFER'   => 'Get offer',
+    ];
+
+    /** Coerce an arbitrary CTA input to a known enum value (default LEARN_MORE). */
+    public static function normalizeCta(string $cta): string
+    {
+        $c = strtoupper(trim($cta));
+        return isset(self::CTAS[$c]) ? $c : 'LEARN_MORE';
+    }
+
+    /**
+     * The UTM block from raw form fields (only non-empty, length-capped).
+     *
+     * @param array<string,mixed> $fields utm_source / utm_medium / utm_campaign
+     * @return array<string,string>
+     */
+    public static function utmParams(array $fields): array
+    {
+        $out = [];
+        foreach (['utm_source', 'utm_medium', 'utm_campaign'] as $key) {
+            $v = trim((string)($fields[$key] ?? ''));
+            if ($v !== '') {
+                $out[$key] = mb_substr($v, 0, 100);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Append UTM parameters to a URL for dispatch. Existing query values
+     * win (never overwrite a hand-tagged URL); a #fragment stays last.
+     * Invalid/empty URLs pass through untouched.
+     *
+     * @param array<string,string> $utm utmParams() output
+     */
+    public static function applyUtm(string $url, array $utm): string
+    {
+        $url = trim($url);
+        if ($url === '' || $utm === [] || filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return $url;
+        }
+        $fragment = '';
+        $hashPos = strpos($url, '#');
+        if ($hashPos !== false) {
+            $fragment = substr($url, $hashPos);
+            $url = substr($url, 0, $hashPos);
+        }
+        $existing = [];
+        $qPos = strpos($url, '?');
+        if ($qPos !== false) {
+            parse_str(substr($url, $qPos + 1), $existing);
+        }
+        $add = [];
+        foreach ($utm as $key => $value) {
+            if (!isset($existing[$key]) && $value !== '') {
+                $add[$key] = $value;
+            }
+        }
+        if ($add === []) {
+            return $url . $fragment;
+        }
+        $sep = $qPos === false ? '?' : '&';
+        return $url . $sep . http_build_query($add) . $fragment;
+    }
+
     /** UI labels, keyed by type. */
     public static function labels(): array
     {

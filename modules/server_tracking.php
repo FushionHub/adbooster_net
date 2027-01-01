@@ -188,7 +188,29 @@ class ServerTrackingEngine
             'client_user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? 'Mozilla/5.0'
         ];
 
-        $eventId = 'evt_' . bin2hex(random_bytes(12));
+        // Idempotent ingestion: a client-supplied event_id (SDK/server
+        // caller) dedupes honest retries — the first row wins, repeats
+        // return it flagged duplicate and enqueue nothing. Unsupplied ids
+        // stay server-generated exactly as before.
+        $clientEventId = trim((string)($attribution['event_id'] ?? ''));
+        if ($clientEventId !== '' && preg_match('/^[A-Za-z0-9][A-Za-z0-9_\-]{7,127}$/', $clientEventId)) {
+            $existing = db()->fetchOne(
+                "SELECT id, event_id, delivery_status FROM server_tracking_events WHERE pixel_id = ? AND event_id = ? LIMIT 1",
+                [(int)$pixel['id'], $clientEventId]
+            );
+            if ($existing) {
+                return [
+                    'success' => true, 'queued' => false, 'duplicate' => true,
+                    'event_id' => (string)$existing['event_id'], 'event_name' => $eventName,
+                    'meta_status' => (string)($existing['delivery_status'] ?? 'queued'),
+                    'tiktok_status' => (string)($existing['delivery_status'] ?? 'queued'),
+                    'log_id' => (int)$existing['id'], 'job_id' => 0,
+                ];
+            }
+            $eventId = $clientEventId;
+        } else {
+            $eventId = 'evt_' . bin2hex(random_bytes(12));
+        }
         $source  = $sourceUrl ?: ($_SERVER['HTTP_REFERER'] ?? BASE_URL);
 
         // Ad attribution: click ids from the landing URL (fbclid, gclid,

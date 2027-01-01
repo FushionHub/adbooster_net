@@ -54,6 +54,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ageMax = trim($_POST['age_max'] ?? '');
         $geo = trim($_POST['geo'] ?? '');
         $interests = trim($_POST['interests'] ?? '');
+        $bidStrategy = strtoupper(trim((string)($_POST['bid_strategy'] ?? '')));
+        $bidAmount = is_scalar($_POST['bid_amount'] ?? null) ? (float)$_POST['bid_amount'] : 0.0;
+        $roasFloor = is_scalar($_POST['roas_average_floor'] ?? null) ? (float)$_POST['roas_average_floor'] : 0.0;
+        if ($bidStrategy !== '' && !in_array($bidStrategy, ThirdPartyGateway::BID_STRATEGIES, true)) {
+            $errors[] = 'Please select a valid bid strategy.';
+        }
+        if ($bidAmount < 0 || $roasFloor < 0) {
+            $errors[] = 'Bid amount and ROAS floor cannot be negative.';
+        }
 
         $validObjectives = ['brand_awareness', 'reach', 'traffic', 'engagement', 'leads', 'conversions', 'sales', 'app_installs'];
 
@@ -205,9 +214,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
+                // ── Live name/bidding patch ─────────────────────────────
+                // Name and bidding live on Zernio (PATCH /v2/campaigns/{id}):
+                // for a mapped campaign they are queued and applied locally
+                // by the worker only on gateway confirmation (same rule as
+                // budget/status). Copy fields have no campaign-level patch
+                // in V2, so they remain Adsbooster-record edits (noted in UI).
+                $patchJobId = 0;
+                $nameOrBidChanged = trim((string)($campaign['campaign_name'] ?? '')) !== $campaignName
+                    || $bidStrategy !== (string)($spec['bid_strategy'] ?? '')
+                    || abs($bidAmount - (float)($spec['bid_amount'] ?? 0)) > 0.001
+                    || abs($roasFloor - (float)($spec['roas_average_floor'] ?? 0)) > 0.001;
+                if ($nameOrBidChanged && $isLive && empty($errors)) {
+                    $patchJob = AsyncQueue::pushSuperseding((int)$userId, 'zernio_update_campaign', [
+                        'internal_campaign_id' => (int)$campaignId,
+                        'fields' => array_filter([
+                            'name' => $campaignName,
+                            'bid_strategy' => $bidStrategy,
+                            'bid_amount' => $bidAmount > 0 ? $bidAmount : null,
+                            'roas_average_floor' => $roasFloor > 0 ? $roasFloor : null,
+                        ], static fn ($v): bool => $v !== null && $v !== ''),
+                    ], null, 'campaign-update:' . (int)$campaignId);
+                    $patchJobId = (int)($patchJob['job_id'] ?? 0);
+                    if ($patchJobId <= 0) {
+                        $errors[] = 'The background queue is unavailable, so the name/bidding change was not sent to Zernio.';
+                    } elseif (($patchJob['status'] ?? '') === 'busy') {
+                        $errors[] = 'A name/bidding change for this campaign is already being processed. Wait for it to finish, then try again.';
+                        $patchJobId = 0;
+                    }
+                } elseif ($nameOrBidChanged && !$isLive) {
+                    // Not launched yet: name applies locally now; bidding
+                    // rides the spec the launch worker reads at dispatch.
+                    $newSpec['bid_strategy'] = $bidStrategy;
+                    $newSpec['bid_amount'] = $bidAmount;
+                    $newSpec['roas_average_floor'] = $roasFloor;
+                }
+
                 if (empty($errors)) {
                     $campaignUpdate = [
-                        'campaign_name' => $campaignName,
+                        'campaign_name' => ($nameOrBidChanged && $isLive && $patchJobId > 0)
+                            ? (string)($campaign['campaign_name'] ?? $campaignName)
+                            : $campaignName,
                         'objective' => $objective,
                         'status' => $persistStatus,
                         'headline' => $headline !== '' ? $headline : null,
@@ -267,8 +314,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         error_log('Campaign notification failed: ' . $e->getMessage());
                     }
 
-                    if ($budgetJobId > 0) {
-                        set_flash('success', 'Campaign updated. The new budget was sent to Zernio (job #' . $budgetJobId . ') — the campaign and your wallet follow when the gateway confirms it.');
+                    if ($budgetJobId > 0 || $patchJobId > 0) {
+                        $parts = [];
+                        if ($budgetJobId > 0) {
+                            $parts[] = 'the new budget was sent to Zernio (job #' . $budgetJobId . ')';
+                        }
+                        if ($patchJobId > 0) {
+                            $parts[] = 'the name/bidding change was sent to Zernio (job #' . $patchJobId . ')';
+                        }
+                        set_flash('success', 'Campaign updated — ' . implode(' and ', $parts) . '. The local record follows when the gateway confirms.');
                     } elseif ($budgetChanged) {
                         set_flash('success', 'Campaign updated. Your ad credits were adjusted for the new budget.');
                     } else {
@@ -368,6 +422,30 @@ $statusBadge = ($campaign['status'] ?? '') === 'active' ? 'badge-active' : 'badg
                     <input type="number" id="budget_amount" name="budget_amount" class="form-control" step="0.01" min="1" value="<?= e((string)($campaign['budget_amount'] ?? '')) ?>" required placeholder="0.00">
                 </div>
             </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:16px">
+                <div>
+                    <label for="bid_strategy" class="form-label">Bid Strategy</label>
+                    <select id="bid_strategy" name="bid_strategy" class="form-select">
+                        <option value="">Automatic (network default)</option>
+                        <?php foreach (ThirdPartyGateway::BID_STRATEGIES as $bs): ?>
+                        <option value="<?= e($bs) ?>" <?= ((string)($spec['bid_strategy'] ?? '')) === $bs ? 'selected' : '' ?>><?= e(ucwords(strtolower(str_replace('_', ' ', $bs)))) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label for="bid_amount" class="form-label">Bid / Cost Cap</label>
+                    <input type="number" id="bid_amount" name="bid_amount" class="form-control" step="0.01" min="0" value="<?= e((string)($spec['bid_amount'] ?? '')) ?>" placeholder="Ad-account currency">
+                </div>
+                <div>
+                    <label for="roas_average_floor" class="form-label">Min ROAS Floor</label>
+                    <input type="number" id="roas_average_floor" name="roas_average_floor" class="form-control" step="0.1" min="0" value="<?= e((string)($spec['roas_average_floor'] ?? '')) ?>" placeholder="e.g. 2.0">
+                </div>
+            </div>
+            <?php if (!empty($campaign['zernio_campaign_id'])): ?>
+            <div class="alert alert-info" style="font-size:13px">
+                This campaign is live on the ad network. Name, budget, bidding and status changes are sent to Zernio and applied here only after the gateway confirms. Headline, primary text, destination, objective and free-text audience fields are saved to your Adsbooster record — Zernio V2 has no campaign-level patch for ad creative copy, so change the live creative itself in Ads Manager.
+            </div>
+            <?php endif; ?>
             <div style="margin-bottom:16px">
                 <label for="headline" class="form-label">Headline</label>
                 <input type="text" id="headline" name="headline" class="form-control" value="<?= e((string)($campaign['headline'] ?? '')) ?>" maxlength="150" placeholder="Compelling headline...">
@@ -427,6 +505,32 @@ $statusBadge = ($campaign['status'] ?? '') === 'active' ? 'badge-active' : 'badg
             <div style="display:flex;justify-content:space-between"><span>Platform</span><span class="badge-status badge-info"><?= e(ucfirst((string)($campaign['campaign_type'] ?? ''))) ?></span></div>
             <div style="display:flex;justify-content:space-between"><span>Created</span><span style="color:var(--fg)"><?= e(date('M d, Y', strtotime((string)($campaign['created_at'] ?? 'now')))) ?></span></div>
         </div>
+        <hr class="divider">
+        <h6 style="margin-bottom:12px"><i class="ph ph-clock-counter-clockwise" style="margin-right:6px"></i>Change History</h6>
+        <?php
+        $history = [];
+        try {
+            $history = db()->fetchAll(
+                "SELECT actor_type, action, diff_json, created_at FROM audit_logs
+                  WHERE entity_type = 'ad_campaign' AND entity_id = ? AND user_id = ?
+                  ORDER BY created_at DESC LIMIT 15",
+                [(string)$campaignId, $userId]
+            );
+        } catch (\Throwable $e) { $history = []; }
+        ?>
+        <?php if ($history === []): ?>
+            <p style="font-size:13px;color:var(--fg3);margin:0">No recorded autonomous or confirmed changes yet. Pauses, budget moves and edits confirmed by the gateway will appear here.</p>
+        <?php else: ?>
+            <div style="display:flex;flex-direction:column;gap:10px">
+                <?php foreach ($history as $h): $hDiff = json_decode((string)($h['diff_json'] ?? ''), true) ?: []; ?>
+                <div style="font-size:13px">
+                    <div style="color:var(--fg);font-weight:600"><?= e((string)($h['action'] ?? '')) ?> <span style="color:var(--fg3);font-weight:400">· <?= e((string)($h['actor_type'] ?? '')) ?></span></div>
+                    <?php if (!empty($hDiff['reason'])): ?><div style="color:var(--fg2)"><?= e((string)$hDiff['reason']) ?></div><?php endif; ?>
+                    <div style="color:var(--fg3);font-size:12px"><?= e(date('M d, Y H:i', strtotime((string)($h['created_at'] ?? 'now')))) ?></div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
     </div>
 </div>
 

@@ -44,12 +44,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'send'
         redirect(url('ai-agent'));
     }
     $lastRun = AIAgent::run($userId, (string)($_POST['message'] ?? ''));
+    // Mutating proposals wait for the 1-click confirmation below.
+    $_SESSION['agent_pending_actions'] = array_values((array)($lastRun['pending_actions'] ?? []));
     if (($lastRun['success'] ?? false) === true) {
         set_flash('success', 'Agent run completed (' . (int)$lastRun['tool_runs'] . ' tool call' . ((int)$lastRun['tool_runs'] === 1 ? '' : 's') . ').');
     } else {
         set_flash('error', (string)($lastRun['error'] ?? 'The agent run failed.'));
     }
     redirect(url('ai-agent') . '#run-' . ($lastRun['run_id'] ?? ''));
+}
+
+// ── 1-click confirmation of a proposed mutating action ───────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'confirm_pending') {
+    if (!csrf_verify()) {
+        set_flash('error', 'Your session expired — the action was NOT executed. Review the proposal and confirm again.');
+        redirect(url('ai-agent'));
+    }
+    $pending = (array)($_SESSION['agent_pending_actions'] ?? []);
+    $idx = max(0, (int)($_POST['pending_index'] ?? 0));
+    $proposal = $pending[$idx] ?? null;
+    unset($pending[$idx]);
+    $_SESSION['agent_pending_actions'] = array_values($pending);
+    if (!is_array($proposal) || trim((string)($proposal['tool'] ?? '')) === '') {
+        set_flash('error', 'No pending agent action to confirm (it may have expired). Ask the agent again.');
+        redirect(url('ai-agent'));
+    }
+    $result = AgentTools::execute($userId, (string)$proposal['tool'], (array)($proposal['input'] ?? []), 'confirmed-' . bin2hex(random_bytes(4)));
+    if (($result['success'] ?? false) === true) {
+        set_flash('success', 'Confirmed and executed: ' . $proposal['tool'] . ' — ' . (string)($result['data']['note'] ?? 'done (queued where applicable).'));
+    } else {
+        set_flash('error', 'Confirmed action refused: ' . (string)($result['error'] ?? 'execution failed'));
+    }
+    redirect(url('ai-agent'));
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'discard_pending') {
+    if (csrf_verify()) {
+        $_SESSION['agent_pending_actions'] = [];
+        set_flash('success', 'Pending agent action discarded — nothing was executed.');
+    }
+    redirect(url('ai-agent'));
 }
 
 $policy = AgentTools::policyFor($userId);
@@ -170,6 +203,31 @@ require_once __DIR__ . '/includes/app_header.php';
                 <?php endforeach; ?>
             <?php endif; ?>
         </div>
+
+        <?php $pendingActions = (array)($_SESSION['agent_pending_actions'] ?? []); ?>
+        <?php foreach ($pendingActions as $pIdx => $proposal): ?>
+        <div class="card-dark" style="margin-top:14px;border:1px solid var(--accent)">
+            <div style="font-weight:700;color:var(--fg)"><i class="ph ph-hand-pointing"></i> Confirm agent action</div>
+            <div style="font-size:13px;color:var(--fg2);margin:8px 0">
+                The agent proposed: <strong style="color:var(--fg)"><?= e((string)($proposal['tool'] ?? '')) ?></strong>
+                with <?= e(json_encode($proposal['input'] ?? [])) ?>.
+                Nothing has been executed yet. Confirming runs it through the same executor policy checks and logs it to your audit trail.
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+                <form method="POST" action="<?= url('ai-agent') ?>">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="confirm_pending">
+                    <input type="hidden" name="pending_index" value="<?= (int)$pIdx ?>">
+                    <button type="submit" class="btn-accent btn-sm"><i class="ph ph-check"></i> Confirm &amp; execute</button>
+                </form>
+                <form method="POST" action="<?= url('ai-agent') ?>">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="discard_pending">
+                    <button type="submit" class="btn-outline-dark btn-sm">Discard all pending</button>
+                </form>
+            </div>
+        </div>
+        <?php endforeach; ?>
 
         <form method="POST" action="<?= url('ai-agent') ?>" class="card-dark" style="margin-top:14px">
             <?= csrf_field() ?>

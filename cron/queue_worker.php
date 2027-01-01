@@ -39,6 +39,37 @@ require_once __DIR__ . '/../modules/AsyncQueue.php';
  */
 require_once __DIR__ . '/../modules/post_reminders.php';
 
+// AI Autopilot piggyback (spec §B/§5): SCALE/HOLD/REWORK/KILL evaluation
+// runs inside this worker on a ~20-minute throttle (site_settings stamp),
+// creating jobs only — gateway mutations still happen via AsyncQueue.
+require_once __DIR__ . '/../modules/ai_autopilot.php';
+
+function maybeRunAutopilot(callable $log): void
+{
+    try {
+        $stamp = db()->fetchOne("SELECT setting_value FROM site_settings WHERE setting_key = 'ai_autopilot_last_run'");
+        $last = (int)($stamp['setting_value'] ?? 0);
+        if ($last > 0 && (time() - $last) < 1200) {
+            return;
+        }
+        db()->query(
+            "INSERT INTO site_settings (setting_key, setting_value) VALUES ('ai_autopilot_last_run', ?)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+            [(string)time()]
+        );
+        $actions = AiAutopilot::evaluateUser();
+        foreach ((array)$actions as $act) {
+            $log('[Autopilot] Campaign #' . (int)($act['campaign_id'] ?? 0) . ' [' . (string)($act['verdict'] ?? '') . '] ' . (string)($act['details'] ?? ''));
+        }
+        if ($actions !== []) {
+            $log('[Autopilot] Evaluated; ' . count($actions) . ' action(s) queued/logged.');
+        }
+    } catch (\Throwable $e) {
+        error_log('queue_worker autopilot pass failed: ' . $e->getMessage());
+        $log('[Autopilot] pass failed: ' . $e->getMessage());
+    }
+}
+
 $args = [];
 foreach (array_slice($argv, 1) as $arg) {
     $kv = explode('=', $arg, 2);
@@ -70,6 +101,7 @@ if (isset($args['once'])) {
     } catch (\Throwable $e) {
         $logger('Post reminders failed: ' . $e->getMessage());
     }
+    maybeRunAutopilot($logger);
     exit($stats['failed'] > 0 ? 1 : 0);
 }
 
@@ -110,5 +142,6 @@ while (true) {
     } catch (\Throwable $e) {
         error_log('Post reminders failed: ' . $e->getMessage());
     }
+    maybeRunAutopilot($logger);
     sleep(2); // Rest worker cycle
 }

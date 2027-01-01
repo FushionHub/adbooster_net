@@ -34,8 +34,12 @@ class AsyncQueue
         'organic_publish_post',   // organic scheduled/realtime post dispatch
         'organic_cancel_post',    // withdraw an already-dispatched scheduled post
         'zernio_launch_ad',      // paid campaign launch via Zernio
+        'organic_promote_ad',    // confirmed launch → organic cross-post (handler existed; type was missing so push() silently refused it)
         'zernio_toggle_status',  // paid campaign pause/resume via Zernio
         'zernio_set_budget',     // paid campaign budget change via Zernio
+        'zernio_delete_campaign', // paid campaign delete via Zernio (DELETE /v2/campaigns/{id})
+        'zernio_update_campaign', // live campaign name/bidding/targeting patch via Zernio
+        'zernio_wa_template',     // WhatsApp message template creation via Zernio channel API
         'zernio_send_conversion', // server-side conversion-event delivery via Zernio
         'zernio_google_business_post', // Google Business publishing via Zernio V2
         'zernio_review_reply',   // Google Business review reply via Zernio V2
@@ -499,6 +503,7 @@ class AsyncQueue
         // queue row when the handler awaited a Zernio 202 job.
         if (class_exists('ThirdPartyGateway')) {
             ThirdPartyGateway::$lastAwaitedJobId = null;
+            ThirdPartyGateway::$lastRetryAfterSeconds = null;
         }
         self::handleInner($job, $log);
         if (class_exists('ThirdPartyGateway') && !empty(ThirdPartyGateway::$lastAwaitedJobId)) {
@@ -537,6 +542,15 @@ class AsyncQueue
                 return;
             case 'zernio_set_budget':
                 self::handleZernioSetBudget($payload, $log);
+                return;
+            case 'zernio_delete_campaign':
+                self::handleZernioDeleteCampaign($payload, $log);
+                return;
+            case 'zernio_update_campaign':
+                self::handleZernioUpdateCampaign($payload, $log);
+                return;
+            case 'zernio_wa_template':
+                self::handleZernioWaTemplate($payload, $log);
                 return;
             case 'zernio_send_conversion':
                 self::handleZernioSendConversion($payload, $log);
@@ -709,7 +723,8 @@ class AsyncQueue
             'facebook'  => ['facebook'],
             'instagram' => ['instagram'],
             'tiktok'    => ['tiktok'],
-            'snapchat'  => ['snapchat'],
+            // No snapchat organic mapping: the organic engine rejects it as
+            // a paid-only channel (SocialPostEngine::SUPPORTED_PLATFORMS).
             'pinterest' => ['pinterest'],
             'google'    => ['youtube'],
             'google_ads'=> ['youtube'],
@@ -948,9 +963,21 @@ class AsyncQueue
                 // sent as 'daily' would turn a ₦30,000 lifetime commitment into
                 // a $19.35 *daily* budget.
                 'budget_type'        => $budgetType,
+                'call_to_action'     => (string)($spec['call_to_action'] ?? 'LEARN_MORE'),
+                'bid_strategy'       => (string)($spec['bid_strategy'] ?? ''),
+                'bid_amount'         => (float)($spec['bid_amount'] ?? 0),
+                'roas_average_floor' => (float)($spec['roas_average_floor'] ?? 0),
+                'start_date'         => (string)($spec['start_date'] ?? ''),
+                'end_date'           => (string)($spec['end_date'] ?? ''),
+                'placements'         => is_array($spec['placements'] ?? null) ? $spec['placements'] : [],
                 'headline'           => (string)($campaign['headline'] ?? ''),
                 'primary_text'       => (string)($campaign['primary_text'] ?? ''),
-                'destination_url'    => (string)($campaign['destination_url'] ?? ''),
+                // UTM parameters are applied at dispatch only — the stored
+                // destination_url stays exactly what the advertiser typed.
+                'destination_url'    => AdDestination::applyUtm(
+                    (string)($campaign['destination_url'] ?? ''),
+                    is_array($spec['utm'] ?? null) ? $spec['utm'] : []
+                ),
                 'creative_media_url' => (string)($campaign['creative_media_url'] ?? ''),
                 'targeting'          => $spec,
             ]);
@@ -1162,8 +1189,192 @@ class AsyncQueue
             'status'     => $targetStatus,
             'updated_at' => date('Y-m-d H:i:s'),
         ], 'id = ?', [$campaignId]);
+        if (function_exists('audit_write')) {
+            $row = db()->fetchOne("SELECT user_id FROM ad_campaigns WHERE id = ?", [$campaignId]);
+            audit_write('user', (int)($row['user_id'] ?? $payload['user_id'] ?? 0) ?: null, (int)($row['user_id'] ?? 0) ?: null,
+                'campaign_status_' . $targetStatus, 'ad_campaign', $campaignId,
+                ['reason' => "Status set to {$targetStatus} on Zernio (gateway-confirmed)."]);
+        }
 
         $log("[Worker] Campaign #{$campaignId} {$targetStatus} confirmed by Zernio.");
+    }
+
+    /** Delete a mapped campaign via Zernio (DELETE /v2/campaigns/{id});
+     *  local status flips to 'deleted' only on gateway confirmation.
+     *  An unmapped campaign (never launched) has nothing external to
+     *  delete: any queued launch is cancelled and the row is retired
+     *  locally. No wallet refund — committed budget already spent or
+     *  committed is not silently returned by a delete. */
+    private static function handleZernioDeleteCampaign(array $payload, callable $log): void
+    {
+        $campaignId = (int)($payload['internal_campaign_id'] ?? 0);
+        if ($campaignId <= 0) {
+            throw new \RuntimeException('zernio_delete_campaign requires internal_campaign_id.');
+        }
+
+        $campaign = db()->fetchOne(
+            "SELECT id, user_id, status, zernio_campaign_id FROM ad_campaigns WHERE id = ?",
+            [$campaignId]
+        );
+        if (!$campaign) {
+            throw new \RuntimeException("Campaign #{$campaignId} no longer exists.");
+        }
+        if ((int)($payload['user_id'] ?? 0) <= 0
+            || (int)($payload['user_id'] ?? 0) !== (int)$campaign['user_id']) {
+            throw new \RuntimeException("Campaign #{$campaignId} does not belong to this queue job's user.");
+        }
+        if (($campaign['status'] ?? '') === 'deleted') {
+            $log("[Worker] Campaign #{$campaignId} already deleted — delete job resolved as no-op.");
+            return;
+        }
+
+        if (empty($campaign['zernio_campaign_id'])) {
+            self::cancelSubject('zernio_launch_ad', 'campaign:' . $campaignId);
+            db()->update('ad_campaigns', [
+                'status'     => 'deleted',
+                'updated_at' => date('Y-m-d H:i:s'),
+            ], 'id = ?', [$campaignId]);
+            $log("[Worker] Campaign #{$campaignId} was never launched — retired locally, queued launch cancelled.");
+            return;
+        }
+
+        $res = ThirdPartyGateway::deleteAdCampaign((string)$campaign['zernio_campaign_id']);
+
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: Zernio sandbox delete — local status left unchanged (source of truth preserved).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Zernio refused the delete; campaign left unchanged.');
+        }
+
+        db()->update('ad_campaigns', [
+            'status'     => 'deleted',
+            'updated_at' => date('Y-m-d H:i:s'),
+        ], 'id = ?', [$campaignId]);
+        if (function_exists('audit_write')) {
+            audit_write('user', (int)$campaign['user_id'] ?: null, (int)$campaign['user_id'] ?: null,
+                'campaign_deleted', 'ad_campaign', $campaignId,
+                ['reason' => 'Campaign deleted on Zernio (gateway-confirmed).']);
+        }
+
+        $log("[Worker] Campaign #{$campaignId} deleted on Zernio (confirmed).");
+    }
+
+    /** Patch a LIVE campaign's name/bidding/targeting on Zernio; the local
+     *  row is updated only on gateway confirmation. An unmapped campaign
+     *  has nothing external to patch — the local edit applies directly
+     *  (no external claim is made). Creative/copy edits are NOT part of
+     *  this job: the campaigns PATCH surface has no headline/body fields,
+     *  so copy changes stay local-only by design (see edit-campaign.php). */
+    private static function handleZernioUpdateCampaign(array $payload, callable $log): void
+    {
+        $campaignId = (int)($payload['internal_campaign_id'] ?? 0);
+        if ($campaignId <= 0) {
+            throw new \RuntimeException('zernio_update_campaign requires internal_campaign_id.');
+        }
+        $campaign = db()->fetchOne("SELECT * FROM ad_campaigns WHERE id = ?", [$campaignId]);
+        if (!$campaign) {
+            throw new \RuntimeException("Campaign #{$campaignId} no longer exists.");
+        }
+        if ((int)($payload['user_id'] ?? 0) <= 0
+            || (int)($payload['user_id'] ?? 0) !== (int)$campaign['user_id']) {
+            throw new \RuntimeException("Campaign #{$campaignId} does not belong to this queue job's user.");
+        }
+        if (($campaign['status'] ?? '') === 'deleted') {
+            throw new \RuntimeException("Campaign #{$campaignId} is deleted and cannot be updated.");
+        }
+
+        $fields = is_array($payload['fields'] ?? null) ? $payload['fields'] : [];
+        $targeting = is_array($payload['targeting'] ?? null) ? $payload['targeting'] : [];
+
+        $applyLocal = static function () use ($campaignId, $fields): void {
+            $spec = db()->fetchOne("SELECT targeting_spec FROM ad_campaigns WHERE id = ?", [$campaignId]);
+            $specArr = $spec ? (json_decode((string)($spec['targeting_spec'] ?? '{}'), true) ?: []) : [];
+            $update = ['updated_at' => date('Y-m-d H:i:s')];
+            if (trim((string)($fields['name'] ?? '')) !== '') {
+                $update['campaign_name'] = mb_substr(trim((string)$fields['name']), 0, 190);
+            }
+            if ((float)($fields['bid_amount'] ?? 0) > 0) {
+                $update['bid_amount'] = (float)$fields['bid_amount'];
+                $specArr['bid_amount'] = (float)$fields['bid_amount'];
+            }
+            $strategy = strtoupper(trim((string)($fields['bid_strategy'] ?? '')));
+            if (in_array($strategy, ThirdPartyGateway::BID_STRATEGIES, true)) {
+                $specArr['bid_strategy'] = $strategy;
+            }
+            if ((float)($fields['roas_average_floor'] ?? 0) > 0) {
+                $specArr['roas_average_floor'] = (float)$fields['roas_average_floor'];
+            }
+            $update['targeting_spec'] = json_encode($specArr);
+            db()->update('ad_campaigns', $update, 'id = ?', [$campaignId]);
+        };
+
+        if (empty($campaign['zernio_campaign_id'])) {
+            $applyLocal();
+            $log("[Worker] Campaign #{$campaignId} is not mapped on Zernio yet — edit applied locally only.");
+            return;
+        }
+
+        if ($fields !== []) {
+            $res = ThirdPartyGateway::updateCampaign((string)$campaign['zernio_campaign_id'], $fields);
+            if (!empty($res['data']['simulated'])) {
+                throw new \RuntimeException('SIMULATED: Zernio sandbox campaign patch — local edit left unapplied (source of truth preserved).');
+            }
+            if (empty($res['success'])) {
+                throw new \RuntimeException('Zernio refused the campaign patch; local edit left unapplied.');
+            }
+        }
+        if ($targeting !== []) {
+            $tres = ThirdPartyGateway::patchCampaignTargeting((string)$campaign['zernio_campaign_id'], $targeting);
+            if (!empty($tres['data']['simulated'])) {
+                throw new \RuntimeException('SIMULATED: Zernio sandbox targeting patch — local edit left unapplied (source of truth preserved).');
+            }
+            if (empty($tres['success'])) {
+                // A 420/400 here (nothing structured to send) must not hold
+                // the whole edit hostage when the main patch already landed.
+                if ((int)($tres['status_code'] ?? 0) === 400) {
+                    $log("[Worker] Campaign #{$campaignId} targeting patch skipped (no structured fields): " . (string)($tres['error'] ?? ''));
+                } else {
+                    throw new \RuntimeException('Zernio refused the targeting patch; local edit left unapplied.');
+                }
+            }
+        }
+
+        $applyLocal();
+        if (function_exists('audit_write')) {
+            audit_write('user', (int)$campaign['user_id'] ?: null, (int)$campaign['user_id'] ?: null,
+                'campaign_updated', 'ad_campaign', $campaignId,
+                ['reason' => 'Name/bidding/targeting patched on Zernio (gateway-confirmed).', 'fields' => array_keys($fields), 'targeting' => array_keys($targeting)]);
+        }
+        $log("[Worker] Campaign #{$campaignId} patched on Zernio (confirmed) and synced locally.");
+    }
+
+    /** Create a WhatsApp template on the owner's channel (worker-only). */
+    private static function handleZernioWaTemplate(array $payload, callable $log): void
+    {
+        $accountId = trim((string)($payload['account_id'] ?? ''));
+        $spec = is_array($payload['spec'] ?? null) ? $payload['spec'] : [];
+        if ($accountId === '') {
+            throw new \RuntimeException('zernio_wa_template requires a WhatsApp channel account id.');
+        }
+        $ownerId = (int)($payload['user_id'] ?? 0);
+        $owned = $ownerId > 0 ? db()->fetchOne(
+            "SELECT id FROM connected_accounts
+              WHERE user_id = ? AND gateway_provider = 'zernio' AND status = 'connected'
+                AND external_account_id = ? LIMIT 1",
+            [$ownerId, $accountId]
+        ) : null;
+        if (!$owned) {
+            throw new \RuntimeException('WhatsApp channel account does not belong to this queue job\'s user.');
+        }
+        $res = ThirdPartyGateway::createWhatsAppTemplate($accountId, $spec);
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: Zernio sandbox WhatsApp template create — nothing was created on WhatsApp.');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Zernio refused the WhatsApp template creation: ' . mb_substr((string)($res['error'] ?? 'unknown error'), 0, 300));
+        }
+        $log('[Worker] WhatsApp template "' . (string)($spec['name'] ?? '') . '" created on channel ' . $accountId . '.');
     }
 
     /** Apply a new budget to a LIVE Zernio campaign (worker-only).
@@ -2275,7 +2486,14 @@ class AsyncQueue
         // Exponential backoff: 30s, 60s, 120s, 240s, ... capped at 1h.
         // retry_after mirrors scheduled_at (§6) so the next-attempt instant
         // is queryable without parsing the scheduling column semantics.
+        // A provider Retry-After (429) captured during this attempt always
+        // wins over the guess — retrying earlier than the provider allows
+        // just earns another 429.
         $delay = min(self::BACKOFF_MAX_SECONDS, self::BACKOFF_BASE_SECONDS * (2 ** $attempts));
+        $providerDelay = ThirdPartyGateway::$lastRetryAfterSeconds ?? null;
+        if ($providerDelay !== null && $providerDelay > 0) {
+            $delay = min(86400, max($delay, $providerDelay));
+        }
         $retryAt = date('Y-m-d H:i:s', time() + $delay);
         db()->update('async_job_queue', [
             'status'       => 'pending',
