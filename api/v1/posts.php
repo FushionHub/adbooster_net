@@ -158,6 +158,9 @@ function handleCreatePost(int $userId): void
             $mediaType,
             date('Y-m-d H:i:s', $scheduledTimestamp)
         );
+    } catch (\InvalidArgumentException $e) {
+        // Validation incl. policy-preflight refusals: client error, not 500.
+        jsonResponse(400, ['success' => false, 'error' => $e->getMessage()]);
     } catch (\Throwable $e) {
         jsonResponse(500, ['success' => false, 'error' => $e->getMessage()]);
     }

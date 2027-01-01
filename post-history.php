@@ -375,6 +375,7 @@ require_once __DIR__ . '/includes/app_header.php';
                 <a href="<?= url('edit-post') ?>?id=<?= (int)$p['id'] ?>" class="btn btn-sm btn-outline-light"><i class="ph ph-note-pencil"></i> Edit &amp; reschedule</a>
             <?php elseif ($st === 'published'): ?>
                 <a href="<?= url('post-creator') ?>?duplicate=<?= (int)$p['id'] ?>" class="btn btn-sm btn-outline-light"><i class="ph ph-copy"></i> Duplicate</a>
+                <a href="<?= url('create-ad') ?>?post_id=<?= (int)$p['id'] ?>" class="btn btn-sm btn-outline-light"><i class="ph ph-rocket"></i> Turn into ad</a>
                 <?php if (trim((string)($p['gateway_post_id'] ?? '')) !== '' && !empty($adAccounts)): ?>
                 <form method="POST" action="<?= url('post-history') ?>" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;width:100%">
                     <?= csrf_field() ?>

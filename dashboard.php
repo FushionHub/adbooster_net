@@ -272,6 +272,19 @@ $adAccounts = db()->fetchAll(
 $connectedOrganicPlatforms = array_column($organicAccounts, 'platform_name');
 $connectedAdPlatforms = array_column($adAccounts, 'platform_name');
 
+// Account health: rows sync'd to expired/error by webhook state changes
+// (disconnected = expired, restricted = error) — surfaced distinctly
+// from never-connected, each with its real reconnect journey.
+$unhealthyAccounts = [];
+try {
+    $unhealthyAccounts = db()->fetchAll(
+        "SELECT * FROM connected_accounts WHERE user_id = ? AND gateway_provider = 'zernio' AND status IN ('expired', 'error') ORDER BY account_type, platform_name",
+        [$userId]
+    );
+} catch (\Throwable $e) {
+    $unhealthyAccounts = [];
+}
+
 // Backward compatibility array
 $connectedPlatforms = array_merge($connectedOrganicPlatforms, $connectedAdPlatforms);
 
@@ -456,7 +469,10 @@ $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
             <div style="font-size:12.5px;color:var(--fg3)">One of your recent posts is outperforming 90% of your others. Boost it as a paid ad with Autopilot guardrails.</div>
         </div>
     </div>
-    <a href="<?= url('post-history') ?>" class="btn-accent btn-sm">Boost Winning Post</a>
+    <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <a href="<?= url('post-history') ?>" class="btn-accent btn-sm">Boost Winning Post</a>
+        <a href="<?= url('create-ad') ?>?post_id=<?= (int)($winnerSuggestion['post_id'] ?? 0) ?>" class="btn-outline-dark btn-sm">Turn into Ad</a>
+    </span>
 </div>
 <?php endif; ?>
 
@@ -524,6 +540,30 @@ if (time() > $promptDismissed) {
         <div class="kpi-delta"><span class="kpi-link"><?= count($organicAccounts) ?> organic · <?= count($adAccounts) ?> ads →</span></div>
     </a>
 </div>
+
+<?php if ($unhealthyAccounts !== []): ?>
+<div class="card-dark" style="padding:18px 22px;margin-bottom:20px;border:1px solid rgba(245,158,11,.35)">
+    <div style="font-size:12px;color:var(--fg3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px">Account health — reconnect needed</div>
+    <?php foreach ($unhealthyAccounts as $ua):
+        $isAd = (string)($ua['account_type'] ?? '') === 'ad_account';
+        $reason = (string)$ua['status'] === 'error'
+            ? 'restricted by the platform'
+            : 'disconnected or expired';
+        $reconnectHref = $isAd
+            ? url('dashboard') . '?action=connect_zernio&platform=' . urlencode((string)($ua['platform_name'] ?? 'meta'))
+            : url('social-connect');
+    ?>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;border-bottom:1px solid var(--border);padding:10px 0">
+        <div>
+            <strong style="font-size:13.5px"><?= e((string)($ua['display_name'] ?: $ua['platform_name'])) ?></strong>
+            <span class="badge-status" style="color:#fcd34d"><?= e($isAd ? 'Ad account' : 'Organic') ?> · <?= e((string)$ua['status']) ?></span>
+            <span style="font-size:12.5px;color:var(--fg3)"> — <?= e($reason) ?>. Campaigns/posts on this account will fail until it is reconnected.</span>
+        </div>
+        <a href="<?= e($reconnectHref) ?>" class="btn-outline-dark btn-sm">Reconnect</a>
+    </div>
+    <?php endforeach; ?>
+</div>
+<?php endif; ?>
 
 <!-- Lead economics: the published rate sheet, applied to this wallet -->
 <div class="card-dark" style="margin-bottom:24px;padding:20px 22px">
