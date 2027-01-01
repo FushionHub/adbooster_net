@@ -94,24 +94,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$account) {
                 $errors[] = 'No connected account is available to submit the edit through. Reconnect the platform first.';
             } else {
-                $res = ThirdPartyGateway::editPublishedOrganicPost(
-                    $gid,
-                    $pubPlatform,
-                    (string)$account['external_account_id'],
-                    $newContent
-                );
-                if (!empty($res['data']['simulated'])) {
-                    set_flash('warning', 'The edit was held by the gateway sandbox (placeholder API key) — nothing was changed on the platform.');
-                } elseif (!empty($res['success'])) {
-                    set_flash('success', 'Edit submitted — the platform applies it asynchronously and may re-review the post.');
+                // Async boundary: queue the edit; the worker applies it and
+                // only a confirmed gateway answer updates the local caption.
+                require_once __DIR__ . '/modules/AsyncQueue.php';
+                $jobId = AsyncQueue::push($userId, 'organic_edit_post', [
+                    'post_id'    => (int)$post['id'],
+                    'account_id' => (string)$account['external_account_id'],
+                    'content'    => $newContent,
+                ], null, 'post-edit:' . (int)$post['id']);
+                if ($jobId > 0) {
+                    set_flash('success', 'Edit queued (job #' . $jobId . ') — the worker submits it to the platform, which may re-review the post; the local caption updates only on confirmation.');
                     redirect(url('post-history'));
-                } else {
-                    $errors[] = 'The platform refused the edit: ' . mb_substr(
-                        (string)($res['error'] ?? ($res['data']['error'] ?? 'unknown gateway error')),
-                        0,
-                        300
-                    );
                 }
+                $errors[] = 'The edit could NOT be queued — nothing was changed.';
             }
         }
     } else {
