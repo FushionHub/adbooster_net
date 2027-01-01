@@ -1,0 +1,274 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Adsbooster.net REST API v1",
+    "version": "1.0.0",
+    "description": "Server-rendered JSON API. All data endpoints require a master API key (X-API-Key or Authorization: Bearer). Rate limit: 60 requests/minute/key (30/min/IP for the public analytics feed), with X-RateLimit-* headers and 429 + Retry-After. Campaign/post creation is asynchronous: handlers persist a local row, enqueue a worker job, and return 202 with a job_id; the Zernio gateway outcome arrives via the worker and your outbound webhooks. POST /campaigns.php and POST /posts.php honour Idempotency-Key: a retry with the same key replays the first response instead of creating a duplicate.",
+    "contact": { "name": "Adsbooster.net" },
+    "license": { "name": "MIT" }
+  },
+  "servers": [{ "url": "https://adsbooster.net/api/v1" }, { "url": "http://localhost/adsbooster/api/v1" }],
+  "tags": [
+    { "name": "Campaigns" }, { "name": "Posts" }, { "name": "Credits" },
+    { "name": "Directory" }, { "name": "Reviews" }, { "name": "Tracking" },
+    { "name": "Webhooks" }, { "name": "Public" }
+  ],
+  "security": [{ "apiKey": [] }, { "bearer": [] }],
+  "components": {
+    "securitySchemes": {
+      "apiKey": { "type": "apiKey", "in": "header", "name": "X-API-Key", "description": "Master API key (adsb_…). Query-string ?api_key= is accepted over HTTPS only (deprecated)." },
+      "bearer": { "type": "http", "scheme": "bearer", "description": "Same master key as Authorization: Bearer <key>." }
+    },
+    "parameters": {
+      "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 191 }, "description": "POST /campaigns.php and POST /posts.php only. Same key + same API key replays the first response; an in-flight duplicate gets 409 IdempotencyInProgress." },
+      "Page": { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+      "Limit100": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } },
+      "Limit50": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 } },
+      "IdQuery": { "name": "id", "in": "query", "required": true, "schema": { "type": "integer" } }
+    },
+    "responses": {
+      "RateLimited": {
+        "description": "Rate limit exceeded (60/min/key; 30/min/IP on public-analytics).",
+        "headers": {
+          "X-RateLimit-Limit": { "schema": { "type": "integer" } },
+          "X-RateLimit-Remaining": { "schema": { "type": "integer" } },
+          "X-RateLimit-Reset": { "schema": { "type": "integer" }, "description": "Epoch seconds when the window resets." },
+          "Retry-After": { "schema": { "type": "integer" }, "description": "Seconds to wait before retrying." }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Unauthorized": { "description": "Missing/invalid/suspended API key.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "ValidationFailed": { "description": "Invalid/missing fields, or policy-preflight refusal (posts).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["success", "error"],
+        "properties": {
+          "success": { "type": "boolean", "const": false },
+          "error": { "type": "string", "description": "Machine slug (e.g. Unauthorized, RateLimitExceeded, ValidationFailed) or a human-readable sentence on legacy endpoints." },
+          "message": { "type": "string" },
+          "code": { "type": "string", "description": "Present on some endpoints (e.g. ugc_retired)." },
+          "retry_after": { "type": "integer", "description": "429 only: seconds to wait." },
+          "limit": { "type": "integer", "description": "429 only: the per-minute limit." }
+        }
+      },
+      "Campaign": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" }, "campaign_name": { "type": "string" },
+          "campaign_type": { "type": "string", "description": "One network per campaign (meta, tiktok, google, linkedin, pinterest, x, reddit, openai, snapchat, microsoft_ads, amazon, apple, trade_desk, whatsapp)." },
+          "objective": { "type": "string" }, "budget_type": { "type": "string", "enum": ["daily", "lifetime"] },
+          "budget_amount": { "type": "number", "description": "Naira (₦). The wallet debit is the committed cost (daily × days, or lifetime)." },
+          "status": { "type": "string", "description": "pending (queued) → active/paused locally only on gateway confirmation; failed is terminal." },
+          "autopilot_enabled": { "type": "integer", "enum": [0, 1] },
+          "execution_mode": { "type": "string", "enum": ["autopilot", "copilot"], "description": "copilot = approve-first proposals only." },
+          "zernio_campaign_id": { "type": ["string", "null"], "description": "Set by the worker only from a confirmed gateway answer; null while queued/simulated." },
+          "zernio_ad_account_id": { "type": ["string", "null"] },
+          "created_at": { "type": "string" }, "updated_at": { "type": "string" }
+        }
+      },
+      "Post": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" }, "platform": { "type": "string" },
+          "post_type": { "type": "string" }, "caption": { "type": "string" },
+          "media_url": { "type": ["string", "null"] }, "media_type": { "type": "string" },
+          "scheduled_time": { "type": "string" },
+          "status": { "type": "string", "description": "scheduled → published/failed, written only from confirmed gateway answers." },
+          "gateway_post_id": { "type": ["string", "null"], "description": "Null at queue time; set by the worker on confirmation." }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/campaigns.php": {
+      "get": {
+        "tags": ["Campaigns"], "summary": "List campaigns (offset pagination) or fetch one with ?id=",
+        "parameters": [{ "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/Limit100" }, { "name": "status", "in": "query", "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "List: {success, campaigns[], pagination{page,limit,total,total_pages}}; single: {success, campaign}.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "post": {
+        "tags": ["Campaigns"], "summary": "Create a campaign (queued; 202)",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object",
+          "required": ["campaign_name", "campaign_type", "budget_amount"],
+          "properties": {
+            "campaign_name": { "type": "string" },
+            "campaign_type": { "type": "string", "description": "Exactly one network per campaign." },
+            "objective": { "type": "string", "default": "traffic" },
+            "budget_type": { "type": "string", "enum": ["daily", "lifetime"] },
+            "budget_amount": { "type": "number", "description": "Naira (₦), subject to the network minimum enforced server-side." },
+            "headline": { "type": "string" }, "primary_text": { "type": "string" },
+            "destination_url": { "type": "string" }, "creative_media_url": { "type": "string" },
+            "autopilot_enabled": { "type": "integer", "enum": [0, 1], "default": 1 },
+            "execution_mode": { "type": "string", "enum": ["autopilot", "copilot"], "default": "autopilot" }
+          }
+        } } } },
+        "responses": {
+          "202": { "description": "Queued: {success, campaign_id, status:\"pending\", job_id}. Local status flips only on gateway confirmation; a permanent network rejection refunds the committed fee automatically.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "$ref": "#/components/responses/ValidationFailed" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "402": { "description": "Insufficient ad credits.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Idempotency-Key already in flight.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "put": {
+        "tags": ["Campaigns"], "summary": "Update a campaign (?id=); status paused/active queues a worker toggle",
+        "parameters": [{ "$ref": "#/components/parameters/IdQuery" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "description": "Allowed: campaign_name, objective, headline, primary_text, destination_url, creative_media_url, autopilot_enabled, execution_mode (copilot|autopilot), budget_type, budget_amount (₦, wallet-checked), status (paused|active)." } } } },
+        "responses": {
+          "200": { "description": "Updated locally (status changes apply on gateway confirmation).", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "$ref": "#/components/responses/ValidationFailed" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "description": "Campaign not found.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/posts.php": {
+      "get": {
+        "tags": ["Posts"], "summary": "List posts (offset pagination) or fetch one with ?id=",
+        "parameters": [{ "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/Limit100" }, { "name": "status", "in": "query", "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "List: {success, posts[], pagination}; single: {success, post}.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "post": {
+        "tags": ["Posts"], "summary": "Create/publish/schedule an organic post (queued)",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["platform", "caption"],
+          "properties": {
+            "platform": { "type": "string", "description": "Organic only: meta, facebook, instagram, tiktok, twitter, linkedin, pinterest, youtube. Paid channels are rejected with 400." },
+            "caption": { "type": "string", "description": "Text-policy preflight applies; non-compliant copy is refused before queueing." },
+            "media_url": { "type": "string" }, "media_type": { "type": "string", "default": "image" },
+            "scheduled_time": { "type": "string", "description": "Omit/past = publish now (queued); future = scheduled. YYYY-MM-DD HH:MM:SS or ISO 8601 (Africa/Lagos)." },
+            "publish_now": { "type": "boolean" }
+          }
+        } } } },
+        "responses": {
+          "201": { "description": "Scheduled: {success, post_id, gateway_post_id: null, scheduled_time, platform}. Published-now returns the queued post similarly; gateway_post_id is set by the worker only on confirmation.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "$ref": "#/components/responses/ValidationFailed" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "409": { "description": "Idempotency-Key already in flight.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "delete": {
+        "tags": ["Posts"], "summary": "Cancel a scheduled post (?id=)",
+        "parameters": [{ "$ref": "#/components/parameters/IdQuery" }],
+        "responses": {
+          "200": { "description": "Cancelled.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "description": "Post not found.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/credits.php": {
+      "get": {
+        "tags": ["Credits"], "summary": "Wallet balances (NGN ad credits, AI credits) + last 10 transactions",
+        "responses": {
+          "200": { "description": "{success, user:{id,name,email,plan_id,plan_expiry}, balances:{ad_credits_ngn, ad_credits_usd, ai_credits}, auto_refill, recent_transactions[]}. ad_credits is NGN-denominated (1 credit = ₦1 committed budget).", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "405": { "description": "Method not allowed (GET only).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/directory.php": {
+      "get": {
+        "tags": ["Directory"], "summary": "List verified directory listings (limit ≤ 50)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit50" }, { "name": "category", "in": "query", "schema": { "type": "string" } }, { "name": "q", "in": "query", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "{success, count, listings[]}.", "content": { "application/json": { "schema": { "type": "object" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "429": { "$ref": "#/components/responses/RateLimited" } }
+      },
+      "post": {
+        "tags": ["Directory"], "summary": "Create a directory listing",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "description": "Listing fields as accepted by directory.php (name/category/contact fields per implementation)." } } } },
+        "responses": { "201": { "description": "Created.", "content": { "application/json": { "schema": { "type": "object" } } } }, "400": { "$ref": "#/components/responses/ValidationFailed" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "429": { "$ref": "#/components/responses/RateLimited" } }
+      }
+    },
+    "/reviews.php": {
+      "get": {
+        "tags": ["Reviews"], "summary": "List approved platform reviews (limit ≤ 50)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit50" }],
+        "responses": { "200": { "description": "{success, count, reviews[]}.", "content": { "application/json": { "schema": { "type": "object" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "429": { "$ref": "#/components/responses/RateLimited" } }
+      },
+      "post": {
+        "tags": ["Reviews"], "summary": "Submit/upsert your review (eligibility rules enforced server-side)",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["rating", "title"], "properties": { "rating": { "type": "integer", "minimum": 1, "maximum": 5 }, "title": { "type": "string" }, "review_text": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "Saved (pending moderation where applicable).", "content": { "application/json": { "schema": { "type": "object" } } } }, "400": { "$ref": "#/components/responses/ValidationFailed" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "429": { "$ref": "#/components/responses/RateLimited" } }
+      }
+    },
+    "/public-analytics.php": {
+      "get": {
+        "tags": ["Public"], "summary": "Public aggregate analytics feed (no auth; 30 req/min/IP)",
+        "security": [],
+        "parameters": [{ "name": "view", "in": "query", "schema": { "type": "string", "enum": ["all", "campaigns", "users", "platforms", "success"] } }],
+        "responses": { "200": { "description": "{success, generated, homepage, analytics, _meta} — aggregate only, zero user-level data.", "content": { "application/json": { "schema": { "type": "object" } } } }, "429": { "description": "30/min/IP exceeded (Retry-After header).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } }
+      }
+    },
+    "/capi-bridge.php": {
+      "get": {
+        "tags": ["Tracking"], "summary": "Browser tracking snippet (?js=1)",
+        "security": [],
+        "parameters": [{ "name": "js", "in": "query", "schema": { "type": "integer", "const": 1 } }],
+        "responses": { "200": { "description": "JavaScript snippet (text/javascript).", "content": { "text/javascript": { "schema": { "type": "string" } } } } }
+      },
+      "post": {
+        "tags": ["Tracking"], "summary": "Ingest a server-side conversion event (pixel_token auth, deduped by event id)",
+        "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["pixel_token"], "properties": { "pixel_token": { "type": "string" }, "event_name": { "type": "string" }, "event_id": { "type": "string", "description": "Client-generated attribution/event id used for deduplication." }, "event_source_url": { "type": "string" }, "user_data": { "type": "object" }, "custom_data": { "type": "object" } } } } } },
+        "responses": { "200": { "description": "Queued for Zernio delivery (job_id returned); per-event outcome in Server Tracking.", "content": { "application/json": { "schema": { "type": "object" } } } }, "400": { "$ref": "#/components/responses/ValidationFailed" } }
+      }
+    },
+    "/webhooks.php": {
+      "get": {
+        "tags": ["Webhooks"], "summary": "List your outbound webhook endpoints, or ?ping=<registered https url> for a signed test ping",
+        "parameters": [{ "name": "ping", "in": "query", "schema": { "type": "string", "format": "uri", "description": "Must exactly match a registered target_url." } }],
+        "responses": { "200": { "description": "{success, endpoints[]} or ping result {success, http_code, latency_ms, signature, response}. Deliveries are HMAC-SHA256 signed: X-Adsbooster-Signature: sha256=<hex> over the raw body.", "content": { "application/json": { "schema": { "type": "object" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "429": { "$ref": "#/components/responses/RateLimited" } }
+      }
+    },
+    "/zernio-webhook.php": {
+      "post": {
+        "tags": ["Webhooks"], "summary": "Inbound Zernio webhook receiver (Standard Webhooks signature; stored + deduped by event id, processed async by the worker)",
+        "security": [],
+        "parameters": [
+          { "name": "webhook-id", "in": "header", "required": true, "schema": { "type": "string" } },
+          { "name": "webhook-timestamp", "in": "header", "required": true, "schema": { "type": "integer" } },
+          { "name": "webhook-signature", "in": "header", "required": true, "schema": { "type": "string", "description": "v1,<base64 HMAC-SHA256 of {id}.{timestamp}.{raw body} with whsec_ decoded key>" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "description": "Verbatim Zernio v2 event envelope, stored before processing; 200 within seconds." } } } },
+        "responses": { "200": { "description": "Accepted/stored (duplicates also 200, idempotent).", "content": { "application/json": { "schema": { "type": "object" } } } }, "400": { "description": "Bad signature/freshness (±300s).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } }
+      }
+    },
+    "/ugc.php": {
+      "get": {
+        "tags": ["Public"], "summary": "Retired AI UGC generation shim — always 410",
+        "security": [],
+        "responses": { "410": { "description": "{success:false, error:…, code:\"ugc_retired\"}. Image/video generation was retired in Dec 2026; media is attached by direct upload. Use POST /posts.php with media_url.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } }
+      },
+      "post": {
+        "tags": ["Public"], "summary": "Retired AI UGC generation shim — always 410",
+        "security": [],
+        "responses": { "410": { "description": "{success:false, error:…, code:\"ugc_retired\"}.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } }
+      }
+    },
+    "/index.php": {
+      "get": {
+        "tags": ["Public"], "summary": "API discovery document (no auth)",
+        "security": [],
+        "responses": { "200": { "description": "Endpoint index.", "content": { "application/json": { "schema": { "type": "object" } } } } }
+      }
+    }
+  }
+}

@@ -251,8 +251,9 @@ if (basename($_SERVER['SCRIPT_NAME'] ?? '') === 'webhooks.php'
     && ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'OPTIONS') {
 
     require_once __DIR__ . '/bootstrap.php';
-    $auth = authenticateApiKey();
-    $userId = (int)$auth['user']['id'];
+    // bootstrap.php already authenticated at include time ($auth in this
+    // scope) — authenticating again would double-count the rate limit.
+    $userId = (int)($auth['user']['id'] ?? 0);
 
     $pingUrl = isset($_GET['ping']) ? trim((string)$_GET['ping']) : '';
 

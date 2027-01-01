@@ -27,7 +27,7 @@ if ($origin !== '' && in_array($origin, $apiAllowedOrigins, true)) {
     // Unrecognised origin: no CORS headers means the browser blocks the read.
 }
 header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-header('Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type, X-Requested-With');
+header('Access-Control-Allow-Headers: Authorization, X-API-Key, Content-Type, X-Requested-With, Idempotency-Key');
 header('Access-Control-Max-Age: 600');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -44,9 +44,73 @@ const API_RATE_LIMIT_PER_MINUTE = 60;
 
 function jsonResponse(int $statusCode, array $data): void
 {
+    $body = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) ?: '';
+    // Idempotency: persist the first response so a retry with the same
+    // Idempotency-Key replays it byte-for-byte instead of re-executing.
+    $ctx = $GLOBALS['API_IDEMPOTENCY_CTX'] ?? null;
+    if (is_array($ctx) && !empty($ctx['row_id'])) {
+        try {
+            db()->update('api_idempotency_keys', [
+                'response_code' => $statusCode,
+                'response_body' => $body,
+            ], 'id = ?', [(int)$ctx['row_id']]);
+        } catch (\Throwable $e) {
+            error_log('[api] idempotency store failed: ' . $e->getMessage());
+        }
+        $GLOBALS['API_IDEMPOTENCY_CTX'] = null;
+    }
     http_response_code($statusCode);
-    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+    echo $body;
     exit;
+}
+
+/**
+ * Inbound Idempotency-Key handling (POST campaigns/posts only).
+ * Returns normally when the request may proceed (reservation row
+ * inserted, ctx set for jsonResponse to complete); replays the stored
+ * response for a completed key; 409s while the first attempt is in
+ * flight. Best-effort: table/reservation failures fail OPEN (the
+ * request proceeds) so an idempotency-store outage never blocks the API.
+ */
+function apiIdempotencyGate(int $userId, int $keyId): void
+{
+    $GLOBALS['API_IDEMPOTENCY_CTX'] = null;
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
+        return;
+    }
+    $script = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
+    if (!in_array($script, ['campaigns.php', 'posts.php'], true)) {
+        return;
+    }
+    $idemKey = trim((string)($_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? ''));
+    if ($idemKey === '') {
+        return;
+    }
+    $idemKey = mb_substr($idemKey, 0, 191);
+    try {
+        $existing = db()->fetchOne(
+            'SELECT id, response_code, response_body, created_at FROM api_idempotency_keys WHERE key_id = ? AND idem_key = ?',
+            [$keyId, $idemKey]
+        );
+        if (is_array($existing)) {
+            if (($existing['response_body'] ?? null) !== null) {
+                http_response_code((int)($existing['response_code'] ?? 200));
+                echo (string)$existing['response_body'];
+                exit;
+            }
+            if (strtotime((string)$existing['created_at']) >= time() - 120) {
+                jsonResponse(409, ['success' => false, 'error' => 'IdempotencyInProgress', 'message' => 'A request with this Idempotency-Key is still in flight. Retry shortly with the same key.']);
+            }
+            db()->delete('api_idempotency_keys', 'id = ?', [(int)$existing['id']]);
+        }
+        $rowId = db()->insert('api_idempotency_keys', [
+            'key_id' => $keyId, 'idem_key' => $idemKey, 'response_code' => null, 'response_body' => null,
+        ]);
+        $GLOBALS['API_IDEMPOTENCY_CTX'] = ['row_id' => (int)$rowId, 'key_id' => $keyId, 'key' => $idemKey];
+    } catch (\Throwable $e) {
+        error_log('[api] idempotency gate failed open: ' . $e->getMessage());
+        $GLOBALS['API_IDEMPOTENCY_CTX'] = null;
+    }
 }
 
 function getRequestBody(): array
@@ -210,6 +274,9 @@ function authenticateApiKey(): array
     try {
         db()->update('api_keys', ['last_used_at' => date('Y-m-d H:i:s')], 'id = ?', [$keyId]);
     } catch (\Throwable $e) {}
+
+    // Inbound idempotency (after auth + rate limit, before handler runs).
+    apiIdempotencyGate((int)$user['id'], (int)$keyId);
 
     // Master unified scopes: grant all feature capabilities
     $scopes = ['read', 'write', 'ads', 'ai', 'social', 'directory', 'wallet'];
