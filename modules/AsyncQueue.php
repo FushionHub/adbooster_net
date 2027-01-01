@@ -1865,6 +1865,35 @@ class AsyncQueue
             return;
         }
 
+        // Truncated payloads (spec: dataTruncated=true ⇒ data.object holds
+        // only id+type): refetch the full resource by id instead of
+        // applying partial state. Unavailable/simulated refetch ⇒ skip
+        // with an honest note (the event is stored for audit).
+        $truncated = ($data['dataTruncated'] ?? ($data['data']['dataTruncated'] ?? false)) === true;
+        if ($truncated) {
+            $objectId = trim((string)($object['id'] ?? ($data['data']['account']['id'] ?? '')));
+            $refetched = null;
+            if ($objectId !== '') {
+                $ref = str_starts_with($type, 'account.')
+                    ? ThirdPartyGateway::getZernioAccount($objectId)
+                    : (str_starts_with($type, 'post.') ? ThirdPartyGateway::getZernioPost($objectId) : null);
+                if (is_array($ref) && !empty($ref['success']) && empty($ref['data']['simulated']) && is_array($ref['data'] ?? null)) {
+                    $refetched = $ref['data'];
+                }
+            }
+            if ($refetched === null) {
+                db()->update('zernio_webhook_events', [
+                    'status'          => 'skipped',
+                    'processing_note' => mb_substr('truncated payload; full-object refetch unavailable — partial state not applied', 0, 255),
+                    'processed_at'    => date('Y-m-d H:i:s'),
+                ], 'event_id = ?', [$eventId]);
+                $log("[Worker] Webhook event {$eventId} ({$type}) skipped — truncated payload, refetch unavailable.");
+                return;
+            }
+            $object = array_merge($object, $refetched);
+            $log("[Worker] Webhook event {$eventId} ({$type}) was truncated — refetched full object {$objectId}.");
+        }
+
         try {
             switch (true) {
                 case $type === 'post.published' || $type === 'post.platform.published':

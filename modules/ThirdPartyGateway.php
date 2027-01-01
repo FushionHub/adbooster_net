@@ -720,6 +720,22 @@ class ThirdPartyGateway
             ];
         }
 
+        // Single account/post reads (truncated-webhook refetch) ----------
+        if (preg_match('~^accounts/[^/]+$~', $ep) && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['id' => basename($ep), 'type' => 'account', 'simulated' => true],
+            ];
+        }
+        if (preg_match('~^posts/[^/]+$~', $ep) && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['id' => basename($ep), 'status' => 'published', 'simulated' => true],
+            ];
+        }
+
         // Campaigns: read / status+budget patch / delete -----------------
         if (str_starts_with($ep, 'campaigns/') && $m === 'GET') {
             return [
@@ -4193,6 +4209,18 @@ class ThirdPartyGateway
             $query['limit'] = (int)$filters['limit'];
         }
         return self::makeV2Request('creator-campaigns', 'GET', [], ['query' => $query]);
+    }
+
+    /** One Zernio account by id (GET /v2/accounts/{id}) — truncated-webhook refetch. READ-ONLY. */
+    public static function getZernioAccount(string $accountId): array
+    {
+        return self::makeV2Request('accounts/' . rawurlencode(trim($accountId)), 'GET');
+    }
+
+    /** One Zernio post by id (GET /v2/posts/{postId}) — truncated-webhook refetch. READ-ONLY. */
+    public static function getZernioPost(string $postId): array
+    {
+        return self::makeV2Request('posts/' . rawurlencode(trim($postId)), 'GET');
     }
 
     /** One creator campaign by id. READ-ONLY. */
