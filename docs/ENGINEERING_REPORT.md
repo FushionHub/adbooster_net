@@ -131,3 +131,25 @@ one was already satisfied (oauth-callback boundary). Full register:
 **Final automated state (this session):** phpunit **368 tests / 1,221 assertions OK** · smoke_gateways **36/36** · smoke_simulated_guards **5/5** · smoke_http **20/20** · CI green on every PR (#20–#32).
 
 **Still open (honest):** live mutating-flow verification (needs connected accounts/live key — none present in this environment, verified by boolean probe; PRs #37 webhook SSRF, #38 creator moderation, #39 autopilot auto-post and #41 Zernio-v2 completion landed, final full suite on `main` **418 tests / 1,379 assertions OK**, smokes gateways 36/36 + simulated guards 5/5 + HTTP 21/21 re-verified 2027-01-01); creator portal hosted pages + treasury payouts (need live payout-card setup); page-by-page frontend overhaul (incremental — fake-data sweep re-run clean 2026-12-31, homepage testimonials are DB-approved reviews with honest empty states; legal claims mapped to code in `docs/LEGAL_REVIEW_CHECKLIST.md`, substance needs qualified counsel); `dbfile.sql` untracked from HEAD (`217231f`) but history purge + credential rotation remain owner-authorized (force-push prohibited, provider consoles required).
+
+---
+
+## 12. Session 4 — Repository-Aligned Master Prompt (2027-01-01, PRs #43–#52)
+
+Audit-first execution of the repo-aligned prompt (three parallel read-only audits; one claim did not reproduce on main and was skipped). Register: `docs/REMEDIATION_REPORT.md` Session 4.
+
+| PR | Unit |
+|----|------|
+| #43 | §5 discrepancies: canonical-dump doc truth, 50M/64M uploads + Africa/Lagos sample, V2 URLs (diagram + seed dumps), resume-parsing/Bundle.social ref removal, features.md TOC renumber, installsql-now deletion step |
+| #44 | Strict async-boundary closure: edit-post / admin webhook subscriptions / tracking-routing → worker jobs with re-verified ownership + SIMULATED holds |
+| #45 | Per-campaign Co-Pilot (approve-first) vs Auto-Pilot + 24h per-campaign scale cooldown (learning-phase protection) |
+| #46 | Text-only policy preflight at every producer (before queue/debit; API 400 on refusal), boost `/validations`, Organic-Winner → create-ad handoff |
+| #47 | Dashboard account-health card (reconnect journeys) + `dataTruncated` webhook refetch/skip |
+| #48 | Ad Accounts by Zernio (managed surface from the verified spec) + single-source capability matrix on pricing/developer-docs; fabricated 99.99% badge removed |
+| #49 | Canonical `api/v1/openapi.json` + docs generated from it, inbound `Idempotency-Key` (replay/409/fail-open), webhook double-auth fix, SDK `Retry-After` honoured + `.d.ts` sync, CI checks SDK copy + spec |
+| #50 | SEO/AEO: robots RFC 9309 single-group fix (AI bots were un-blocked), noindex surfaces, JSON-LD dedupe, h1 fixes, honest sitemap lastmod, llms.txt/llms-full truth + pricing answer blocks |
+| #52 | Session-4 register |
+
+**Final automated state on `main`:** PHPUnit **447 tests / 1,527 assertions OK** · smokes 36/36 + 5/5 + 21/21 · `php -l` all files clean · `node --check` (both SDK copies + UI js) pass · CI green on every PR #43–#52. Zero open PRs; tree synced with origin.
+
+**Still open (external only):** live Zernio mutating verification (needs live key + connected accounts); npm re-publish of `adsbooster-js-sdk` to ship the SDK fixes (served UMD already updated in-repo); owner-authorized `dbfile.sql` history purge + credential rotation; qualified legal review per `docs/LEGAL_REVIEW_CHECKLIST.md`.
