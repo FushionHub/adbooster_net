@@ -9,6 +9,7 @@ require_once __DIR__ . '/modules/ThirdPartyGateway.php';
 require_once __DIR__ . '/modules/rate_sheet.php';
 require_once __DIR__ . '/modules/ad_destination.php';
 require_once __DIR__ . '/modules/team.php';
+require_once __DIR__ . '/modules/policy_scanner.php';
 
 $userId   = current_user_id();
 $userData = current_user();
@@ -175,6 +176,35 @@ $old = [
     'media_thumb'     => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? ''))
 ];
 
+// Organic winner → paid ad handoff (?post_id=): prefill ONLY from the
+// signed-in user's own published post (explicit GET copy params still win).
+$prefillNetwork = 'meta';
+$handoffPostId = (int)($_GET['post_id'] ?? 0);
+if ($handoffPostId > 0) {
+    $srcPost = db()->fetchOne(
+        "SELECT id, platform, caption, media_url, media_type FROM scheduled_posts
+         WHERE id = ? AND user_id = ? AND status = 'published'",
+        [$handoffPostId, $userId]
+    );
+    if ($srcPost) {
+        if (!isset($_GET['primary_text']) && !isset($_GET['text'])) {
+            $old['primary_text'] = (string)($srcPost['caption'] ?? '');
+        }
+        if (!isset($_GET['media_url']) && !isset($_GET['image_url']) && !empty($srcPost['media_url'])) {
+            $old['media_url'] = (string)$srcPost['media_url'];
+            $old['media_thumb'] = (string)$srcPost['media_url'];
+            $old['media_type'] = in_array((string)($srcPost['media_type'] ?? ''), ['video'], true) ? 'video' : 'image';
+        }
+        $networkMap = [
+            'meta' => 'meta', 'facebook' => 'meta', 'instagram' => 'meta',
+            'tiktok' => 'tiktok', 'linkedin' => 'linkedin', 'pinterest' => 'pinterest',
+            'twitter' => 'x', 'x' => 'x', 'youtube' => 'google', 'google' => 'google',
+        ];
+        $prefillNetwork = $networkMap[strtolower((string)$srcPost['platform'])] ?? 'meta';
+        $old['platform'] = $prefillNetwork;
+    }
+}
+
 // Fetch user's saved audiences (creative media is attached by direct upload)
 $userAudiences = db()->fetchAll("SELECT * FROM audience_segments WHERE user_id = ? ORDER BY name ASC", [$userId]);
 
@@ -268,6 +298,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $old['campaign_days'] = (string)$campaignDays;
         if ($old['headline'] === '') $errors[] = 'Headline is required.';
         if ($old['primary_text'] === '') $errors[] = 'Primary text is required.';
+
+        // Pre-flight policy scan (text-only) BEFORE any wallet debit: a
+        // network refusal at launch is refunded, but catching violations
+        // here saves the round-trip and the failed-launch state entirely.
+        if ($errors === [] && ($old['headline'] !== '' || $old['primary_text'] !== '')) {
+            $scanPlatform = $reqPlatforms[0] ?? $old['platform'] ?? 'meta';
+            foreach ([$old['headline'] . ' ' . $old['primary_text']] as $scanText) {
+                $refusal = PolicyScanner::refusalMessage(PolicyScanner::scanTextOnly($scanText, (string)$scanPlatform));
+                if ($refusal !== null) {
+                    $errors[] = $refusal;
+                }
+            }
+        }
         // Destination rules (URL / phone / lead form) are validated together
         // with the selected network below — AdDestination::validate().
         if (strlen($old['wa_message_template_id']) > 255) {
@@ -621,7 +664,7 @@ require_once __DIR__ . '/includes/app_header.php';
                                 $connectLabel = $pId === 'whatsapp' ? 'Connect Meta account' : '(Connect)';
                             ?>
                             <label class="ad-net-chip" data-net="<?= e($pId) ?>" style="display:flex;align-items:center;gap:8px;padding:11px 14px;border-radius:12px;cursor:pointer;border:1px solid rgba(255,255,255,0.10);background:var(--bg, #0e0e10);transition:all 0.2s;user-select:none;">
-                                <input type="checkbox" name="platforms[]" value="<?= e($pId) ?>" <?= $pId === 'meta' ? 'checked' : '' ?> style="display:none;" onchange="toggleNetChip(this)">
+                                <input type="checkbox" name="platforms[]" value="<?= e($pId) ?>" <?= $pId === ($prefillNetwork ?? 'meta') ? 'checked' : '' ?> style="display:none;" onchange="toggleNetChip(this)">
                                 <i class="ph <?= $pInfo['icon'] ?>" style="font-size:19px;color:<?= $pInfo['color'] ?>;"></i>
                                 <span style="color:#fff;font-weight:600;font-size:12.5px;"><?= e($pInfo['label']) ?></span>
                                 <?php if ($isConnected): ?>
