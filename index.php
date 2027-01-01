@@ -53,7 +53,7 @@ $publicStats = PublicStats::homepage();
                     <h2 class="text-white h1 counter">
                         <?= e($publicStats['platforms']) ?>
                     </h2>
-                    <p class="text-white fw-normal tw-text-xl">Platforms &amp; Networks Live</p>
+                    <p class="text-white fw-normal tw-text-xl">Ad networks via Zernio</p>
                 </div>
                 <div class="d-flex align-items-center tw-gap-705 flex-sm-nowrap flex-wrap">
                     <a href="<?= url('reviews') ?>"
@@ -90,7 +90,7 @@ $publicStats = PublicStats::homepage();
                 </div>
                 <div class="flex-grow-1 tw-pt-6 align-self-end">
                     <p class="text-white-8 fw-normal tw-text-xl">
-                        Create, launch, and manage ad campaigns across Meta, Google, TikTok, LinkedIn, Pinterest, X, Reddit, OpenAI, Microsoft, Amazon, Apple, The Trade Desk and Snapchat — all from a single platform, with Click-to-WhatsApp messaging ads on top.
+                        Create, launch, and manage ad campaigns across Meta, Google, TikTok, LinkedIn, Pinterest, X, Reddit, OpenAI, Microsoft, Amazon, Apple, The Trade Desk and Snapchat — all from a single platform, with Click-to-WhatsApp messaging ads on top. Each network needs its ad-account permission; see the capability matrix on the pricing page.
                     </p>
                     <div class="tw-mt-11">
                         <a href="<?= url('create-ad') ?>"

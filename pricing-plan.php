@@ -420,6 +420,29 @@ function lead_pack_card(array $plan, string $cur, string $symbol): void
         </ul>
     </section>
     <?php endif; ?>
+
+    <!-- Capability matrix (single source: modules/capability_matrix.php) -->
+    <?php require_once __DIR__ . '/modules/capability_matrix.php'; ?>
+    <section class="rate-transparency" aria-labelledby="capabilityTitle" style="margin-top:28px">
+        <h2 id="capabilityTitle">What runs where — honest availability</h2>
+        <p class="rate-transparency-lede">Every network below is reachable through Zernio. "Permission-dependent" means your connected ad account must hold that network's ads permission — if the network permanently rejects a launch, the committed fee is refunded to your wallet automatically. Ad spend itself is paid to the network; Adsbooster charges no percentage of ad spend. Your ad-credits wallet is naira-denominated (1 credit = ₦1 of committed budget). Managed accounts by Zernio carry Zernio's advertised 0% fee on ad spend.</p>
+        <div style="overflow-x:auto">
+        <table class="table" style="font-size:13px">
+            <thead><tr><th>Network</th><th>Organic publishing</th><th>Ads (your account)</th><th>Managed by Zernio</th></tr></thead>
+            <tbody>
+            <?php foreach (CapabilityMatrix::networks() as $row): ?>
+                <tr>
+                    <td><?= e($row['network']) ?></td>
+                    <td><?= e(CapabilityMatrix::label((string)$row['organic'])) ?></td>
+                    <td><?= e(CapabilityMatrix::label((string)$row['own_ads'])) ?></td>
+                    <td><?= e(CapabilityMatrix::label((string)$row['managed_ads'])) ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+        </div>
+        <p style="font-size:12px;color:var(--fg3)">Managed Meta accounts are coming soon per Zernio — Meta ads run from your own connected account today. <a href="<?= url('managed-accounts') ?>">Apply for a managed account</a> · <a href="<?= url('social-connect') ?>">Connect your accounts</a></p>
+    </section>
 </div>
 
 <script>

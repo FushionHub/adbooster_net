@@ -720,6 +720,51 @@ class ThirdPartyGateway
             ];
         }
 
+        // Managed ad accounts by Zernio (reads + onboarding create) -------
+        if ($ep === 'ads/managed-ad-accounts' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => [
+                    'data'       => [],
+                    'pagination' => ['nextCursor' => null, 'hasMore' => false],
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if ($ep === 'ads/managed-capabilities' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['simulated' => true],
+            ];
+        }
+        if ($ep === 'ads/managed-budget' && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['state' => 'not_enrolled', 'simulated' => true],
+            ];
+        }
+        if ($ep === 'ads/managed-onboardings' && $m === 'POST') {
+            return [
+                'success'     => true,
+                'status_code' => 201,
+                'data'        => [
+                    'enrollment' => ['id' => 'zern_sim_enroll_' . $id, 'status' => 'pending'],
+                    'account'    => null,
+                    'simulated'  => true,
+                ],
+            ];
+        }
+        if (str_starts_with($ep, 'ads/managed-ad-accounts/') && $m === 'GET') {
+            return [
+                'success'     => true,
+                'status_code' => 200,
+                'data'        => ['id' => basename($ep), 'simulated' => true],
+            ];
+        }
+
         // Single account/post reads (truncated-webhook refetch) ----------
         if (preg_match('~^accounts/[^/]+$~', $ep) && $m === 'GET') {
             return [
@@ -4216,6 +4261,119 @@ class ThirdPartyGateway
             $query['limit'] = (int)$filters['limit'];
         }
         return self::makeV2Request('creator-campaigns', 'GET', [], ['query' => $query]);
+    }
+
+    // ------------------------------------------------------------------
+    // Managed ad accounts by Zernio (documented V2: /v2/ads/managed-*)
+    // Zernio opens the ad account on the network and pays it from the
+    // customer's Zernio balance (0% fee on ad spend per
+    // zernio.com/ad-accounts-by-zernio). Reads here; opening an account
+    // is a worker-only job (zernio_create_managed_onboarding).
+    // ------------------------------------------------------------------
+
+    /** List managed ad accounts. READ-ONLY. */
+    public static function listManagedAdAccounts(array $filters = []): array
+    {
+        $query = [];
+        foreach (['profile_id' => 'profileId', 'platform' => 'platform', 'cursor' => 'cursor'] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        return self::makeV2Request('ads/managed-ad-accounts', 'GET', [], ['query' => $query]);
+    }
+
+    /** One managed ad account. READ-ONLY. */
+    public static function getManagedAdAccount(string $managedAdAccountId): array
+    {
+        return self::makeV2Request('ads/managed-ad-accounts/' . rawurlencode(trim($managedAdAccountId)), 'GET');
+    }
+
+    /** Managed-ads capability limits (unavailable categories/countries etc.). READ-ONLY. */
+    public static function getManagedCapabilities(): array
+    {
+        return self::makeV2Request('ads/managed-capabilities', 'GET');
+    }
+
+    /** Managed budget/balance state (documented filters). READ-ONLY. */
+    public static function getManagedBudget(array $filters = []): array
+    {
+        $query = [];
+        foreach (['enrollment_id' => 'enrollmentId', 'account_id' => 'accountId', 'profile_id' => 'profileId', 'status' => 'status', 'cursor' => 'cursor'] as $key => $param) {
+            $value = trim((string)($filters[$key] ?? ''));
+            if ($value !== '') {
+                $query[$param] = $value;
+            }
+        }
+        if (!empty($filters['limit'])) {
+            $query['limit'] = (int)$filters['limit'];
+        }
+        return self::makeV2Request('ads/managed-budget', 'GET', [], ['query' => $query]);
+    }
+
+    /**
+     * Pure onboarding body builder (spec fields only). Required by the
+     * endpoint: legalName, website, profileId, platform, timeZone.
+     * Optional fields pass through only when non-empty.
+     *
+     * @throws \InvalidArgumentException on missing/invalid required fields
+     */
+    public static function buildManagedOnboardingBody(array $in, string $profileId): array
+    {
+        $legalName = trim((string)($in['legal_name'] ?? ''));
+        $website = trim((string)($in['website'] ?? ''));
+        $platform = trim((string)($in['platform'] ?? ''));
+        $timeZone = trim((string)($in['time_zone'] ?? 'Africa/Lagos')) ?: 'Africa/Lagos';
+        if (trim($profileId) === '' || $legalName === '' || $website === '') {
+            throw new \InvalidArgumentException('Managed onboarding needs profileId, legalName and website.');
+        }
+        if (!in_array($platform, ['metaads', 'googleads', 'microsoftads', 'linkedinads', 'pinterestads', 'snapchatads', 'tiktokads'], true)) {
+            throw new \InvalidArgumentException('Managed onboarding platform must be one of the documented ad-account platforms.');
+        }
+        $body = [
+            'profileId' => trim($profileId),
+            'legalName' => $legalName,
+            'website' => $website,
+            'platform' => $platform,
+            'timeZone' => $timeZone,
+        ];
+        $entityType = trim((string)($in['entity_type'] ?? ''));
+        if (in_array($entityType, ['business', 'individual'], true)) {
+            $body['entityType'] = $entityType;
+        }
+        foreach ([
+            'industry' => 'industry', 'country' => 'country', 'currency' => 'currency',
+            'contact_name' => 'contactName', 'contact_email' => 'contactEmail', 'contact_phone' => 'contactPhone',
+            'registered_address' => 'registeredAddress', 'name' => 'name', 'alert_email' => 'alertEmail',
+            'vat_id' => 'vatId', 'company_number' => 'companyNumber', 'brand_name' => 'brandName',
+        ] as $key => $param) {
+            $v = trim((string)($in[$key] ?? ''));
+            if ($v !== '') {
+                $body[$param] = $v;
+            }
+        }
+        if (isset($in['accept_fee'])) {
+            $body['acceptFee'] = (bool)$in['accept_fee'];
+        }
+        return $body;
+    }
+
+    /**
+     * Open a managed ad account onboarding (POST /v2/ads/managed-onboardings).
+     * MUTATING — worker-only. Idempotency-Key required by the endpoint.
+     *
+     * @param array<string,mixed> $body from buildManagedOnboardingBody()
+     */
+    public static function createManagedOnboarding(array $body): array
+    {
+        $key = 'managed-onboarding-' . substr(hash('sha256', json_encode($body)), 0, 48);
+        return self::makeV2Request('ads/managed-onboardings', 'POST', $body, [
+            'headers' => ['Idempotency-Key: ' . $key],
+        ]);
     }
 
     /** One Zernio account by id (GET /v2/accounts/{id}) — truncated-webhook refetch. READ-ONLY. */

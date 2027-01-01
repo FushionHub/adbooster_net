@@ -1537,6 +1537,9 @@ body.nav-open { overflow: hidden; touch-action: none; }
           <a href="<?= url('creator-campaigns') ?>" class="nav-item <?= $_appPage==='creator-campaigns'?'active':'' ?>">
             <i class="ph ph-hand-coins"></i> <span>Creators</span>
           </a>
+          <a href="<?= url('managed-accounts') ?>" class="nav-item <?= $_appPage==='managed-accounts'?'active':'' ?>">
+            <i class="ph ph-buildings"></i> <span>Managed ad accounts</span>
+          </a>
           <a href="<?= url('post-history') ?>" class="nav-item <?= $_appPage==='post-history'?'active':'' ?>">
             <i class="ph ph-clock-counter-clockwise"></i> <span>Post history</span>
           </a>
