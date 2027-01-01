@@ -1853,7 +1853,7 @@ DEALLOCATE PREPARE db_fix;
 -- ---------------------------------------------------------------------
 INSERT IGNORE INTO `third_party_gateways` (`provider_key`, `api_key`, `base_url`, `is_active`) VALUES
 ('bundle_social', 'YOUR_BUNDLE_SOCIAL_API_KEY', 'https://api.bundle.social',  1),
-('zernio',        'YOUR_ZERNIO_API_KEY',        'https://zernio.com/api/v1', 1);
+('zernio',        'YOUR_ZERNIO_API_KEY',        'https://api.zernio.com/v2', 1);
 
 -- =====================================================================
 -- RE-ENABLE FOREIGN KEY CHECKS & COMMIT

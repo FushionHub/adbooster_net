@@ -10,23 +10,24 @@ Screenshots are captured from the running platform. For installation, see
 2. [Connecting your accounts](#2-connecting-your-accounts)
 3. [Attaching your creative (upload & AI copywriting)](#3-attaching-your-creative-upload--ai-copywriting)
 4. [Ad-to-social cross-posting](#4-ad-to-social-cross-posting)
-5. [Post Creator & publishing](#5-post-creator--publishing)
-6. [Content Calendar & reminders](#6-content-calendar--reminders)
-7. [Comments & post results](#7-comments--post-results)
-8. [Ad Launcher (paid campaigns)](#8-ad-launcher-paid-campaigns)
-9. [Campaign Manager (pause / resume / scale)](#9-campaign-manager)
-10. [Competitor Ad Spy](#10-competitor-ad-spy)
-11. [Audience Builder](#11-audience-builder)
-12. [A/B Test Studio](#12-ab-test-studio)
-13. [Anti-burn Auto-Pilot](#13-anti-burn-auto-pilot)
-14. [Store Import (Shopify / WooCommerce)](#14-store-import)
-15. [Business Directory](#15-business-directory)
-16. [Talent Marketplace & P2P Chat](#16-talent-marketplace--p2p-chat)
-17. [Referral Programme](#17-referral-programme)
-18. [Plans, payments & billing](#18-plans-payments--billing)
-19. [Two-factor login & account safety](#19-two-factor-login--account-safety)
-20. [Developer API & webhooks](#20-developer-api--webhooks)
-21. [Admin control suite](#21-admin-control-suite)
+5. [What's new — changelog, voting & feedback](#5-whats-new--changelog-voting--feedback)
+6. [Post Creator & publishing](#6-post-creator--publishing)
+7. [Content Calendar & reminders](#7-content-calendar--reminders)
+8. [Comments & post results](#8-comments--post-results)
+9. [Ad Launcher (paid campaigns)](#9-ad-launcher-paid-campaigns)
+10. [Campaign Manager (pause / resume / scale)](#10-campaign-manager)
+11. [Competitor Ad Spy](#11-competitor-ad-spy)
+12. [Audience Builder](#12-audience-builder)
+13. [A/B Test Studio](#13-ab-test-studio)
+14. [Anti-burn Auto-Pilot](#14-anti-burn-auto-pilot)
+15. [Store Import (Shopify / WooCommerce)](#15-store-import)
+16. [Business Directory](#16-business-directory)
+17. [Talent Marketplace & P2P Chat](#17-talent-marketplace--p2p-chat)
+18. [Referral Programme](#18-referral-programme)
+19. [Plans, payments & billing](#19-plans-payments--billing)
+20. [Two-factor login & account safety](#20-two-factor-login--account-safety)
+21. [Developer API & webhooks](#21-developer-api--webhooks)
+22. [Admin control suite](#22-admin-control-suite)
 
 ---
 
@@ -101,7 +102,7 @@ The **/updates** page is the product’s public changelog:
 Managed by the **superadmin** role from Admin \u2192 Product Updates; regular
 admins cannot publish or edit catalog entries.
 
-## 5. Post Creator & publishing
+## 6. Post Creator & publishing
 
 Publish to every connected network from one screen.
 
@@ -118,7 +119,7 @@ If a network rejects a post, the exact reason is shown on the post — nothing i
 hidden.
 
 
-## 6. Content Calendar & reminders
+## 7. Content Calendar & reminders
 
 Your whole publishing month on one screen.
 
@@ -130,7 +131,7 @@ Your whole publishing month on one screen.
   and only once each.
 
 
-## 7. Comments & post results
+## 8. Comments & post results
 
 After a post goes live:
 
@@ -138,7 +139,7 @@ After a post goes live:
   the networks).
 - See the numbers for every post: likes, comments, shares, views, reach.
 
-## 8. Ad Launcher (paid campaigns)
+## 9. Ad Launcher (paid campaigns)
 
 Turn any creative into a paid ad on Meta, TikTok, Google, LinkedIn, Pinterest or
 Reddit.
@@ -154,7 +155,7 @@ Reddit.
    Campaign Manager.
 
 
-## 9. Campaign Manager
+## 10. Campaign Manager
 
 Every campaign on one screen.
 
@@ -164,13 +165,13 @@ Every campaign on one screen.
 - Real spend and result numbers are pulled in automatically every hour by the
   background worker.
 
-## 10. Competitor Ad Spy
+## 11. Competitor Ad Spy
 
 See which ads your competitors run right now, study their hooks and creatives, and
 reuse what works as inspiration for your own studios and campaigns.
 
 
-## 11. Audience Builder
+## 12. Audience Builder
 
 1. Choose the network and the demographic rules (age, countries, languages…).
 2. Add interests and behaviours — the platform searches each network's audience
@@ -180,7 +181,7 @@ reuse what works as inspiration for your own studios and campaigns.
    "people like them" audience.
 
 
-## 12. A/B Test Studio
+## 13. A/B Test Studio
 
 1. Create a test with two (or more) creative variants.
 2. The platform splits the traffic, measures both fairly, and when the sample is
@@ -189,7 +190,7 @@ reuse what works as inspiration for your own studios and campaigns.
    hour by the background worker, with the decision recorded so you can audit it.
 
 
-## 13. Anti-burn Auto-Pilot
+## 14. Anti-burn Auto-Pilot
 
 Safety rules that guard your ad spend. Define rules like "pause if spend exceeds X
 with zero results" — the background worker evaluates them continuously and pauses
@@ -197,7 +198,7 @@ burning campaigns on the network before they drain the budget. Every action is
 logged with the reason.
 
 
-## 14. Store Import
+## 15. Store Import
 
 1. Paste your **Shopify or WooCommerce** store address.
 2. The platform imports your products (names, prices, photos, descriptions).
@@ -205,14 +206,14 @@ logged with the reason.
    product — which you can launch from the Ad Launcher in one click.
 
 
-## 15. Business Directory
+## 16. Business Directory
 
 A verified directory of businesses and products. Sellers get verified badges;
 buyers reach them instantly via **WhatsApp** or a **phone call** button. Filter by
 category and location. The best listings are showcased on the homepage.
 
 
-## 16. Talent Marketplace & P2P Chat
+## 17. Talent Marketplace & P2P Chat
 
 - Post or browse **jobs, contracts and bounties** for media buyers, creators,
   copywriters and performance marketers — filter by type, workplace and budget.
@@ -221,7 +222,7 @@ category and location. The best listings are showcased on the homepage.
 - Safety tools: report, block, and admin moderation.
 
 
-## 17. Referral Programme
+## 18. Referral Programme
 
 1. On the Referrals page, copy your **personal invite link** and share it.
 2. Your friend registers through it and gets a welcome bonus.
@@ -233,7 +234,7 @@ category and location. The best listings are showcased on the homepage.
 Full details: [referrals.md](referrals.md).
 
 
-## 18. Plans, payments & billing
+## 19. Plans, payments & billing
 
 - Choose a **plan** or buy **credit packs** on the pricing page.
 - Pay with **Paystack** or **Flutterwave** (card, bank, mobile money).
@@ -245,7 +246,7 @@ Full details: [referrals.md](referrals.md).
 Full details: [payments-webhooks.md](payments-webhooks.md).
 
 
-## 19. Two-factor login & account safety
+## 20. Two-factor login & account safety
 
 - Enable 2FA with any authenticator app (Google Authenticator, Authy, 1Password…).
 - **Email codes** are the fallback if you lose the app.
@@ -253,7 +254,7 @@ Full details: [payments-webhooks.md](payments-webhooks.md).
 - Admins must pass the second step every time, before the admin area opens.
 
 
-## 20. Developer API & webhooks
+## 21. Developer API & webhooks
 
 For teams that want other tools to talk to the platform:
 
@@ -265,7 +266,7 @@ For teams that want other tools to talk to the platform:
   verify them, with a built-in one-click tester.
 
 
-## 21. Admin control suite
+## 22. Admin control suite
 
 Everything is managed from one sidebar: platform overview and health, users
 (including "view as user" and credit adjustments), pricing plans, marketplace &
