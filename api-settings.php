@@ -44,8 +44,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             case 'add_webhook':
                 $targetUrl = trim($_POST['target_url'] ?? '');
                 $eventType = trim($_POST['event_type'] ?? 'campaign.status_changed');
-                if (filter_var($targetUrl, FILTER_VALIDATE_URL) === false) {
-                    $message = '<div class="alert alert-danger" style="background:rgba(244,63,94,0.15);border:1px solid rgba(244,63,94,0.3);color:#fca5a5;border-radius:12px;padding:14px 18px;margin-bottom:20px;">Please enter a valid webhook destination URL (https://...).</div>';
+                if (filter_var($targetUrl, FILTER_VALIDATE_URL) === false || !WebhookSender::isAllowedTarget($targetUrl)) {
+                    $message = '<div class="alert alert-danger" style="background:rgba(244,63,94,0.15);border:1px solid rgba(244,63,94,0.3);color:#fca5a5;border-radius:12px;padding:14px 18px;margin-bottom:20px;">Please enter a valid PUBLIC webhook destination URL (https://...) — private, loopback or link-local addresses are refused.</div>';
                 } else {
                     db()->insert('webhooks', [
                         'user_id'    => $userId,
