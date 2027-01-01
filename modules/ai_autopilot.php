@@ -167,6 +167,13 @@ final class AiAutopilot
         $campaignId = (int)$campaign['id'];
         $base = ['campaign_id' => $campaignId, 'user_id' => $userId, 'verdict' => $verdict];
 
+        // Copilot (approve-first) campaigns: NEVER queue mutations. Write a
+        // pending proposal (audit_logs + notification) the owner approves
+        // or discards on the dashboard; approving enqueues the stored job.
+        if (($campaign['execution_mode'] ?? 'autopilot') === 'copilot' && in_array($verdict, ['KILL', 'SCALE'], true)) {
+            return self::proposeCopilotAction($campaign, $metrics, $base, $userId, $campaignId, $verdict);
+        }
+
         if ($verdict === 'KILL') {
             if (empty($campaign['zernio_campaign_id'])) {
                 $details = "Autopilot KILL matched '{$campaign['campaign_name']}' but no live Zernio id exists — nothing queued.";
@@ -238,6 +245,97 @@ final class AiAutopilot
         return $base + ['action' => 'rework_notified', 'details' => $details];
     }
 
+    /**
+     * Copilot approve-first proposal for a KILL/SCALE verdict (audit D).
+     * SCALE proposals reuse the same capped-step maths as executeScale by
+     * computing the candidate budget here; the stored diff payload is
+     * exactly what the dashboard approval enqueues. Deduped per
+     * campaign+verdict for 7 days via audit_logs.
+     */
+    private static function proposeCopilotAction(array $campaign, array $metrics, array $base, int $userId, int $campaignId, string $verdict): array
+    {
+        $recent = 0;
+        try {
+            $row = db()->fetchOne(
+                "SELECT COUNT(*) AS n FROM audit_logs
+                  WHERE actor_type = 'ai_autopilot' AND action = 'autopilot_proposal_pending'
+                    AND user_id = ? AND entity_type = 'ad_campaign' AND entity_id = ?
+                    AND JSON_UNQUOTE(JSON_EXTRACT(diff_json, '$.verdict')) = ?
+                    AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)",
+                [$userId, (string)$campaignId, $verdict]
+            );
+            $recent = (int)($row['n'] ?? 0);
+        } catch (\Throwable $e) {
+            $recent = 0;
+        }
+        if ($recent > 0) {
+            $details = "Autopilot {$verdict} proposal for '{$campaign['campaign_name']}' is already awaiting your approval (within 7 days) — skipped duplicate.";
+            return $base + ['action' => 'proposal_skipped_recent', 'details' => $details];
+        }
+
+        if ($verdict === 'KILL') {
+            if (empty($campaign['zernio_campaign_id'])) {
+                $details = "Copilot KILL matched '{$campaign['campaign_name']}' but no live Zernio id exists — no proposal created.";
+                self::log($userId, $campaignId, 'autopilot_proposal_skipped_no_live_id', $details, $metrics);
+                return $base + ['action' => 'proposal_skipped_no_live_id', 'details' => $details];
+            }
+            $proposedJob = [
+                'job_type' => 'zernio_toggle_status',
+                'subject_key' => 'campaign-toggle:' . $campaignId,
+                'payload' => [
+                    'internal_campaign_id' => $campaignId,
+                    'zernio_campaign_id' => (string)$campaign['zernio_campaign_id'],
+                    'target_status' => 'paused',
+                ],
+            ];
+            $reason = "Copilot proposal: pause '{$campaign['campaign_name']}' — spend \$" . $metrics['spend']
+                . ', CPA ' . ($metrics['cpa'] === null ? 'n/a' : '$' . $metrics['cpa'])
+                . ", conversions {$metrics['conversions']}. Approve on your dashboard to queue the pause.";
+        } else {
+            // SCALE proposal: same step maths as executeScale, no queueing.
+            $config = self::configFor($userId) ?: [];
+            $stepPct = max(0.0, min(100.0, (float)($config['max_scale_step_pct'] ?? 25)));
+            $currentNgn = (float)($campaign['budget_amount'] ?? 0);
+            $newNgn = min(self::MAX_BUDGET_NGN, max(self::MIN_BUDGET_NGN, round($currentNgn * (1 + $stepPct / 100), 2)));
+            if ($newNgn <= $currentNgn + 0.01) {
+                $details = "Copilot SCALE matched '{$campaign['campaign_name']}' but the capped budget does not exceed the current one — no proposal.";
+                self::log($userId, $campaignId, 'autopilot_proposal_skipped_capped', $details, $metrics);
+                return $base + ['action' => 'proposal_skipped_capped', 'details' => $details];
+            }
+            $spec = json_decode((string)($campaign['targeting_spec'] ?? '{}'), true) ?: [];
+            $days = max(1, min(365, (int)($spec['campaign_days'] ?? 30)));
+            $proposedJob = [
+                'job_type' => 'zernio_set_budget',
+                'subject_key' => 'campaign-budget:' . $campaignId,
+                'payload' => [
+                    'internal_campaign_id' => $campaignId,
+                    'zernio_campaign_id' => (string)($campaign['zernio_campaign_id'] ?? ''),
+                    'new_budget_ngn' => $newNgn,
+                    'new_budget_type' => (string)($campaign['budget_type'] ?? 'daily'),
+                    'campaign_days' => $days,
+                    'change_token' => bin2hex(random_bytes(8)),
+                ],
+            ];
+            $reason = "Copilot proposal: scale '{$campaign['campaign_name']}' budget +" . $stepPct . '% → ' . price_ngn_fmt($newNgn)
+                . ' (ROAS ' . ($metrics['roas'] === null ? 'n/a' : $metrics['roas'] . '×') . '). Approve on your dashboard to queue it.';
+        }
+
+        audit_write('ai_autopilot', $userId, $userId, 'autopilot_proposal_pending', 'ad_campaign', $campaignId, [
+            'verdict' => $verdict,
+            'reason' => $reason,
+            'proposed_job' => $proposedJob,
+            'spend_usd' => $metrics['spend'], 'cpa_usd' => $metrics['cpa'], 'roas' => $metrics['roas'],
+        ]);
+        self::log($userId, $campaignId, 'autopilot_proposal_pending', $reason, $metrics);
+        try {
+            require_once __DIR__ . '/notification_service.php';
+            NotificationService::create($userId, 'campaign', 'Autopilot proposal awaiting approval', $reason, '/dashboard.php');
+        } catch (\Throwable $e) {
+            error_log('[autopilot] proposal notification failed campaign=' . $campaignId . ': ' . $e->getMessage());
+        }
+        return $base + ['action' => 'proposal_pending', 'details' => $reason];
+    }
+
     private static function executeScale(array $campaign, array $config, array $metrics, array $base, int $userId, int $campaignId): array
     {
         if (empty($campaign['zernio_campaign_id'])) {
@@ -284,6 +382,25 @@ final class AiAutopilot
                 . ' more committed budget and the wallet holds ' . price_ngn_fmt($balance) . ' — nothing changed.';
             self::log($userId, $campaignId, 'autopilot_scale_skipped_wallet', $details, $metrics);
             return $base + ['action' => 'scale_skipped_wallet', 'details' => $details];
+        }
+
+        // Per-campaign SCALE cooldown (audit E): one queued scale per
+        // campaign per 24h — the global evaluate throttle alone allowed
+        // back-to-back +step% compounding across daemon cycles.
+        try {
+            $recentScale = db()->fetchOne(
+                "SELECT COUNT(*) AS n FROM ai_media_buyer_logs
+                  WHERE user_id = ? AND campaign_id = ? AND action_taken = 'autopilot_scale_queued'
+                    AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)",
+                [$userId, $campaignId]
+            );
+            if ((int)($recentScale['n'] ?? 0) > 0) {
+                $details = "Autopilot SCALE matched '{$campaign['campaign_name']}' but a scale was queued for it within the last 24 hours (per-campaign cooldown) — skipped.";
+                self::log($userId, $campaignId, 'autopilot_scale_skipped_cooldown', $details, $metrics);
+                return $base + ['action' => 'scale_skipped_cooldown', 'details' => $details];
+            }
+        } catch (\Throwable $e) {
+            // Log table unavailable — fall through to the queue dedupe.
         }
 
         $jobId = AsyncQueue::push($userId, 'zernio_set_budget', [

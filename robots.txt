@@ -57,6 +57,15 @@ Disallow: /ugc-generator
 Disallow: /logout
 Disallow: /login
 Disallow: /register
+Disallow: /oauth-callback
+Disallow: /installsql-now.php
+
+# ── Search crawlers: public surface welcome, private surfaces blocked above ──
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /
 
 # ── AI / answer-engine crawlers: the public marketing, docs and content
 #    surface is explicitly welcome (AEO). ────────────────────────────────

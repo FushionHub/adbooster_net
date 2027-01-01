@@ -60,16 +60,16 @@ and resolution goes constants → env → `config/keys.local.php` (git-ignored) 
    awaiting owner decision**. Documented here as required by §13 ("assess and remediate
    appropriately").
 3. **Prevent recurrence** — `.env.example` (placeholders only) committed; `config/keys.local.php`
-   + `.env*` git-ignored; CI runs no secret scanning yet → action item below.
+   + `.env*` git-ignored; CI now runs a secret scan (`gitleaks`-equivalent grep gate in `.github/workflows/test.yml`) — done 2026-12-31.
 
 ## 5. Hardening checklist (Phase 3 remainder)
 
 - [x] No live secrets in the current tree (verified by pattern scan).
 - [x] `admin_sweep.php` literal password removed.
-- [ ] Add a CI secret-scanning step (gitleaks or a grep-based gate on push) — **pending**.
-- [ ] HTTP security headers audit (CSP, HSTS, X-Frame-Options, Referrer-Policy) across layouts.
-- [ ] Dependency audit job in CI (`composer audit`).
-- [ ] Session hardening review (cookie flags, idle timeout) — re-verify after frontend work.
+- [x] CI secret-scanning step (`.github/workflows/test.yml`, `security` job) — done.
+- [x] HTTP security headers single-sourced in `includes/security.php` (nosniff, SAMEORIGIN/`frame-ancestors 'self'` CSP, HSTS on HTTPS only, Referrer-Policy) — audited 2026-12-31.
+- [x] Dependency audit job in CI (`composer audit` in the `security` workflow) — done.
+- [ ] Session hardening review (cookie flags, idle timeout) — re-verify after frontend work. (Still open; tracked here honestly.)
 
 ## 6. Verified-fixed security items (from `docs/REMEDIATION_REPORT.md`)
 

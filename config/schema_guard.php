@@ -48,6 +48,12 @@ class SchemaGuard
             'zernio_job_id' => 'VARCHAR(191) NULL',
             'retry_after'   => 'DATETIME NULL',
         ],
+        // Per-client agency workspaces: NULL = the account owner's own
+        // profile; otherwise the agency_client_accounts.id this dedicated
+        // Zernio profile belongs to (see migrateClientProfiles).
+        'zernio_profiles' => [
+            'client_id' => 'INT NULL DEFAULT NULL',
+        ],
         'ai_autopilot_configs' => [
             'auto_boost_budget_usd' => 'DECIMAL(12,2) NULL',
         ],
@@ -90,6 +96,11 @@ class SchemaGuard
         'ad_campaigns' => [
             'bid_amount'  => 'DECIMAL(10,2) NULL',
             'ad_rotation' => 'VARCHAR(50) NULL',
+            // Per-campaign pilot mode (audit D): 'autopilot' = AiAutopilot
+            // may queue KILL/SCALE directly; 'copilot' = approve-first —
+            // the evaluator writes a pending proposal the owner must
+            // approve on the dashboard before anything is queued.
+            'execution_mode' => "ENUM('autopilot','copilot') NOT NULL DEFAULT 'autopilot'",
         ],
         // When a bell notification was read.
         'notifications' => [
@@ -266,11 +277,12 @@ class SchemaGuard
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `user_id` INT NOT NULL,
             `journey` ENUM('organic','ads') NOT NULL,
+            `client_id` INT NULL DEFAULT NULL,
             `profile_id` VARCHAR(191) NOT NULL,
             `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (`id`),
-            UNIQUE KEY `uq_zernio_profiles_user_journey` (`user_id`, `journey`)
+            UNIQUE KEY `uq_zernio_profiles_scope` (`user_id`, `journey`, `client_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
         // Unified append-only audit trail (master prompt §6): user, admin,
@@ -685,6 +697,9 @@ class SchemaGuard
         'server_tracking_events' => [
             'uq_tracking_pixel_event' => 'UNIQUE KEY `uq_tracking_pixel_event` (`pixel_id`, `event_id`)',
         ],
+        'zernio_profiles' => [
+            'uq_zernio_profiles_scope' => 'UNIQUE KEY `uq_zernio_profiles_scope` (`user_id`, `journey`, `client_id`)',
+        ],
     ];
 
     /**
@@ -701,7 +716,7 @@ class SchemaGuard
      * Bumped whenever a hand-written data migration below changes, so the
      * on-disk probe cache is invalidated and the migration runs again.
      */
-    private const MIGRATIONS_VERSION = 4;
+    private const MIGRATIONS_VERSION = 5;
 
     private static bool $done = false;
 
@@ -827,6 +842,7 @@ class SchemaGuard
             // Bundle.social → Zernio removal renames).
             self::migratePricingPlans($pdo);
             self::migrateBundleRemoval($pdo);
+            self::migrateClientProfiles($pdo);
 
             // Success: record the fingerprint IN this database. A run that
             // failed midway never writes the marker, so the next boot
@@ -993,6 +1009,33 @@ class SchemaGuard
      * operators (and tests) that need to force the migration, e.g. right
      * after importing a legacy database dump.
      */
+    /**
+     * Per-client agency profiles (MIGRATIONS_VERSION 5): widen the
+     * zernio_profiles uniqueness from (user_id, journey) to
+     * (user_id, journey, client_id) so an agency can own one dedicated
+     * Zernio profile per client brand alongside its own. Idempotent:
+     * drops the legacy index when present, adds the scoped one when
+     * missing. Existing owner rows keep client_id NULL (owner scope).
+     */
+    private static function migrateClientProfiles(\PDO $pdo): void
+    {
+        try {
+            if (!self::tableExists($pdo, 'zernio_profiles')) {
+                return;
+            }
+            if (self::indexExists($pdo, 'zernio_profiles', 'uq_zernio_profiles_user_journey')) {
+                $pdo->exec("ALTER TABLE `zernio_profiles` DROP INDEX `uq_zernio_profiles_user_journey`");
+                error_log('SchemaGuard: dropped legacy zernio_profiles unique index');
+            }
+            if (!self::indexExists($pdo, 'zernio_profiles', 'uq_zernio_profiles_scope')) {
+                $pdo->exec("ALTER TABLE `zernio_profiles` ADD UNIQUE KEY `uq_zernio_profiles_scope` (`user_id`, `journey`, `client_id`)");
+                error_log('SchemaGuard: added scoped zernio_profiles unique index');
+            }
+        } catch (\Throwable $e) {
+            error_log('SchemaGuard: client profiles migration failed: ' . $e->getMessage());
+        }
+    }
+
     public static function migratePricingPlansNow(): void
     {
         try {

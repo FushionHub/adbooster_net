@@ -57,23 +57,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 
     if ($action === 'enable_routing') {
-        // API version of the dashboard's "Turn on": profile → ad account →
-        // destination → forwarding rule. Sandbox answers change nothing and
-        // are reported as such.
-        $report = ServerTrackingEngine::enableAdAccountRouting($userId);
-        if (!empty($report['simulated'])) {
-            set_flash('info', (string)($report['message'] ?? 'Sandbox answer: nothing was turned on.'));
-        } elseif (!empty($report['success'])) {
-            $msg = (string)($report['message'] ?? '');
-            if ($msg === '') {
-                $msg = $report['turned_on'] !== []
-                    ? 'Turned on: ' . implode(', ', $report['turned_on']) . '.'
-                    : 'Nothing new to turn on.';
-            }
-            set_flash('success', 'Ad-account routing: ' . $msg);
-        } else {
-            set_flash('error', 'Routing failed: ' . implode(' · ', $report['errors']));
-        }
+        // Async boundary (audit A3): destination + forwarding-rule creation
+        // is a worker job; the feed below reflects only confirmed routing.
+        require_once __DIR__ . '/modules/AsyncQueue.php';
+        $jobId = AsyncQueue::push($userId, 'zernio_admin_action', ['op' => 'enable_routing'], null, 'routing-enable:' . $userId);
+        set_flash($jobId > 0 ? 'success' : 'error', $jobId > 0
+            ? 'Ad-account routing enable queued (job #' . $jobId . ') — the worker creates the destination and forwarding rule; the routing status below updates only on gateway confirmation (sandbox holds it, nothing is turned on).'
+            : 'The background queue is unavailable, so routing was not enabled.');
         redirect(url('server-tracking'));
     }
 }

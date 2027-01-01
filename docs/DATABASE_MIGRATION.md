@@ -15,7 +15,7 @@ Last updated: 2026-12-30 · Hub: [`docs/PROJECT_TRANSFORMATION.md`](PROJECT_TRAN
 | Source export | `livedbsqlfile.sql` (git-ignored, never committed) |
 | SHA-256 (first 20) | `773e452f22b7fb07af12…` |
 | Size | 35,759,928 bytes |
-| Import target | isolated local MySQL 8.4 (`adsbooster` on :3307) |
+| Import target | isolated local MySQL 8.4 (`adsbooster`; port is environment-specific — default 3306, this audit used an isolated :3307 instance) |
 | Dump tables | 78 |
 | Current database tables | 90 (78 dump + 12 guard-created, **0 dropped**) |
 | Foreign keys (current DB) | 1 (`async_job_queue.user_id → users.id`) |
@@ -66,7 +66,7 @@ Row counts are `information_schema` estimates from the imported copy;
 | `ai_creatives` | 147 | 0.30 | 1 file(s) | Active |
 | `ai_media_buyer_logs` | 0 | 0.03 | 6 file(s) | Active |
 | `ai_media_buyer_rules` | 18 | 0.03 | 7 file(s) | Active |
-| `ai_video_creatives` | 26 | 0.19 | 2 file(s) | Active |
+| `ai_video_creatives` | 26 | 0.19 | 2 file(s) | Legacy (UGC video feature retired 2026-12; table retained as history) |
 | `announcement_reads` | 0 | 0.05 | 4 file(s) | Guard-created (transformation) |
 | `api_keys` | 4 | 0.05 | 3 file(s) | Active |
 | `api_rate_limits` | 16 | 0.05 | 4 file(s) | Active |
@@ -147,25 +147,28 @@ Row counts are `information_schema` estimates from the imported copy;
 
 1. **`user_vcards` — the only retirement candidate.** Present in the dump
    (digital business-card profile: username/headline/bio/template/phone…),
-   **0 rows**, and **zero references** anywhere in PHP, JS or docs
-   (verified by full-repo grep for `vcard`). No customer data depends on
+   **0 rows**, and **zero references in application PHP/JS code**
+   (mentioned only in docs). No customer data depends on
    it. Recommendation: drop it in a future authorized migration AFTER a
    verified backup — not done in this audit (non-destructive mandate).
    Until then it is harmless dead schema.
 2. **Everything else has consumers.** 89/90 tables are referenced by
    application code; several zero-row tables (e.g. `account_deletions`,
    `achievements`) are live feature tables awaiting data, not dead schema.
-3. **No duplicate-concept drops were executed.** Known overlaps
+3. **No duplicate-concept drops were executed in this audit.** Known overlaps
    (`marketplace_items` vs `marketplace_listings`, `support_tickets` vs the
-   `tickets` view) predate the transformation and both sides still have
-   consumers; consolidating them is a product decision, not an audit fix.
+   `tickets` view) predate the transformation. Update since: the v6 upgrade
+   (`database/upgrade_live_to_v6.sql`) migrated `marketplace_listings` rows
+   into `marketplace_items` and dropped the old table — `marketplace_items`
+   is the single live concept; `support_tickets`/`tickets` remain view aliases.
 4. **FK coverage is thin** (the dump carries almost no declarative
    foreign keys); integrity is enforced in application code (ownership
    scoping + transactions). Adding FKs later needs a dedicated migration
    with orphan cleanup first — out of scope here, recorded honestly.
 5. **Guard drift is closed**: a fresh boot against the dump ends with
-   every table/column the code expects (proven by the 330-test suite and
-   both gateway smokes running against the imported schema).
+   every table/column the code expects (proven by the full PHPUnit suite
+   and both gateway smokes running against the imported schema; current
+   totals in `docs/ENGINEERING_REPORT.md` § canonical state).
 
 ## 5. Rollback posture
 
@@ -176,8 +179,10 @@ Row counts are `information_schema` estimates from the imported copy;
 ## 6. How to re-verify
 
 ```bash
+# Port shown is the isolated instance this audit used; on a default install
+# use 3306 with no DB_PORT override (phpunit.xml defaults).
 mysql -h127.0.0.1 -P3307 -uroot -e "CREATE DATABASE IF NOT EXISTS adsbooster"
 mysql -h127.0.0.1 -P3307 -uroot adsbooster < livedbsqlfile.sql
 DB_PORT=3307 DB_NAME=adsbooster php database/migrate_async.php   # idempotent renames
-DB_PORT=3307 DB_NAME=adsbooster_test php vendor/bin/phpunit      # 330 tests vs cloned schema
+DB_PORT=3307 DB_NAME=adsbooster_test php vendor/bin/phpunit      # full suite vs cloned schema
 ```

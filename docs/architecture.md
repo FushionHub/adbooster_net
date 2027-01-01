@@ -13,7 +13,7 @@ in GitHub, editor previews and terminal `cat` alike.
  │                            VISITORS & MEMBERS                           │
  │      public site · dashboard · post creator · ad launcher · admin       │
  └───────────────┬─────────────────────────────────────────┬───────────────┘
-                 │ server-rendered PHP 8.3 (no framework)  │ REST API v1
+                 │ server-rendered PHP 8.3.38+ (no framework)  │ REST API v1
                  ▼                                         ▼
  ┌───────────────────────────────────┐   ┌────────────────────────────────┐
  │  PAGE CONTROLLERS (root *.php)    │   │  api/v1/*.php                  │
@@ -28,10 +28,10 @@ in GitHub, editor previews and terminal `cat` alike.
  └───────────────┬─────────────────────────────────┬───────────────────────┘
                  ▼                                 ▼
  ┌──────────────────────────┐        ┌────────────────────────────────────┐
- │ modules/ (domain engines)│        │ MySQL 8 (InnoDB, utf8mb4)          │
- │  · SocialPostEngine      │        │  adsbooster_complete.sql = schema  │
- │  · PaymentGateways       │        │  upgrade_live_to_v6.sql = live DB  │
- │  · AsyncQueue            │        │  upgrade path (additive only)      │
+ │ modules/ (domain engines)│        │ MySQL 8.0+ (InnoDB, utf8mb4)       │
+ │  · SocialPostEngine      │        │  adsbooster_complete.sql = canonical│
+ │  · PaymentGateways       │        │  schema dump (run by the guarded   │
+ │  · AsyncQueue            │        │  installer on first load)          │
  └──────────────────────────┘        └────────────────────────────────────┘
 ```
 
@@ -96,7 +96,8 @@ confirmed, non-simulated answer ever updates your data.
  cron/pull_campaign_metrics.php   (every run)
         │
         ├─ for EVERY mapped campaign (any local status):
-        │     GET https://zernio.com/api/v2/ads/campaigns/{id}
+        │     GET https://api.zernio.com/v2/campaigns/{id}
+        │     (metrics pull itself covers active/paused/completed only)
         │
         ├─ remote 'paused'  ──► local 'paused'     ──► email: "Campaign paused"
         ├─ remote 'ended'   ──► local 'completed'  ──► email: "Campaign finished"
@@ -216,7 +217,7 @@ billing cycles roll over at Lagos midnight, the calendar shows Lagos dates.
  push / PR ──► GitHub Actions (.github/workflows/test.yml)
                   ├─ php -l on every file
                   ├─ composer install
-                  ├─ vendor/bin/phpunit --testsuite Unit (140 tests, DB-free)
+                  ├─ vendor/bin/phpunit (full Unit + Integration suites against a MySQL 8.4 service; counts in ENGINEERING_REPORT canonical state)
                   └─ node --check on served JS
  deploy   ──► upload → composer install → run upgrade_live_to_v6.sql (once)
                   → delete installsql-now.php → SchemaGuard verifies on boot

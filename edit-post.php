@@ -94,24 +94,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$account) {
                 $errors[] = 'No connected account is available to submit the edit through. Reconnect the platform first.';
             } else {
-                $res = ThirdPartyGateway::editPublishedOrganicPost(
-                    $gid,
-                    $pubPlatform,
-                    (string)$account['external_account_id'],
-                    $newContent
-                );
-                if (!empty($res['data']['simulated'])) {
-                    set_flash('warning', 'The edit was held by the gateway sandbox (placeholder API key) — nothing was changed on the platform.');
-                } elseif (!empty($res['success'])) {
-                    set_flash('success', 'Edit submitted — the platform applies it asynchronously and may re-review the post.');
+                // Async boundary: the edit is a worker mutation (audit A1).
+                // The local caption moves only on gateway confirmation.
+                require_once __DIR__ . '/modules/AsyncQueue.php';
+                $jobId = AsyncQueue::push($userId, 'zernio_admin_action', [
+                    'op' => 'edit_post',
+                    'post_id' => (int)$post['id'],
+                    'gateway_post_id' => $gid,
+                    'platform' => $pubPlatform,
+                    'account_id' => (string)$account['external_account_id'],
+                    'content' => $newContent,
+                ], null, 'edit-post:' . (int)$post['id']);
+                if ($jobId > 0) {
+                    set_flash('success', 'Published-post edit queued (job #' . $jobId . ') — the worker submits it to the platform and your local caption updates only on gateway confirmation.');
                     redirect(url('post-history'));
-                } else {
-                    $errors[] = 'The platform refused the edit: ' . mb_substr(
-                        (string)($res['error'] ?? ($res['data']['error'] ?? 'unknown gateway error')),
-                        0,
-                        300
-                    );
                 }
+                $errors[] = 'The background queue is unavailable, so the edit was not submitted. Nothing was changed.';
             }
         }
     } else {

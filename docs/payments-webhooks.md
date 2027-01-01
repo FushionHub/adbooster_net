@@ -113,7 +113,7 @@ Example response:
 1. **Unknown gateway** → `404`.
 2. **Signature check** → `401` when the signature is missing or wrong.
 3. **Reference extraction** → `422` when the payload carries no reference.
-4. **Delivery log** → written to `payment_webhook_events` (see the SQL file).
+4. **Delivery log** → written to `payment_webhook_events` when that table exists (a lagging deployment logs and continues — the log is observability, never a settlement gate).
 5. **Verification** → the gateway is asked to confirm; the local transaction is completed.
 6. **Outcome persisted** → the transaction status and the delivery log are updated.
 
@@ -219,19 +219,24 @@ curl -i -X POST http://localhost/adsbooster/payment/webhook/nosuchgateway -d '{}
 # → HTTP 404
 
 # 3. Signed request with a real reference → settles the transaction
-#    (Flutterwave verif-hash = sha256 of the webhook secret)
+#    (Flutterwave verif-hash = sha256 of the webhook secret; the gateway-API
+#    verification then confirms the charge and settles it -> HTTP 200.
+#    NOTE: verif-hash alone does NOT settle via the signed-payload fallback —
+#    that fallback additionally requires a body-covering signature, an
+#    explicit success status, and amount/currency matching the local order
+#    (§4 above). A fake reference fails verification and answers 502.)
 VERIF=$(php -r 'echo hash("sha256", "YOUR_FLUTTERWAVE_SECRET");')
 curl -i -X POST http://localhost/adsbooster/payment/webhook/flutterwave \
      -H "verif-hash: $VERIF" \
      -H 'Content-Type: application/json' \
      -d '{"event":"charge.completed","data":{"tx_ref":"REAL_REFERENCE","status":"successful"}}'
-# → HTTP 200
+# → HTTP 200 only when Flutterwave confirms the charge server-side
 ```
 
 The automated equivalents live in the test suite:
 
 ```bash
-php -d extension=php_pdo_mysql.dll vendor/bin/phpunit --filter PaymentWebhook
+php vendor/bin/phpunit --filter PaymentWebhook
 ```
 
 ---
@@ -240,8 +245,8 @@ php -d extension=php_pdo_mysql.dll vendor/bin/phpunit --filter PaymentWebhook
 
 1. Add the entry to `PaymentGateways::REGISTRY` with `webhook_path`, `webhook_scheme`,
    `webhook_events` and `webhook_note`.
-2. Add the credentials to `config/apikeys.php` (and the `webhook` slot for the webhook
-   secret).
+2. Provision credentials via environment / `config/keys.local.php` (never edit
+   committed `config/apikeys.php` values), including the webhook-secret slot.
 3. The generic scheme is inherited automatically: the endpoint verifies
    `x-adsbooster-signature` / `x-webhook-signature` (HMAC-SHA256 over the raw body), and
    `verifyGenericGateway()` calls `GET {base}/verify/{reference}` expecting

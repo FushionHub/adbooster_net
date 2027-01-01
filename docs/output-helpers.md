@@ -22,4 +22,4 @@ Null-safe date display. Returns `—` for NULL, empty, `0000-00-00`, and unparse
 
 ## Test suite
 
-PHPUnit suite lives in `tests/` (`phpunit.xml`, `composer test` scripts). Unit tests must never depend on a MySQL connection (`config/db.php` opens lazily); integration tests that need a DB live in `tests/Integration/`.
+PHPUnit suite lives in `tests/` (`phpunit.xml`, `composer test` scripts). Both suites run against the isolated `adsbooster_test` database (several Unit tests are DB-backed); integration tests live in `tests/Integration/`. See `tests/README.md`.

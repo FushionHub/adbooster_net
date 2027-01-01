@@ -153,6 +153,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
         }
 
+        // Pre-flight policy scan (audit F) before any queueing.
+        if ($caption !== '') {
+            try {
+                require_once __DIR__ . '/modules/policy_scanner.php';
+                $scan = PolicyScanner::scan($caption, ($mediaUrl !== '' && filter_var($mediaUrl, FILTER_VALIDATE_URL)) ? $mediaUrl : null, $platforms[0] ?? 'facebook');
+                try {
+                    PolicyScanner::logScan($userId, null, null, (int)$scan['score'], (array)$scan['issues']);
+                } catch (\Throwable $logErr) {
+                    error_log('PolicyScanner logScan skipped: ' . $logErr->getMessage());
+                }
+                if (empty($scan['compliant'])) {
+                    foreach ((array)$scan['issues'] as $issue) {
+                        $errors[] = 'Policy check (' . (int)$scan['score'] . '/100): ' . (string)($issue['message'] ?? 'content issue');
+                    }
+                    if (($scan['issues'] ?? []) === []) {
+                        $errors[] = 'Policy check scored ' . (int)$scan['score'] . '/100 — please revise the caption before publishing.';
+                    }
+                }
+            } catch (\Throwable $scanErr) {
+                error_log('PolicyScanner unavailable in post-creator: ' . $scanErr->getMessage());
+            }
+        }
+
         if ($caption === '') {
             $errors[] = 'Please enter a caption or copy for your post.';
         } elseif (empty($platforms)) {
@@ -213,6 +236,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if ($caption === '') $errors[] = 'Caption is required.';
         if ($platform === '') $errors[] = 'Please select a platform.';
         if ($scheduledAt === '') $errors[] = 'Please choose a scheduled time.';
+
+        if ($caption !== '') {
+            try {
+                require_once __DIR__ . '/modules/policy_scanner.php';
+                $scan = PolicyScanner::scan($caption, ($mediaUrl !== '' && filter_var($mediaUrl, FILTER_VALIDATE_URL)) ? $mediaUrl : null, $platform !== '' ? $platform : 'facebook');
+                if (empty($scan['compliant'])) {
+                    foreach ((array)$scan['issues'] as $issue) {
+                        $errors[] = 'Policy check (' . (int)$scan['score'] . '/100): ' . (string)($issue['message'] ?? 'content issue');
+                    }
+                    if (($scan['issues'] ?? []) === []) {
+                        $errors[] = 'Policy check scored ' . (int)$scan['score'] . '/100 — please revise the caption before scheduling.';
+                    }
+                }
+            } catch (\Throwable $scanErr) {
+                error_log('PolicyScanner unavailable in post-creator (schedule): ' . $scanErr->getMessage());
+            }
+        }
 
         if (!empty($_FILES['media_upload']['tmp_name']) && $_FILES['media_upload']['error'] !== UPLOAD_ERR_NO_FILE) {
             // Project-standard upload validation (size ceiling + MIME + ext).

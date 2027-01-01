@@ -41,6 +41,47 @@ if ($currentStatus !== '' && !in_array($currentStatus, $allowedStatuses, true)) 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify()) {
         $errors[] = 'Invalid security token. Please try again.';
+    } elseif (($_POST['action'] ?? '') === 'undo_autopilot') {
+        // 1-click Undo/Rollback of an autopilot decision (audit §6.2):
+        // reverses via the queue only — local state still follows the
+        // gateway confirmation, never the click.
+        $auditId = (int)($_POST['audit_id'] ?? 0);
+        $row = $auditId > 0 ? db()->fetchOne(
+            "SELECT * FROM audit_logs WHERE id = ? AND user_id = ? AND entity_type = 'ad_campaign' AND entity_id = ?",
+            [$auditId, $userId, (string)$campaignId]
+        ) : null;
+        if (!$row || !in_array((string)($row['actor_type'] ?? ''), ['ai_autopilot'], true)) {
+            set_flash('error', 'That audit entry cannot be undone (not found, not yours, or not an autopilot action).');
+            redirect(url('edit-campaign', ['id' => $campaignId]));
+        }
+        $diff = json_decode((string)($row['diff_json'] ?? ''), true) ?: [];
+        require_once __DIR__ . '/modules/audit_log.php';
+        $jobId = 0;
+        if (($row['action'] ?? '') === 'autopilot_kill_queued' && ($campaign['status'] ?? '') === 'paused') {
+            $jobId = AsyncQueue::push($userId, 'zernio_toggle_status', [
+                'internal_campaign_id' => $campaignId,
+                'zernio_campaign_id' => (string)($campaign['zernio_campaign_id'] ?? ''),
+                'target_status' => 'active',
+            ], null, 'campaign-toggle:' . $campaignId);
+        } elseif (($row['action'] ?? '') === 'autopilot_scale_queued' && (float)($diff['from_ngn'] ?? 0) > 0) {
+            $jobId = AsyncQueue::push($userId, 'zernio_set_budget', [
+                'internal_campaign_id' => $campaignId,
+                'zernio_campaign_id' => (string)($campaign['zernio_campaign_id'] ?? ''),
+                'new_budget_ngn' => (float)$diff['from_ngn'],
+                'new_budget_type' => (string)($campaign['budget_type'] ?? 'daily'),
+                'change_token' => bin2hex(random_bytes(8)),
+            ], null, 'campaign-budget:' . $campaignId);
+        }
+        if ($jobId > 0) {
+            audit_write('user', $userId, $userId, 'autopilot_action_undone', 'ad_campaign', $campaignId, [
+                'undoes_audit_id' => $auditId, 'job_id' => $jobId,
+                'reason' => 'Owner undid the autopilot decision from Change History; reversal queued.',
+            ]);
+            set_flash('success', 'Undo queued (job #' . $jobId . ') — the campaign reverts when the gateway confirms.');
+        } else {
+            set_flash('error', 'This action cannot be undone right now (campaign state no longer matches it). Nothing was queued.');
+        }
+        redirect(url('edit-campaign', ['id' => $campaignId]));
     } else {
         $campaignName = trim($_POST['campaign_name'] ?? '');
         $objective = trim($_POST['objective'] ?? '');
@@ -511,7 +552,7 @@ $statusBadge = ($campaign['status'] ?? '') === 'active' ? 'badge-active' : 'badg
         $history = [];
         try {
             $history = db()->fetchAll(
-                "SELECT actor_type, action, diff_json, created_at FROM audit_logs
+                "SELECT id, actor_type, action, diff_json, created_at FROM audit_logs
                   WHERE entity_type = 'ad_campaign' AND entity_id = ? AND user_id = ?
                   ORDER BY created_at DESC LIMIT 15",
                 [(string)$campaignId, $userId]
@@ -527,6 +568,14 @@ $statusBadge = ($campaign['status'] ?? '') === 'active' ? 'badge-active' : 'badg
                     <div style="color:var(--fg);font-weight:600"><?= e((string)($h['action'] ?? '')) ?> <span style="color:var(--fg3);font-weight:400">· <?= e((string)($h['actor_type'] ?? '')) ?></span></div>
                     <?php if (!empty($hDiff['reason'])): ?><div style="color:var(--fg2)"><?= e((string)$hDiff['reason']) ?></div><?php endif; ?>
                     <div style="color:var(--fg3);font-size:12px"><?= e(date('M d, Y H:i', strtotime((string)($h['created_at'] ?? 'now')))) ?></div>
+                    <?php if (($h['actor_type'] ?? '') === 'ai_autopilot' && in_array((string)($h['action'] ?? ''), ['autopilot_kill_queued', 'autopilot_scale_queued'], true)): ?>
+                    <form method="POST" action="<?= url('edit-campaign', ['id' => $campaignId]) ?>" style="margin-top:4px" onsubmit="return confirm('Undo this autopilot action? The reversal is queued and applies only on gateway confirmation.')">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="undo_autopilot">
+                        <input type="hidden" name="audit_id" value="<?= (int)($h['id'] ?? 0) ?>">
+                        <button type="submit" class="btn-outline-dark btn-sm"><i class="ph ph-arrow-counter-clockwise"></i> Undo</button>
+                    </form>
+                    <?php endif; ?>
                 </div>
                 <?php endforeach; ?>
             </div>

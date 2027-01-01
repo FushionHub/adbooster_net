@@ -53,7 +53,7 @@ $publicStats = PublicStats::homepage();
                     <h2 class="text-white h1 counter">
                         <?= e($publicStats['platforms']) ?>
                     </h2>
-                    <p class="text-white fw-normal tw-text-xl">Platforms &amp; Networks Live</p>
+                    <p class="text-white fw-normal tw-text-xl">Networks via Zernio (permission-dependent — see pricing)</p>
                 </div>
                 <div class="d-flex align-items-center tw-gap-705 flex-sm-nowrap flex-wrap">
                     <a href="<?= url('reviews') ?>"
@@ -90,7 +90,7 @@ $publicStats = PublicStats::homepage();
                 </div>
                 <div class="flex-grow-1 tw-pt-6 align-self-end">
                     <p class="text-white-8 fw-normal tw-text-xl">
-                        Create, launch, and manage ad campaigns across Meta, Google, TikTok, LinkedIn, Pinterest, X, Reddit, OpenAI, Microsoft, Amazon, Apple, The Trade Desk and Snapchat — all from a single platform, with Click-to-WhatsApp messaging ads on top.
+                        Create, launch, and manage ad campaigns across Meta, Google, TikTok, LinkedIn, Pinterest, X, Reddit, Microsoft, Amazon, Apple, OpenAI, The Trade Desk and Snapchat — all from a single platform, with Click-to-WhatsApp messaging ads on top. Each network needs its ads permission on your connected account (see the capability matrix on Pricing); launches the network refuses are refunded, never faked.
                     </p>
                     <div class="tw-mt-11">
                         <a href="<?= url('create-ad') ?>"
@@ -128,7 +128,7 @@ $publicStats = PublicStats::homepage();
                         <h2 class="h1 text-white counter">13</h2>
                         <img src="<?= ASSETS_URL ?>/images/icons/arrow-chart-icon.png" alt="Chart Icon">
                     </div>
-                    <span class="h5 text-white text-uppercase fw-medium tw-mt-2">Ad networks integrated.</span>
+                    <span class="h5 text-white text-uppercase fw-medium tw-mt-2">Ad networks via Zernio.</span>
                     <div class="tw-pt-12">
                         <span class="tw-w-104-px tw-h-px bg-main-600"></span>
                         <p class="text-white-8 tw-text-lg tw-mt-4">Connect your Meta, Google, TikTok, LinkedIn, X, Reddit, Microsoft, Pinterest, Amazon, Apple, OpenAI, The Trade Desk and Snapchat ad accounts. Launch and manage every campaign from a single dashboard.</p>

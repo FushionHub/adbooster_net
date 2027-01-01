@@ -188,4 +188,53 @@ class ABTest
             throw $e;
         }
     }
+
+    /**
+     * Hourly worker pass: declare winners for every campaign with an
+     * unresolved split test and at least one eligible variant
+     * (>= 100 impressions, see declareWinner). Campaigns with no
+     * eligible variant yet are skipped silently (nothing to declare);
+     * already-declared tests are skipped via the winner-variant check.
+     *
+     * @return array<int,array{campaign_id:int,winner_id:int,owner_id:int}>
+     */
+    public static function declareDueWinners(): array
+    {
+        $declared = [];
+        try {
+            $rows = db()->fetchAll(
+                "SELECT DISTINCT c.id AS campaign_id, c.user_id AS owner_id
+                   FROM ad_campaign_variants v
+                   JOIN ad_campaigns c ON c.id = v.campaign_id
+                  WHERE v.status = 'active' AND c.status IN ('active', 'paused')"
+            );
+        } catch (\Throwable $e) {
+            error_log('ABTest::declareDueWinners scan failed: ' . $e->getMessage());
+            return [];
+        }
+        foreach ((array)$rows as $row) {
+            $campaignId = (int)($row['campaign_id'] ?? 0);
+            if ($campaignId <= 0) {
+                continue;
+            }
+            try {
+                $winnerId = self::declareWinner($campaignId);
+            } catch (\Throwable $e) {
+                continue; // no eligible variant yet — expected, not an error
+            }
+            $declared[] = [
+                'campaign_id' => $campaignId,
+                'winner_id' => $winnerId,
+                'owner_id' => (int)($row['owner_id'] ?? 0),
+            ];
+            if (function_exists('audit_write')) {
+                require_once __DIR__ . '/audit_log.php';
+                audit_write('system', null, (int)($row['owner_id'] ?? 0) ?: null, 'ab_winner_declared', 'ad_campaign', $campaignId, [
+                    'winner_variant_id' => $winnerId,
+                    'reason' => 'Hourly A/B pass declared the winning variant (highest CTR at >=100 impressions); budget share moved to 100%.',
+                ]);
+            }
+        }
+        return $declared;
+    }
 }

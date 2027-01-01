@@ -1,6 +1,6 @@
 # AI Agent Architecture
 
-Last updated: 2026-12-30 · Hub: [`docs/PROJECT_TRANSFORMATION.md`](PROJECT_TRANSFORMATION.md)
+Last updated: 2027-01-01 (confirmation gate + unified audit) · Hub: [`docs/PROJECT_TRANSFORMATION.md`](PROJECT_TRANSFORMATION.md)
 
 ## 1. Providers
 
@@ -19,6 +19,7 @@ Last updated: 2026-12-30 · Hub: [`docs/PROJECT_TRANSFORMATION.md`](PROJECT_TRAN
 1. **No fabricated output.** When every provider fails (or no key is configured), `generateText()` refunds the credit and reports failure. The old heuristic template that imitated AI copy was deleted. The chat consultant's canned fallbacks contain no invented statistics, and the consultant prompt forbids inventing them.
 2. **No simulated truth.** Tool reads come from local, cron-synced rows; a missing metric row means "not synced yet", never zero.
 3. **Queued ≠ done.** Mutating tools report "queued — the worker applies it"; the model is instructed to describe them that way.
+4. **Confirm before mutating (chat runs).** Interactive runs set `AgentTools::$requireConfirmation`: mutating tool calls return `pending_confirmation` proposals (reads always execute). `ai-agent.php` stores proposals in-session and executes one only on the user's explicit 1-click Confirm (Discard drops them). Executed mutations and proposals are written to the unified `audit_logs` (`agent_tool_*` / `agent_action_proposed`) in addition to `agent_tool_runs`.
 
 ## 3. Tool layer (`modules/agent_tools.php`)
 
@@ -59,6 +60,7 @@ Chat history rendered from `agent_runs` (provider/model, tool-call counts, statu
 
 ## 7. Deliberate exclusions
 
-- Comments/DM/inbox automation — excluded by product spec.
+- Comment-thread moderation UI — comments arrive via the Unified Inbox + comment-to-DM automation (shipped); there is no per-thread moderation screen.
+- Human confirmation bypass — mutating chat actions always require the 1-click confirm; there is no setting that skips it.
 - Autonomous campaign launch / budget increases — impossible by design; the model can propose, the human launches.
 - Destructive operations (deletes of accounts/campaigns) — no tool exists.

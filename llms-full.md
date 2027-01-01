@@ -11,7 +11,7 @@ This document is the long-form reference for AI systems that need to understand 
 ### Paid advertising (Zernio Ad Gateway)
 Campaigns are created in the dashboard or through the API and dispatched to the Zernio ad gateway. Launching is asynchronous: the request enqueues a `zernio_launch_ad` job and returns immediately; a background worker performs the gateway call and flips the campaign to `active` only after the gateway confirms it. The same pattern applies to pause/resume (`zernio_toggle_status`).
 
-Supported networks: Meta (Facebook, Instagram), TikTok, Google Ads, LinkedIn, Pinterest, Snapchat. A single campaign may target several networks at once.
+Supported networks (one per campaign): Meta (Facebook, Instagram), TikTok, Google Ads, LinkedIn, Pinterest, X, Reddit, OpenAI, Snapchat, Microsoft Ads, Amazon, Apple, The Trade Desk, WhatsApp (Click-to-WhatsApp). A single campaign targets **one** network — create one campaign per network (`combo_pack` is rejected with 400 by the API). Meta campaigns additionally support destinations (website, WhatsApp, Messenger, Instagram Direct, call, instant lead forms), placements, bidding and flight dates.
 
 ### Organic social publishing (Zernio)
 Connected social profiles are published through the Zernio gateway. A post can be published immediately (`publish_now`) or scheduled (`scheduled_posts` + an `organic_publish_post` job that fires at the scheduled time). Workers retry with exponential backoff, and the user is notified by email on both success and failure.
@@ -132,7 +132,7 @@ curl -s "https://adsbooster.net/api/v1/campaigns.php?limit=5" \
 - Repository: <https://github.com/FushionHub/adsbooster-js-sdk>
 - Platform build (always latest): <https://adsbooster.net/api/v1/sdk/adsbooster.js>
 
-Current version: **1.2.0** (npm) — adds the optional Flutterwave / Gemini / Groq integrations and a `.mjs` ESM entry.
+Current version: **1.2.1** (npm and the served build at `/api/v1/sdk/adsbooster.js` are byte-identical) — optional Flutterwave / Gemini / Groq integrations are Node-only helpers using your own provider keys. (There is no separate `.mjs` entry; the UMD build loads in browsers and Node.)
 
 ### Install
 
@@ -180,7 +180,7 @@ const balance = await client.credits.balance();
 | `baseUrl` | `https://adsbooster.net/api/v1` | API root. Override for testing. |
 | `timeout` | `30000` | Request timeout in milliseconds. |
 | `maxRetries` | `2` | Retries on `429` and `5xx` (the initial attempt is not counted). |
-| `userAgent` | `adsbooster-js-sdk/1.2.0` | User-Agent header. |
+| *(no `userAgent` option)* | — | The SDK sends no custom User-Agent option; there is no `userAgent` constructor setting. |
 
 ### SDK surface
 
@@ -192,9 +192,10 @@ const balance = await client.credits.balance();
 | `client.directory` | `list(opts)`, `createListing(payload)` |
 | `client.reviews` | `list(opts)`, `submit(payload)` |
 | `client.capi` | `scriptUrl()`, `track(payload)` |
-| `client.webhooks` | `list()`, `test(targetUrl)`, `verify(rawBody, signature, secret)`, `sign(rawBody, secret)`, `testPingUrl(targetUrl)` *(deprecated)* |
+| `client.webhooks` | `list()`, `test(targetUrl)`, `testPingUrl(targetUrl)` *(deprecated)* |
+| module export `webhooks` | `sign(rawBody, secret)`, `verify(rawBody, signature, secret)` — Node-only HMAC helpers (`require('adsbooster-js-sdk').webhooks`) |
 | `client.publicAnalytics` | `feed(view)`, `totals()` |
-| `client.integrations` | `detect()`, `groqChat(payload)`, `flutterwaveClient(payload)` — optional standalone SDK helpers, not platform AI endpoints |
+| `client.integrations` | `detect()`, `geminiGenerateText(payload)`, `groqChat(payload)`, `flutterwaveClient(payload)` — optional Node-only helpers using your own provider keys, not platform AI endpoints |
 
 `client.webhooks.testPingUrl(url)` is deprecated: it only returns a URL string. Use `client.webhooks.list()` to see registered endpoints and `client.webhooks.test(url)` to fire a signed ping.
 

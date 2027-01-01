@@ -50,7 +50,7 @@ try {
     // ad_campaigns.status previously NEVER reconciled with the gateway's
     // truth. A campaign paused, completed or exhausted on Zernio's side
     // stayed 'active' locally forever (and kept pulling metrics). This pass
-    // reads GET /v1/ads/campaigns/{id} for EVERY mapped campaign (any local
+    // reads GET /v2/campaigns/{id} for EVERY mapped campaign (any local
     // status) and persists the gateway-confirmed state:
     //   - simulated/failed detail answers are SKIPPED (nothing invented),
     //   - only allowed transitions are applied (terminal local states
@@ -251,7 +251,7 @@ function finish(?int $logId, string $status, string $note): void
 /**
  * Reconcile local ad_campaigns.status with the LIVE Zernio campaign state.
  *
- * Reads GET /v1/ads/campaigns/{id} (ThirdPartyGateway::getCampaignDetail)
+ * Reads GET /v2/campaigns/{id} (ThirdPartyGateway::getCampaignDetail)
  * for every mapped campaign — regardless of local status — and persists the
  * gateway-confirmed state so Adsbooster never disagrees with the network:
  *

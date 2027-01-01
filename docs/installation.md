@@ -14,7 +14,7 @@ programming knowledge.
 | **MySQL 8.0+ or MariaDB 10.3+** | Where all data is stored |
 | **Apache** (Laragon/XAMPP/cPanel provide it) | Serves the website |
 | The project files | Clone or download the repository |
-| PHP extensions `pdo_mysql`, `curl`, `zip`, `mbstring`, `gd` | Standard on Laragon/XAMPP/cPanel; if missing, enable them in `php.ini` |
+| PHP extensions `pdo_mysql`, `curl`, `mbstring`, `gd`, `fileinfo` | Standard on Laragon/XAMPP/cPanel; if missing, enable them in `php.ini` (`zip` is not required) |
 | Internet connection | For the Zernio gateway |
 
 ---
@@ -38,14 +38,18 @@ icons should turn green.
 2. Click **New** in the left sidebar.
 3. Type the database name `adsbooster`.
 4. Choose collation **utf8mb4_general_ci**.
-5. Click **Create** — leave it empty. **Do not import anything.**
+5. Click **Create** — leave it empty. **Do not import anything yourself**:
+   on first load the app runs the bundled `database/adsbooster_complete.sql`
+   through its guarded installer, so importing by hand would only duplicate
+   seed data.
 
 ### Step 4 — Open the website and let it install itself
 
 1. Visit `http://localhost/adsbooster/`.
-2. On the first page load the platform checks its database and **creates every
-   table, index and default setting by itself** (a guarded installer). Missing
-   pieces are also added automatically later — you never run SQL by hand.
+2. On the first page load the platform executes the bundled schema dump and
+   **creates every table, index and default setting by itself** (a guarded
+   installer; SchemaGuard keeps a lagging schema complete afterwards). You
+   never run SQL by hand.
 3. You should see the homepage.
 
 ### Step 5 — Create your account and make it the administrator
@@ -58,7 +62,15 @@ icons should turn green.
    - Set the `role` column to `admin` and click **Go**.
 3. Sign in at `http://localhost/adsbooster/login` — the admin suite now appears.
 
-### Step 6 — Add the gateway keys (Admin → Settings)
+### Step 6 — Add the gateway keys (env / `keys.local.php` — never Admin → Settings)
+
+> Gateway (Zernio) and payment (Paystack/Flutterwave) keys are **not**
+> editable from Admin → Settings by deliberate policy — that page shows
+> read-only health only. Provision them in `config/keys.local.php`
+> (git-ignored) or as environment variables (`ZERNIO_API_KEY`,
+> `PAYSTACK_SECRET_KEY`, `FLUTTERWAVE_SECRET_KEY`, `GROQ_API_KEY`,
+> `GEMINI_API_KEY`, `NVIDIA_API_KEY`, `FIRECRAWL_API_KEY`). AI-provider
+> keys may also be stored via Admin → Settings (encrypted layer).
 
 | Key | Where it comes from | What it unlocks |
 |---|---|---|
@@ -79,7 +91,7 @@ icons should turn green.
 To test the background worker locally (it sends scheduled posts and launches ads):
 
 ```bat
-"C:\laragon\bin\php\php-8.3.x\php.exe" C:\laragon\www\adsbooster\cron\queue_worker.php --once
+"C:\laragon\bin\php\php-8.3.38-Win32-vs16-x64\php.exe" C:\laragon\www\adsbooster\cron\queue_worker.php --once
 ```
 
 Run it in a terminal, or create a Windows Task Scheduler task that runs it **every
@@ -149,8 +161,10 @@ only run if your hosting scheduler runs them.
 
 ### One-time preparation
 
-cPanel → **File Manager** → inside `public_html`, create a folder named `crons`
-(the logs below are written there; the scheduler will not create it for you).
+Create the log folder **outside the web root** (e.g. `/home/YOURUSER/adsbooster-logs/`)
+and point the cron redirects there. Do **not** put logs inside `public_html` —
+`.htaccess` denies `cron/` but a made-up `crons/` folder would be web-readable
+by URL guess.
 
 ### Find your PHP path
 
@@ -169,15 +183,22 @@ version: for PHP 8.3 on EasyApache the path is typically
 cPanel → **Cron Jobs** → *Add New Cron Job*. Use the "Common Settings" dropdown for
 the schedule, then paste the command. Replace `YOURUSER` and the php path with yours.
 
+> Canonical schedule — mirrors `DEPLOYMENT.md` §6 (the single source; if these
+> ever disagree, DEPLOYMENT.md and the cron file headers win). Log folder
+> below is `/home/YOURUSER/adsbooster-logs/` (outside the web root).
+
 | Priority | Schedule | Command |
 |---|---|---|
-| **1 — CRITICAL** | Once per minute `* * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/queue_worker.php --once >> /home/YOURUSER/public_html/crons/queue_worker.log 2>&1` |
-| 2 | Every 5 min `*/5 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/publish_scheduled_posts.php >> /home/YOURUSER/public_html/crons/publish.log 2>&1` |
-| 3 | Every 10 min `*/10 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/auto_refill_check.php >> /home/YOURUSER/public_html/crons/auto_refill.log 2>&1` |
-| 4 | Every 15 min `*/15 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/campaign_doctor.php >> /home/YOURUSER/public_html/crons/doctor.log 2>&1` |
-| 5 | Every 30 min `*/30 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/auto_buyer_daemon.php >> /home/YOURUSER/public_html/crons/auto_buyer.log 2>&1` |
-| 6 | Hourly `0 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/pull_campaign_metrics.php >> /home/YOURUSER/public_html/crons/metrics.log 2>&1` |
-| 7 | Hourly (offset) `10 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/ab_test_winner.php >> /home/YOURUSER/public_html/crons/abtest.log 2>&1` |
+| **1 — CRITICAL** | Once per minute `* * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/queue_worker.php --once >> /home/YOURUSER/adsbooster-logs/queue_worker.log 2>&1` |
+| 2 | Once per minute `* * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/publish_scheduled_posts.php >> /home/YOURUSER/adsbooster-logs/publish.log 2>&1` |
+| 3 | Hourly `0 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/pull_campaign_metrics.php >> /home/YOURUSER/adsbooster-logs/metrics.log 2>&1` |
+| 4 | Every 15 min `*/15 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/auto_buyer_daemon.php >> /home/YOURUSER/adsbooster-logs/auto_buyer.log 2>&1` |
+| 5 | Daily 03:00 `0 3 * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/campaign_doctor.php >> /home/YOURUSER/adsbooster-logs/doctor.log 2>&1` |
+| 6 | Daily 04:00 `0 4 * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/ab_test_winner.php >> /home/YOURUSER/adsbooster-logs/abtest.log 2>&1` |
+| 7 | Hourly at :30 `30 * * * *` | `/usr/local/bin/ea-php83/root/usr/bin/php /home/YOURUSER/public_html/cron/auto_refill_check.php >> /home/YOURUSER/adsbooster-logs/auto_refill.log 2>&1` |
+
+Jobs 1 also runs the throttled piggybacks: AI Autopilot evaluation
+(~20 min), A/B winner declaration (hourly) and post reminders (every cycle).
 
 **Why `--once` matters:** job #1 without `--once` runs as an endless loop; combined
 with a every-minute cron you would stack dozens of copies. With `--once` each run

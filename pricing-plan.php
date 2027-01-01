@@ -250,13 +250,37 @@ function lead_pack_card(array $plan, string $cur, string $symbol): void
     <div class="rate-head">
         <div>
             <h1>Pricing plans</h1>
-            <p class="rate-sub">All prices in Nigerian naira (₦). Every plan includes direct-API publishing to all connected networks.</p>
+            <p class="rate-sub">All prices in Nigerian naira (₦). Wallet ad credits are ₦1 = 1 credit; plan fees are charged in ₦ as listed. There is no percentage-of-ad-spend fee — you pay your plan, your committed campaign budgets, and nothing hidden. Every connected network publishes through Zernio (see capability matrix below).</p>
         </div>
         <div class="rate-head-actions">
             <a href="<?= url('billing') ?>" class="btn-outline-dark btn-sm">
                 <i class="ph ph-arrow-left"></i> Manage billing
             </a>
         </div>
+    </div>
+
+    <?php
+    require_once __DIR__ . '/modules/ThirdPartyGateway.php';
+    $capMatrix = ThirdPartyGateway::capabilityMatrix();
+    ?>
+    <div class="card-dark p-4 mb-4">
+        <h2 class="h5 text-white mb-1">Network capability matrix</h2>
+        <p class="text-secondary small mb-3">Honest availability, from one shared source (`ThirdPartyGateway::capabilityMatrix()`). <strong>Permission-Dependent</strong> = documented in Zernio V2 and works when your connected account holds that network's ads permission; a refused launch is refunded, never simulated. <strong>Beta</strong> = documented with narrower coverage.</p>
+        <div class="table-responsive">
+            <table class="table table-dark table-sm align-middle small mb-0">
+                <thead><tr><th>Network / capability</th><th>Status</th><th>Notes</th></tr></thead>
+                <tbody>
+                <?php foreach ($capMatrix as $cap): ?>
+                    <tr>
+                        <td class="text-white"><?= e($cap['label']) ?></td>
+                        <td><span class="badge-status <?= $cap['status'] === 'Beta' ? 'badge-pending' : 'badge-info' ?>"><?= e($cap['status']) ?></span></td>
+                        <td class="text-secondary"><?= e($cap['note']) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+        <p class="text-secondary small mt-3 mb-0">Billing clarity: plan prices and add-ons are in ₦; wallet `ad_credits` are ₦1-per-credit and are debited only for the committed campaign budget you approve (refunded in full if a launch is permanently rejected). No % of ad spend is ever taken.</p>
     </div>
 
     <?php if (empty($plans) && empty($oneOffs) && empty($leadPacks)): ?>

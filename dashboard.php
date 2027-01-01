@@ -90,6 +90,63 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') ==
     redirect(url('dashboard'));
 }
 
+// Copilot proposals (audit D): approve queues the stored job payload from
+// the audit row; discard records the decision. Append-only audit — the
+// original proposal row is never edited, a decision row references it.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && in_array($_POST['action'] ?? '', ['approve_proposal', 'discard_proposal'], true)) {
+    $act = (string)$_POST['action'];
+    if (!csrf_verify()) {
+        set_flash('error', 'Invalid security token. Please try again.');
+        redirect(url('dashboard'));
+    }
+    if (!\TeamManager::memberMay($userId, 'manage_ads')) {
+        set_flash('error', \TeamManager::capabilityRefusal('manage_ads'));
+        redirect(url('dashboard'));
+    }
+    require_once __DIR__ . '/modules/audit_log.php';
+    $proposalId = (int)($_POST['proposal_id'] ?? 0);
+    $proposal = $proposalId > 0 ? db()->fetchOne(
+        "SELECT * FROM audit_logs WHERE id = ? AND user_id = ? AND action = 'autopilot_proposal_pending'",
+        [$proposalId, $userId]
+    ) : null;
+    if (!$proposal) {
+        set_flash('error', 'That proposal was not found (or it is not yours).');
+        redirect(url('dashboard'));
+    }
+    $diff = json_decode((string)($proposal['diff_json'] ?? ''), true) ?: [];
+    $job = is_array($diff['proposed_job'] ?? null) ? $diff['proposed_job'] : [];
+    $campaignId = (int)($proposal['entity_id'] ?? 0);
+    if ($act === 'discard_proposal') {
+        audit_write('user', $userId, $userId, 'autopilot_proposal_discarded', 'ad_campaign', $campaignId, [
+            'proposal_id' => $proposalId, 'verdict' => (string)($diff['verdict'] ?? ''),
+            'reason' => 'Owner discarded the copilot proposal; nothing was queued.',
+        ]);
+        set_flash('success', 'Proposal discarded — nothing was queued or changed.');
+        redirect(url('dashboard'));
+    }
+    $jobType = (string)($job['job_type'] ?? '');
+    $payload = is_array($job['payload'] ?? null) ? $job['payload'] : [];
+    $subject = (string)($job['subject_key'] ?? '');
+    if ($jobType === '' || $payload === [] || (int)($payload['internal_campaign_id'] ?? 0) !== $campaignId) {
+        set_flash('error', 'This proposal has no valid queued action stored — ask the autopilot to re-evaluate.');
+        redirect(url('dashboard'));
+    }
+    if (!class_exists('AsyncQueue')) {
+        require_once __DIR__ . '/modules/AsyncQueue.php';
+    }
+    $jobId = AsyncQueue::push($userId, $jobType, $payload, null, $subject !== '' ? $subject : null);
+    if ($jobId > 0) {
+        audit_write('user', $userId, $userId, 'autopilot_proposal_approved', 'ad_campaign', $campaignId, [
+            'proposal_id' => $proposalId, 'verdict' => (string)($diff['verdict'] ?? ''), 'job_id' => $jobId,
+            'reason' => 'Owner approved the copilot proposal; the stored job was queued (gateway confirmation still governs local state).',
+        ]);
+        set_flash('success', "Proposal approved — job #{$jobId} queued. Local state follows on gateway confirmation.");
+    } else {
+        set_flash('error', 'The background queue is unavailable, so the approved proposal was not queued.');
+    }
+    redirect(url('dashboard'));
+}
+
 // Campaign delete / duplicate — async via the Zernio queue, mirroring the
 // toggle: delete flips local status only on gateway confirmation (worker);
 // duplicate is a NEW campaign (fresh commitment debit + queued launch).
@@ -194,6 +251,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && in_array($_POST['action'] ?
             'creative_media_url' => (string)($campaign['creative_media_url'] ?? ''),
             'status'             => 'pending',
             'autopilot_enabled'  => (int)($campaign['autopilot_enabled'] ?? 0),
+            'execution_mode'     => (($campaign['execution_mode'] ?? 'autopilot') === 'copilot' ? 'copilot' : 'autopilot'),
         ]);
         db()->insert('transactions', [
             'user_id'  => $userId,
@@ -256,6 +314,26 @@ $adAccounts = db()->fetchAll(
 $connectedOrganicPlatforms = array_column($organicAccounts, 'platform_name');
 $connectedAdPlatforms = array_column($adAccounts, 'platform_name');
 
+// Account health (audit H): expired/restricted rows must not look like
+// never-connected. Webhook sync writes these statuses; surface them with
+// a reconnect deep-link instead of silently hiding them.
+$unhealthyAccounts = [];
+try {
+    $unhealthyAccounts = db()->fetchAll(
+        "SELECT id, platform_name, account_type, display_name, status, updated_at
+           FROM connected_accounts
+          WHERE user_id = ? AND gateway_provider = 'zernio' AND status IN ('expired', 'error')
+          ORDER BY updated_at DESC",
+        [$userId]
+    );
+} catch (\Throwable $e) {
+    $unhealthyAccounts = [];
+}
+$unhealthyByPlatform = [];
+foreach ((array)$unhealthyAccounts as $ua) {
+    $unhealthyByPlatform[strtolower((string)$ua['platform_name'])] = $ua;
+}
+
 // Backward compatibility array
 $connectedPlatforms = array_merge($connectedOrganicPlatforms, $connectedAdPlatforms);
 
@@ -301,6 +379,51 @@ if ($campaignStatusFilter !== '') {
 }
 $campaignLimit = ($campaignQ !== '' || $campaignStatusFilter !== '') ? 25 : 6;
 $recentCampaigns = db()->fetchAll("SELECT id, campaign_name, campaign_type, status, budget_amount, zernio_campaign_id, created_at FROM ad_campaigns WHERE {$campaignWhere} ORDER BY created_at DESC LIMIT {$campaignLimit}", $campaignParams);
+
+// Copilot proposals awaiting approval (audit D): pending rows with no
+// later decision row referencing them.
+$pendingProposals = [];
+try {
+    $propRows = db()->fetchAll(
+        "SELECT id, entity_id, diff_json, created_at FROM audit_logs
+          WHERE user_id = ? AND actor_type = 'ai_autopilot' AND action = 'autopilot_proposal_pending'
+          ORDER BY created_at DESC LIMIT 20",
+        [$userId]
+    );
+    $decided = [];
+    foreach ((array)$propRows as $pr) {
+        $d = json_decode((string)($pr['diff_json'] ?? ''), true) ?: [];
+        $pjid = (int)($d['proposed_job']['payload']['internal_campaign_id'] ?? 0);
+        $decided[] = $pjid;
+    }
+    $decisionRows = db()->fetchAll(
+        "SELECT diff_json FROM audit_logs WHERE user_id = ? AND action IN ('autopilot_proposal_approved','autopilot_proposal_discarded') ORDER BY id DESC LIMIT 50",
+        [$userId]
+    );
+    $decidedIds = [];
+    foreach ((array)$decisionRows as $dr) {
+        $dd = json_decode((string)($dr['diff_json'] ?? ''), true) ?: [];
+        if (!empty($dd['proposal_id'])) {
+            $decidedIds[(int)$dd['proposal_id']] = true;
+        }
+    }
+    foreach ((array)$propRows as $pr) {
+        if (isset($decidedIds[(int)$pr['id']])) {
+            continue;
+        }
+        $pd = json_decode((string)($pr['diff_json'] ?? ''), true) ?: [];
+        $pendingProposals[] = [
+            'id' => (int)$pr['id'],
+            'campaign_id' => (int)($pr['entity_id'] ?? 0),
+            'verdict' => (string)($pd['verdict'] ?? ''),
+            'reason' => (string)($pd['reason'] ?? 'Autopilot proposal'),
+            'created_at' => (string)($pr['created_at'] ?? ''),
+        ];
+    }
+    $pendingProposals = array_slice($pendingProposals, 0, 5);
+} catch (\Throwable $e) {
+    $pendingProposals = [];
+}
 
 // Autopilot proof-of-savings (confirmed kills only; see AutopilotSavings).
 $savings = ['total_ngn' => 0.0, 'total_usd' => 0.0, 'days_paused' => 0, 'kills' => 0, 'recent' => []];
@@ -386,6 +509,25 @@ $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
     </div>
 </div>
 
+<?php if ($unhealthyAccounts !== []): ?>
+<div class="card-dark" style="padding:14px 20px;margin-bottom:20px;border:1px solid rgba(244,63,94,0.45)">
+    <div style="font-weight:600;font-size:14px;color:#f87171"><i class="ph ph-warning-circle"></i> Reconnect needed</div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+        <?php foreach ($unhealthyAccounts as $ua): ?>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:13px">
+            <span style="color:var(--fg2)">
+                <strong style="color:var(--fg)"><?= e((string)($ua['display_name'] ?: $ua['platform_name'])) ?></strong>
+                (<?= e((string)$ua['platform_name']) ?> · <?= e((string)$ua['account_type']) ?>)
+                — <?= ($ua['status'] ?? '') === 'error' ? 'restricted by the platform' : 'connection expired' ?>
+                <?php if (!empty($ua['updated_at'])): ?>· since <?= e(date('M d, Y', strtotime((string)$ua['updated_at']))) ?><?php endif; ?>
+            </span>
+            <a href="<?= url('social-connect') ?>" class="btn-outline-dark btn-sm" style="border-color:rgba(244,63,94,0.4);color:#f87171"><i class="ph ph-arrow-counter-clockwise"></i> Reconnect</a>
+        </div>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>
+
 <?php if ($savings['kills'] > 0): ?>
 <div class="card-dark" style="padding:18px 22px;margin-bottom:20px">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
@@ -406,6 +548,32 @@ $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
 </div>
 <?php endif; ?>
 
+<?php foreach ($pendingProposals as $prop): ?>
+<div class="card-dark" style="padding:14px 20px;margin-bottom:20px;border:1px solid var(--accent)">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+        <div style="min-width:0">
+            <div style="font-weight:600;font-size:14px;color:var(--fg)"><i class="ph ph-hand-pointing"></i> Copilot proposal awaiting approval <span class="badge-status badge-pending"><?= e(strtoupper($prop['verdict'])) ?></span></div>
+            <div style="font-size:13px;color:var(--fg2);margin-top:4px"><?= e($prop['reason']) ?></div>
+            <div style="font-size:12px;color:var(--fg3)"><?= e(date('M d, Y H:i', strtotime($prop['created_at'] ?: 'now'))) ?> · Nothing has been queued yet.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <form method="POST" action="<?= url('dashboard') ?>">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="approve_proposal">
+                <input type="hidden" name="proposal_id" value="<?= (int)$prop['id'] ?>">
+                <button type="submit" class="btn-accent btn-sm"><i class="ph ph-check"></i> Approve &amp; queue</button>
+            </form>
+            <form method="POST" action="<?= url('dashboard') ?>">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="discard_proposal">
+                <input type="hidden" name="proposal_id" value="<?= (int)$prop['id'] ?>">
+                <button type="submit" class="btn-outline-dark btn-sm">Discard</button>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endforeach; ?>
+
 <?php if ($winnerSuggestion !== null): ?>
 <div class="card-dark" style="padding:14px 20px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
     <div style="display:flex;align-items:center;gap:10px">
@@ -415,7 +583,10 @@ $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
             <div style="font-size:12.5px;color:var(--fg3)">One of your recent posts is outperforming 90% of your others. Boost it as a paid ad with Autopilot guardrails.</div>
         </div>
     </div>
-    <a href="<?= url('post-history') ?>" class="btn-accent btn-sm">Boost Winning Post</a>
+    <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <a href="<?= url('create-ad') ?>?post_id=<?= (int)$winnerSuggestion['post_id'] ?>" class="btn-accent btn-sm">Turn into Paid Ad</a>
+        <a href="<?= url('post-history') ?>" class="btn-outline-dark btn-sm">Boost in Post History</a>
+    </span>
 </div>
 <?php endif; ?>
 
@@ -578,11 +749,12 @@ if (time() > $promptDismissed) {
                 ];
                 foreach ($organicPlatformList as $opKey => $op):
                     $isConnected = in_array($opKey, $connectedOrganicPlatforms, true);
+                    $isUnhealthy = isset($unhealthyByPlatform[strtolower($opKey)]);
                 ?>
-                    <a href="<?= e(url('dashboard')) ?>?action=connect_organic&platform=<?= e($opKey) ?>" class="platform-card <?= $isConnected ? 'selected' : '' ?>" style="flex:0 0 auto;padding:6px 12px;gap:8px;border-radius:99px;font-size:12px" title="<?= $isConnected ? 'Connected' : 'Click to connect via Zernio' ?>" <?= $isConnected ? '' : 'onclick="return confirm(\'You will now be taken to the network sign-in page via Zernio. Sign in and approve there — you will return here automatically and the connection will be verified. Continue?\')"' ?>>
-                        <i class="ph <?= $op['icon'] ?>" style="font-size:15px;color:<?= $isConnected ? 'var(--accent)' : 'var(--fg3)' ?>"></i>
+                    <a href="<?= e(url('dashboard')) ?>?action=connect_organic&platform=<?= e($opKey) ?>" class="platform-card <?= $isConnected ? 'selected' : '' ?>" style="flex:0 0 auto;padding:6px 12px;gap:8px;border-radius:99px;font-size:12px" title="<?= $isConnected ? 'Connected' : ($isUnhealthy ? 'Reconnect needed — connection expired/restricted' : 'Click to connect via Zernio') ?>" <?= $isConnected ? '' : 'onclick="return confirm(\'You will now be taken to the network sign-in page via Zernio. Sign in and approve there — you will return here automatically and the connection will be verified. Continue?\')"' ?>>
+                        <i class="ph <?= $op['icon'] ?>" style="font-size:15px;color:<?= $isConnected ? 'var(--accent)' : ($isUnhealthy ? '#f87171' : 'var(--fg3)') ?>"></i>
                         <span><?= $op['label'] ?></span>
-                        <span style="width:7px;height:7px;border-radius:50%;background:<?= $isConnected ? 'var(--green)' : 'var(--fg3)' ?>;flex-shrink:0"></span>
+                        <span style="width:7px;height:7px;border-radius:50%;background:<?= $isConnected ? 'var(--green)' : ($isUnhealthy ? '#f87171' : 'var(--fg3)') ?>;flex-shrink:0"></span>
                     </a>
                 <?php endforeach; ?>
             </div>

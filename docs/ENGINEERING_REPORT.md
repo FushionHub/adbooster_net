@@ -1,6 +1,19 @@
 # AdBooster — Master Autonomous Engineering Report
 
-**Date:** 30 December 2026 · **Branch:** `main` · **Working tree:** clean except an in-flight parallel workstream (`modules/agent_tools.php`, `docs/PROJECT_TRANSFORMATION.md`, `config/schema_guard.php` — left untouched, not committed by this report)
+> **Canonical state (2027-01-01, docs reconciliation):** this block is the
+> single source of truth for current numbers; dated sections below are
+> session history. PHPUnit full suite passes on an isolated MySQL 8.4
+> test DB (exact totals: `php vendor/bin/phpunit` output is authoritative —
+> last verified run in the reconciliation PR, PR #41/#42 baseline was
+> 418 tests / 1,379 assertions before the client-profile + A/B-hourly
+> additions). Smokes: `smoke_gateways` 40 executed checks PASS ·
+> `smoke_simulated_guards` 5/5 · `smoke_http` 21/21. Gateway:
+> `zernio-dev/zernio-php` lock 0.1.746 over `https://api.zernio.com/v2`;
+> 17 queue job types; AI Autopilot + A/B winner pass inside
+> `queue_worker.php`. Historical "Final automated state" lines below are
+> superseded by this block.
+
+**Date:** 30 December 2026 · **Branch:** `main`
 
 ---
 
@@ -10,7 +23,7 @@ AdBooster was transformed from a partially-working, partially-honest monolith in
 
 **Verification reality:** every claim below was exercised against the isolated test database and the gateway sandbox (`ADBOOSTER_FORCE_SANDBOX=1`, placeholder keys). Live verification ran 2026-12-30 in two rounds: the first supplied key was rejected HTTP 401 (invalid/revoked/expired — plumbing live-verified, key not); a **replacement key then verified successfully** — read-only probes returned HTTP 200 with real envelopes for profiles (1 workspace profile), accounts (empty — no accounts connected yet), ad accounts, operations search (407 ads operations), reviews and webhooks. Live probing immediately caught two real contract bugs the sandbox could not (undocumented `limit` param on `/tracking/ad-accounts` → live 400; destinations requiring `adAccountId`), both fixed and re-probed green in PR #10. Account-level features (publishing, GBP destinations/insights, tracking routing) remain *IMPLEMENTED, AWAITING LIVE CREDENTIALS* only in the sense that no social/ad accounts are connected to this workspace yet — that requires per-user OAuth connects, which no API key can substitute. Nothing simulated was ever persisted as real; supplied keys were stored only in the local isolated databases and never committed (test DB carries a placeholder so the suite stays offline-deterministic).
 
-**Final automated state:** `phpunit` **330 tests / 1,121 assertions OK** · `smoke_gateways` **36/36** · `smoke_simulated_guards` **5/5** · repo-wide `php -l` clean (every PHP file, verified).
+**Final automated state (2026-12-30 session, since superseded — see canonical block above):** `phpunit` **330 tests / 1,121 assertions OK** · `smoke_gateways` **36/36** · `smoke_simulated_guards` **5/5** · repo-wide `php -l` clean (every PHP file, verified).
 
 ---
 

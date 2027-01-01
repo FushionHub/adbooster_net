@@ -333,9 +333,11 @@ class ThirdPartyGateway
     //    Official SDK: zernio-dev/zernio-php (Zernio\V2\ZernioV2Client),
     //    base https://api.zernio.com/v2. V1 (zernio.com/api/v1) is deprecated
     //    and stops receiving features on 2027-03-07, so every Zernio call the
-    //    gateway makes goes through makeV2Request(): auth, automatic
-    //    Idempotency-Key, the typed V2 error envelope and the sandbox
-    //    simulation all live in ONE place.
+    //    gateway makes goes through makeV2Request(): auth, the typed V2
+    //    error envelope (incl. Retry-After capture for 429s) and the
+    //    sandbox simulation all live in ONE place. Idempotency-Key stays
+    //    an explicit per-call-site header (makeV2Request forwards
+    //    $opts['headers'] verbatim and adds none of its own).
     // =========================================================================
 
     private static ?\Zernio\V2\Client\ZernioV2Client $v2Client = null;
@@ -2255,7 +2257,7 @@ class ThirdPartyGateway
         return '';
     }
 
-    private static function ensureZernioProfileId(int $userId, string $journey): string
+    public static function ensureZernioProfileId(int $userId, string $journey, ?int $clientAccountId = null): string
     {
         // Profile cache (zernio_profiles, §6): Zernio stays the source of
         // truth — the cache is consulted first only outside sandbox mode,
@@ -2271,10 +2273,15 @@ class ThirdPartyGateway
         }
         if (!$inSandbox) {
             try {
-                $cached = db()->fetchOne(
-                    'SELECT profile_id FROM zernio_profiles WHERE user_id = ? AND journey = ?',
-                    [$userId, $cacheJourney]
-                );
+                $cached = $clientAccountId !== null
+                    ? db()->fetchOne(
+                        'SELECT profile_id FROM zernio_profiles WHERE user_id = ? AND journey = ? AND client_id = ?',
+                        [$userId, $cacheJourney, $clientAccountId]
+                    )
+                    : db()->fetchOne(
+                        'SELECT profile_id FROM zernio_profiles WHERE user_id = ? AND journey = ? AND client_id IS NULL',
+                        [$userId, $cacheJourney]
+                    );
                 if (is_array($cached) && !empty($cached['profile_id']) && $cached['profile_id'] !== 'sim_profile') {
                     return (string)$cached['profile_id'];
                 }
@@ -2283,9 +2290,9 @@ class ThirdPartyGateway
             }
         }
 
-        $externalId = 'adsbooster_user_' . $userId;
+        $externalId = 'adsbooster_user_' . $userId . ($clientAccountId !== null ? '_client_' . $clientAccountId : '');
         $res = self::makeV2Request('profiles', 'POST', [
-            'name'       => 'Adsbooster User ' . $userId,
+            'name'       => 'Adsbooster User ' . $userId . ($clientAccountId !== null ? ' — Client ' . $clientAccountId : ''),
             'externalId' => $externalId,
         ]);
 
@@ -2324,16 +2331,22 @@ class ThirdPartyGateway
         // by the early return above). Best-effort: a cache write failure
         // must not break the caller's gateway flow.
         try {
-            $existing = db()->fetchOne(
-                'SELECT id FROM zernio_profiles WHERE user_id = ? AND journey = ?',
-                [$userId, $cacheJourney]
-            );
+            $existing = $clientAccountId !== null
+                ? db()->fetchOne(
+                    'SELECT id FROM zernio_profiles WHERE user_id = ? AND journey = ? AND client_id = ?',
+                    [$userId, $cacheJourney, $clientAccountId]
+                )
+                : db()->fetchOne(
+                    'SELECT id FROM zernio_profiles WHERE user_id = ? AND journey = ? AND client_id IS NULL',
+                    [$userId, $cacheJourney]
+                );
             if (is_array($existing) && isset($existing['id'])) {
                 db()->update('zernio_profiles', ['profile_id' => $profileId], 'id = ?', [(int)$existing['id']]);
             } else {
                 db()->insert('zernio_profiles', [
                     'user_id'    => $userId,
                     'journey'    => $cacheJourney,
+                    'client_id'  => $clientAccountId,
                     'profile_id' => $profileId,
                 ]);
             }
@@ -2341,6 +2354,37 @@ class ThirdPartyGateway
             error_log('[gateway] zernio_profiles cache write failed user=' . $userId . ': ' . $e->getMessage());
         }
         return $profileId;
+    }
+
+    /**
+     * Dedicated Zernio profile for one agency client brand (isolated
+     * workspace per client, spec §4.4). The agency user owns the row;
+     * clientAccountId scopes the cache + externalId so brands never
+     * share a profile. Returns ''/simulated sentinel exactly like
+     * ensureZernioProfileId — sandbox answers are never cacheable.
+     */
+    public static function ensureZernioClientProfileId(int $agencyUserId, int $clientAccountId, string $journey = 'organic'): string
+    {
+        if ($agencyUserId <= 0 || $clientAccountId <= 0) {
+            return '';
+        }
+        return self::ensureZernioProfileId($agencyUserId, $journey, $clientAccountId);
+    }
+
+    /** Cached client profile id (null when never provisioned/confirmed). */
+    public static function cachedClientProfileId(int $agencyUserId, int $clientAccountId, string $journey = 'organic'): ?string
+    {
+        $cacheJourney = str_starts_with(strtolower($journey), 'ads') ? 'ads' : 'organic';
+        try {
+            $row = db()->fetchOne(
+                'SELECT profile_id FROM zernio_profiles WHERE user_id = ? AND journey = ? AND client_id = ?',
+                [$agencyUserId, $cacheJourney, $clientAccountId]
+            );
+            return is_array($row) && !empty($row['profile_id']) && $row['profile_id'] !== 'sim_profile'
+                ? (string)$row['profile_id'] : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     /**
@@ -3046,6 +3090,42 @@ class ThirdPartyGateway
     public static function deleteAdCampaign(string $zernioCampaignId): array
     {
         return self::makeV2Request('campaigns/' . rawurlencode($zernioCampaignId), 'DELETE');
+    }
+
+    /**
+     * Honest capability matrix (audit J) — the ONE source every public
+     * surface (landing, pricing, developer docs) renders from, so pages
+     * can never drift into blanket "Live" claims. Statuses:
+     *  - Permission-Dependent: documented in Zernio V2; works when the
+     *    connected account holds that network's ads permission (the
+     *    launch is refused+refunded otherwise, never faked).
+     *  - Beta: documented, narrower coverage in Adsbooster's UI.
+     * Nothing is labelled Live without live-network verification, and
+     * nothing is Unavailable while the V2 enum documents it.
+     *
+     * @return array<string,array{label:string,status:string,note:string}>
+     */
+    public static function capabilityMatrix(): array
+    {
+        $perm = 'Permission-Dependent';
+        return [
+            'meta' => ['label' => 'Meta (Facebook & Instagram)', 'status' => $perm, 'note' => 'Full destinations incl. WhatsApp/Messenger/IG Direct, lead forms, placements, bidding.'],
+            'tiktok' => ['label' => 'TikTok Ads', 'status' => $perm, 'note' => 'Standard ad create via the same launch path.'],
+            'google' => ['label' => 'Google Ads / PMax', 'status' => $perm, 'note' => 'Search/Display/PMax campaign types per Zernio docs.'],
+            'linkedin' => ['label' => 'LinkedIn Ads', 'status' => $perm, 'note' => 'Includes lead-form ads (LinkedIn form platform).'],
+            'pinterest' => ['label' => 'Pinterest Ads', 'status' => $perm, 'note' => 'Board-scoped creatives per Zernio docs.'],
+            'x' => ['label' => 'X Ads', 'status' => $perm, 'note' => 'Standard ad create.'],
+            'reddit' => ['label' => 'Reddit Ads', 'status' => $perm, 'note' => 'Requires a funding instrument on the ad account.'],
+            'snapchat' => ['label' => 'Snapchat Ads', 'status' => $perm, 'note' => 'In the Zernio V2 enum; needs Snapchat ads permission on the connected account (refused launches are refunded). Organic Snapchat is not offered.'],
+            'microsoft_ads' => ['label' => 'Microsoft Ads', 'status' => $perm, 'note' => 'Google-style keyword flows per Zernio docs.'],
+            'openai' => ['label' => 'OpenAI Ads', 'status' => 'Beta', 'note' => 'Documented in V2; narrower creative/targeting coverage.'],
+            'amazon' => ['label' => 'Amazon Ads', 'status' => 'Beta', 'note' => 'Documented in V2; narrower coverage.'],
+            'apple' => ['label' => 'Apple Ads', 'status' => 'Beta', 'note' => 'Documented in V2; narrower coverage.'],
+            'trade_desk' => ['label' => 'The Trade Desk', 'status' => 'Beta', 'note' => 'Documented in V2; narrower coverage.'],
+            'whatsapp' => ['label' => 'WhatsApp Click-to-WhatsApp', 'status' => $perm, 'note' => 'Messaging ads via a connected Meta account; ctwa attribution into conversion tracking.'],
+            'organic' => ['label' => 'Organic publishing (FB/IG/TikTok/X/LinkedIn/Pinterest/YouTube)', 'status' => $perm, 'note' => 'Per-user Zernio profiles; calendar, inbox, comment-to-DM.'],
+            'gbp' => ['label' => 'Google Business Profile', 'status' => $perm, 'note' => 'Locations, typed posts, reviews, insights via Zernio.'],
+        ];
     }
 
     /** Documented V2 bid strategies (PATCH /v2/campaigns/{id} + ad create). */
@@ -4132,6 +4212,14 @@ class ThirdPartyGateway
         $key = trim((string)($spec['idempotency_key'] ?? ''));
         if ($key === '') {
             $key = 'boost-' . substr(hash('sha256', $adAccountId . '|' . json_encode($body)), 0, 48);
+        }
+
+        // Pre-flight (audit F): documented POST …/boosts/validations runs
+        // first; a 4xx blocks the spend, 5xx/transport is inconclusive and
+        // the create itself surfaces the honest error. Skipped in sandbox.
+        $validation = self::validateAdCreation('ad-accounts/' . rawurlencode($adAccountId) . '/boosts', $body);
+        if ($validation !== null) {
+            return $validation;
         }
 
         $result = self::makeV2Request('ad-accounts/' . rawurlencode($adAccountId) . '/boosts', 'POST', $body, [

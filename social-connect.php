@@ -268,8 +268,16 @@ $businessAccounts = array_filter($allConnected, fn($a) => ($a['gateway_provider'
     && ($a['account_type'] ?? '') === 'organic_profile'
     && in_array($a['platform_name'] ?? '', ['google_business', 'googlebusiness'], true));
 
-$connectedOrganicPlatforms = array_column($organicAccounts, 'platform_name');
-$connectedAdPlatforms      = array_column($adAccounts, 'platform_name');
+// Only status='connected' counts as linked (audit H): expired/restricted
+// rows render as "Reconnect needed", never as Connected.
+$connectedOrganicPlatforms = array_column(array_filter($organicAccounts, fn($a) => ($a['status'] ?? '') === 'connected'), 'platform_name');
+$connectedAdPlatforms      = array_column(array_filter($adAccounts, fn($a) => ($a['status'] ?? '') === 'connected'), 'platform_name');
+$unhealthyByPlatform = [];
+foreach ($allConnected as $uaRow) {
+    if (in_array($uaRow['status'] ?? '', ['expired', 'error'], true)) {
+        $unhealthyByPlatform[strtolower((string)($uaRow['platform_name'] ?? ''))] = $uaRow;
+    }
+}
 
 $organicList = [
     'facebook'  => ['label' => 'Facebook',       'icon' => 'ph-facebook-logo', 'color' => '#1877F2', 'desc' => 'Pages, groups, and auto-feed scheduling'],
@@ -517,6 +525,8 @@ require_once __DIR__ . '/includes/app_header.php';
                             </div>
                             <?php if ($isLinked): ?>
                                 <span class="badge-status badge-active" style="font-size:10.5px">Connected</span>
+                            <?php elseif (isset($unhealthyByPlatform[strtolower($opKey)])): ?>
+                                <span class="badge-status badge-danger" style="font-size:10.5px">Reconnect needed</span>
                             <?php else: ?>
                                 <span class="badge-status badge-inactive" style="font-size:10.5px">Unlinked</span>
                             <?php endif; ?>
@@ -592,6 +602,8 @@ require_once __DIR__ . '/includes/app_header.php';
                             </div>
                             <?php if ($isLinked): ?>
                                 <span class="badge-status badge-info" style="font-size:10.5px">Active</span>
+                            <?php elseif (isset($unhealthyByPlatform[strtolower($apKey)])): ?>
+                                <span class="badge-status badge-danger" style="font-size:10.5px">Reconnect needed</span>
                             <?php else: ?>
                                 <span class="badge-status badge-inactive" style="font-size:10.5px">Unlinked</span>
                             <?php endif; ?>

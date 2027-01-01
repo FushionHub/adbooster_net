@@ -46,6 +46,17 @@ final class ZernioProfileService
     {
         return ThirdPartyGateway::ensureZernioProfileId($userId, $journey);
     }
+
+    /** Dedicated isolated profile for one agency client brand. */
+    public static function ensureForClient(int $agencyUserId, int $clientAccountId, string $journey = 'organic'): string
+    {
+        return ThirdPartyGateway::ensureZernioClientProfileId($agencyUserId, $clientAccountId, $journey);
+    }
+
+    public static function cachedForClient(int $agencyUserId, int $clientAccountId, string $journey = 'organic'): ?string
+    {
+        return ThirdPartyGateway::cachedClientProfileId($agencyUserId, $clientAccountId, $journey);
+    }
 }
 
 /** Connection + account discovery (organic profiles and ad accounts). */

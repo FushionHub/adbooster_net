@@ -36,12 +36,25 @@ declare module 'adsbooster-js-sdk' {
       list(): Promise<any>;
       submit(payload: { rating: number; review_text?: string }): Promise<any>;
     };
-    capi: { forward(payload: Record<string, unknown>): Promise<any> };
+    capi: {
+      track(payload: Record<string, unknown>): Promise<any>;
+      scriptUrl(): string;
+    };
     webhooks: {
       list(): Promise<any>;
-      create(payload: { url: string }): Promise<any>;
-      remove(id: number | string): Promise<any>;
+      test(url: string): Promise<any>;
+      testPingUrl(url: string): Promise<string>;
+    };
+    integrations: {
+      geminiGenerateText(opts: { prompt: string; apiKey: string }): Promise<any>;
+      groqChat(opts: { messages: Array<{ role: string; content: string }>; apiKey: string }): Promise<any>;
+      flutterwaveClient(opts: { secretKey: string }): Promise<any>;
     };
     publicAnalytics: { feed(view?: string): Promise<any> };
   }
+  /** Module-level webhook HMAC helpers (Node only). */
+  export const webhooks: {
+    sign(rawBody: string, secret: string): string;
+    verify(rawBody: string, signature: string, secret: string): boolean;
+  };
 }

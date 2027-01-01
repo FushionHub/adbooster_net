@@ -47,10 +47,10 @@ All external platform traffic flows through one gateway — Zernio (organic + ad
 
 1. **Producers** (`create-ad.php`, `post-creator.php`, `dashboard.php`, `edit-campaign.php`, `admin/campaigns.php`, `admin/social-media.php` — including comment replies/moderation, `server-tracking.php` test events, `api/v1/capi-bridge.php`, `api/v1/campaigns.php`, `api/v1/posts.php`, `modules/social_post_engine.php`, `modules/server_tracking.php`, `modules/auto_buyer_engine.php`, `cron/publish_scheduled_posts.php`) never make external HTTP calls. They persist a local row (campaign `pending`, post `scheduled`, event `queued`) and call `AsyncQueue::push()` with a dedupe `subject_key` (`post:{id}` / `campaign:{id}` / `event:{eventId}`), then answer instantly.
 2. **Queue** — the `async_job_queue` MySQL table (pending → processing → completed/failed/cancelled) with exponential backoff (30s, 60s, 120s… capped 1h), stale-lock reclaim (`last_attempt_at`, 15 min), terminal `failed` jobs carrying an honest error, and `retryFailed()` re-queueing.
-3. **Worker** — `cron/queue_worker.php` is the ONLY synchronous gateway caller: `--once` (Task Scheduler batch), daemon loop, or `--retry-failed [--type=…]`. Job types: `organic_publish_post`, `organic_cancel_post`, `organic_promote_ad`, `zernio_launch_ad`, `zernio_toggle_status`, `zernio_send_conversion`.
+3. **Worker** — `cron/queue_worker.php` is the ONLY synchronous mutating gateway caller: `--once` (Task Scheduler batch), daemon loop, or `--retry-failed [--type=…]`. Job types (`AsyncQueue::JOB_TYPES`): `organic_publish_post`, `organic_cancel_post`, `organic_promote_ad`, `zernio_launch_ad`, `zernio_toggle_status`, `zernio_set_budget`, `zernio_delete_campaign`, `zernio_update_campaign`, `zernio_send_conversion`, `zernio_google_business_post`, `zernio_review_reply`, `zernio_poll_leads`, `zernio_webhook_event`, `zernio_comment_private_reply`, `zernio_inbox_reply`, `zernio_boost_post`, `zernio_wa_template`. Throttled piggybacks in the same worker: AI Autopilot evaluation (~20 min), A/B winner declaration (hourly), post reminders (every cycle).
 4. **Persistence honesty** — simulated payloads (`simulated: true`, placeholder API keys) never update rows as real outcomes: no fabricated `gateway_post_id` / `zernio_campaign_id`, statuses flip only on gateway confirmation, conversion events read explicit states (`queued` → `gateway_dispatched (HTTP…)` / `simulated` / `skipped` / `error: …`). Simulated holds terminal-fail with `SIMULATED: …` and re-run via `--retry-failed` once a live key is configured.
 
-Schema: `database/async_gateway_migration.sql` (canonical artifact); `database/migrate_async.php` (idempotent guarded migrator incl. legacy-token purge, also invoked by the bootstrap). Verification: `database/smoke_gateways.php` (40 assertions, including the queue round-trip and Zernio-routed conversion delivery).
+Schema: `database/async_gateway_migration.sql` (canonical artifact); `database/migrate_async.php` (idempotent guarded migrator incl. legacy-token purge, also invoked by the bootstrap). Verification: `database/smoke_gateways.php` (40 executed checks in a passing run; more conditional callsites exist in the file), `database/smoke_simulated_guards.php` (5), `database/smoke_http.php` (21).
 
 ## Key Entry Points
 
@@ -62,7 +62,7 @@ Schema: `database/async_gateway_migration.sql` (canonical artifact); `database/m
 - `includes/admin_guard.php`: role and admin-2FA gate.
 - `.htaccess`: clean routes, parameterized routes, internal-directory blocking, headers, caching.
 - `api/v1/bootstrap.php`: API-key authentication and 60-request/minute rate limiting.
-- `modules/ai_engine.php`, `modules/ai_video_engine.php`, `modules/social_post_engine.php`, `modules/payments.php`: central product engines.
+- `modules/ai_engine.php` (text-only AI), `modules/social_post_engine.php`, `modules/payments.php`, `modules/ThirdPartyGateway.php` (+ `modules/ZernioServices.php` facades): central product engines. (`modules/ai_video_engine.php` was deleted with the UGC retirement.)
 
 ## Main Product Flows
 
@@ -70,13 +70,13 @@ Schema: `database/async_gateway_migration.sql` (canonical artifact); `database/m
 `register.php` creates a user, assigns starter AI credits, optionally records a referral/team link, logs in, and redirects to onboarding. `login.php` verifies password/status, rate-limits attempts, branches through `two-factor-verify.php` when enabled, issues optional remember-me tokens, and sends a login alert. Admin access mirrors the user session and is additionally gated by `admin/totp-verify.php`.
 
 ### AI image and video
-UGC / AI image & video generation was RETIRED (December 2026): `ugc-generator.php`, `ugc-video-studio.php`, `admin/ugc-studio.php` and `api/v1/ugc.php` are redirect/410 stubs. Media is attached by direct upload with live preview (`post-creator.php`, `create-ad.php` — blob-object-URL previews, drag & drop).
+UGC / AI image & video generation was RETIRED (December 2026): the generator pages and engines were deleted; `api/v1/ugc.php` remains as a 410 GONE shim. Media is attached by direct upload with live preview (`post-creator.php`, `create-ad.php` — blob-object-URL previews, drag & drop). AI continues as text-only (copywriting, copilot, autopilot classification support).
 
 ### Ads and social publishing
-`create-ad.php` validates campaign/targeting/budget/media, debits ad credits, stores a campaign and ledger entry, then dispatches through the social publishing engine. `post-creator.php` generates captions/illustrations, publishes immediately to multiple connected networks, or writes a scheduled row. `cron/publish_scheduled_posts.php` claims due rows and publishes them without duplicating records.
+`create-ad.php` validates campaign/targeting/budget/media (incl. CTA, UTM, bidding, placements, flight dates, Meta destinations), debits ad credits, stores a `pending` campaign plus ledger entry, and enqueues `zernio_launch_ad` in the same transaction; the worker launches through Zernio. `post-creator.php` writes auto-generated captions, publishes immediately to multiple connected networks via `SocialPostEngine`, or writes a scheduled row. `cron/publish_scheduled_posts.php` is only a safety-net producer (enqueues due rows the UI missed) — the queue worker performs the dispatch.
 
 ### Metrics and automation
-`cron/pull_campaign_metrics.php` currently imports real Meta insights only and intentionally does not invent unavailable metrics. Campaign Doctor, A/B winner selection, and auto-buyer rules consume `campaign_metrics_daily`; automatic rules can pause or resize local campaign budgets.
+`cron/pull_campaign_metrics.php` (Zernio Ad Gateway edition) pulls metrics for active/paused/completed campaigns and reconciles every mapped campaign's local status against `GET /v2/campaigns/{id}`, refusing simulated payloads. Campaign Doctor, A/B winner selection (manual + hourly worker pass), AI Media Buyer rules and the AI Autopilot (SCALE/HOLD/REWORK/KILL inside `queue_worker.php`) consume `campaign_metrics_daily` and enqueue gateway-confirmed mutations only.
 
 ### Billing
 Billing/checkout creates pending transactions through `PaymentProcessor`; `payment-verify.php` verifies the provider response and `completeTransaction()` updates the appropriate wallet or plan, applies referral rewards, emits notifications, and generates an invoice.
@@ -91,7 +91,7 @@ The admin area manages users, credits/plans, listings/jobs/reviews/blog/CMS, cam
 
 - Accounts: `users`, `connected_accounts`, `team_members`, `team_invitations`, `notifications`.
 - Ads: `ad_campaigns`, `ad_campaign_variants`, `campaign_metrics_daily`, `campaign_recommendations`, `campaign_run_logs`, `audience_segments`.
-- AI: `ai_creatives`, `ai_video_creatives`, `ai_media_buyer_rules`, `ai_media_buyer_logs`, `competitor_ad_analyses`.
+- AI: `ai_creatives` (legacy), `ai_video_creatives` (legacy — feature deleted), `ai_media_buyer_rules`, `ai_media_buyer_logs`, `ai_autopilot_configs`, `audit_logs`, `competitor_ad_analyses`.
 - Social/chat: `scheduled_posts`, `p2p_conversations`, `p2p_messages`, `p2p_deals`, social inbox tables.
 - Commerce: `pricing_plans`, `transactions`, `invoices`, `referrals`, `referral_rewards`, `payout_requests`.
 - Marketplace: `marketplace_items`, `jobs`, creator bounty tables, agency tables, ecommerce tables.
@@ -102,13 +102,13 @@ The admin area manages users, credits/plans, listings/jobs/reviews/blog/CMS, cam
 ## Current Readiness Caveats
 
 1. The gateway conversion is complete: `connected_accounts` is gateway-shaped (`gateway_provider`, `account_type`, `platform_name`, `external_account_id`) and all platform traffic routes through `modules/ThirdPartyGateway.php`. Connect auth is journey-separated: HMAC-signed, single-use `issueGatewayState()`/`validateGatewayState()` states bind each callback to its journey (`zernio_organic` vs `zernio`). The migration drops and rebuilds the table and can be auto-invoked from the main bootstrap — back up before running on existing data.
-2. The master SQL dump is missing, so documented first-load installation and the web installer cannot initialize a clean environment. However, `database/build_cpanel_sql.php` and `database/export_comprehensive_sql.php` regenerate a complete dump from whichever DB the configured `config/db.php` points at (`SHOW TABLES` → `SHOW CREATE TABLE`). Run either on a fully-populated host to rebuild `adsbooster_complete.sql`.
-3. There are inconsistent duplicate concepts: `marketplace_items` vs `marketplace_listings`, `support_tickets` vs the `tickets` view, and `team_members` vs `team_invitations`.
-4. Several older modules call transaction methods on the custom `Database` wrapper that it does not implement (`beginTransaction`, `commit`, `rollBack`, `inTransaction`).
-5. Resolved: the orphaned `modules/google_calendar.php` (which called an undefined `GoogleAuth::refreshAccessToken()`) was deleted; calendar sync now delegates to the Zernio gateway (`ThirdPartyGateway::createCalendarEvent()` / `deleteCalendarEvent()`, V2 `/v2/calendars/events`).
-6. No automated tests, CI, static analysis, or coverage configuration exists. `database/migrate_features.php` has no automated caller — run it manually against any schema missing the AI-video, ecommerce, server-tracking-pixel, social-inbox, agency, or creator-bounty tables.
-7. Composer dependencies are not installed, the official SDK package directory is empty, and the active PHP build lacks `zip`.
-8. Static syntax checks pass under PHP 8.3 and 8.4, including the current gateway files. Runtime verification has since been executed against a sandboxed MySQL instance (`database/smoke_gateways.php`: 43/43 PASS — gateway config resolution, all organic/ads simulation payloads flagged `simulated`, single-use provider-bound connect-state auth round-trips, replay/forgery/cross-provider rejection, the full async queue round-trip, comprehensive gateway methods (comment moderation + Zernio budgets/events), and Zernio-routed conversion delivery holding honestly in sandbox). Apache/HTTP flows still await a running server for end-to-end browser checks.
+2. The canonical dump `database/adsbooster_complete.sql` ships in-repo (80 tables) and the guarded installer executes it on first load; SchemaGuard then guarantees declared tables/columns/indexes on every boot. `database/build_cpanel_sql.php` / `export_comprehensive_sql.php` can regenerate a dump from a live DB if ever needed.
+3. Resolved duplicate concepts: `marketplace_listings` was migrated into `marketplace_items` and dropped (`database/upgrade_live_to_v6.sql`); `team_members`/`team_invitations` are distinct lifecycle tables (members vs pending invites), not duplicates.
+4. Resolved: the `Database` wrapper implements `beginTransaction`/`commit`/`rollBack`/`inTransaction` (`config/db.php`).
+5. Resolved: the orphaned `modules/google_calendar.php` (which called an undefined `GoogleAuth::refreshAccessToken()`) was deleted; calendar sync delegates to the Zernio gateway (`ThirdPartyGateway::createCalendarEvent()` / `deleteCalendarEvent()`, V2 `/v2/calendars/events`).
+6. Automated tests and CI exist: PHPUnit Unit + Integration suites (`phpunit.xml`, DB-backed test database) and GitHub Actions (`.github/workflows/test.yml`). Canonical counts live in `docs/ENGINEERING_REPORT.md`. `database/migrate_features.php` remains a manual utility for lagging schemas.
+7. Composer dependencies are installed in a normal checkout (`vendor/phpmailer`, `vendor/phpunit`, `vendor/zernio-dev/zernio-php`); `zip` is not a runtime requirement. The JS SDK source lives in `FushionHub/adsbooster-js-sdk` (npm `adsbooster-js-sdk`); this repo carries the identical served build at `api/v1/sdk/adsbooster.js` plus the publish staging copy in `sdk-publish/`.
+8. Runtime verification runs against an isolated MySQL (gateway smoke 40 executed checks, simulated guards 5/5, HTTP smoke 21/21 — all fail-closed in sandbox). Live mutating Zernio flows still need a live key + connected accounts; nothing here spends real budget in tests.
 
 ## Where to Change Things
 
@@ -125,7 +125,7 @@ The admin area manages users, credits/plans, listings/jobs/reviews/blog/CMS, cam
 
 ## Verification Baseline
 
-- PHP syntax: all current PHP files pass `php -l` under PHP 8.3.36 and 8.4.12.
-- Tests: none found; `database/smoke_gateways.php` provides a CLI gateway + async-queue verification suite (43 assertions).
-- Runtime: gateway migration and gateway/cron behavior verified against a sandboxed MySQL 8.4.3 instance; Apache browser flows still unexercised.
-- Database schema: inferred from code plus `database/migrate_gateways.php`; the historical full dump `adsbooster_complete.sql` remains absent (the auto-installer in the bootstrap requires it for first-load installs).
+- PHP syntax: all current PHP files pass `php -l` (floor PHP 8.3.38+ / 8.4.29+ per `composer.json`).
+- Tests: PHPUnit Unit + Integration suites plus CLI smokes (`smoke_gateways` 40 executed checks, `smoke_simulated_guards` 5, `smoke_http` 21). Canonical totals: `docs/ENGINEERING_REPORT.md`.
+- Runtime: gateway migration and gateway/cron behavior verified against an isolated MySQL 8.4 instance; live-provider mutating flows require real credentials (sandbox remains fail-closed).
+- Database schema: canonical dump `database/adsbooster_complete.sql` (in-repo) executed by the guarded installer, then kept complete by SchemaGuard (`config/schema_guard.php`).

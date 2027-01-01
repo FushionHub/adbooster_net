@@ -94,6 +94,27 @@ final class ZernioV2CompletionTest extends TestCase
         $this->assertArrayNotHasKey('evil', $out);
     }
 
+    public function testCapabilityMatrixIsHonestAndSourced(): void
+    {
+        require_once dirname(__DIR__, 2) . '/modules/ThirdPartyGateway.php';
+        $matrix = ThirdPartyGateway::capabilityMatrix();
+        $this->assertNotEmpty($matrix);
+        foreach ($matrix as $key => $row) {
+            $this->assertNotSame('Live', $row['status'], "{$key} must not claim Live without live verification");
+            $this->assertContains($row['status'], ['Permission-Dependent', 'Beta'], "{$key} status");
+            $this->assertNotSame('', $row['note']);
+        }
+        $this->assertArrayHasKey('snapchat', $matrix);
+        $this->assertArrayHasKey('meta', $matrix);
+    }
+
+    public function testUgcShimAnswers410(): void
+    {
+        $src = (string)file_get_contents(dirname(__DIR__, 2) . '/api/v1/ugc.php');
+        $this->assertStringContainsString('http_response_code(410)', $src);
+        $this->assertStringContainsString('ugc_retired', $src);
+    }
+
     public function testInvalidBidStrategyFallsBackToAutomatic(): void
     {
         // Gateway drops unknown strategies (documented enum only).

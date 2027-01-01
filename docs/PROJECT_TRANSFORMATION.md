@@ -4,7 +4,13 @@ Master checklist for the transformation specified in `prompts-md/writing-block.m
 `prompts-md/writing-block (1).md`, and `prompts-md/writing-block (2).md`.
 Updated as each phase completes. Status legend: `[ ]` not started · `[~]` in progress · `[x]` done & verified · `[!]` blocked (reason recorded).
 
-Last updated: 2026-12-27
+> **Supersession note (2027-01-01):** this file is a dated phase checklist.
+> Early sections are point-in-time snapshots (e.g. "V1-ONLY" below describes
+> 2026-12-27, since migrated to V2) and must not be read as current state.
+> Current truth lives in `README.md`, `CLAUDE.md`, `docs/ZERNIO_INTEGRATION.md`
+> and the canonical state block in `docs/ENGINEERING_REPORT.md`.
+
+Last updated: 2026-12-27 (phases); supersession banner 2027-01-01
 
 ---
 
@@ -86,7 +92,7 @@ Last updated: 2026-12-27
 - [x] Autonomy boundaries (executor-enforced, not prompt-enforced): NO launch tool exists; budget tool only decreases; pause/resume protective; user `agent_policy` JSON (users.agent_policy) disables posting/pause/budget/resume per user — refusals name the policy key.
 - [x] Money: one AI credit per run (atomic debit, refunded when every provider fails), logged per run.
 - [ ] Live provider verification (Groq/Gemini keys) — AWAITING LIVE CREDENTIALS; sandboxed/offline tests pass.
-- [x] No comments/DM/inbox automation features (explicitly out of scope per spec).
+- [x] Comments/DM/inbox automation shipped later (Unified Inbox, keyword comment-to-DM, DM replies — PRs #29–#32), superseding the earlier exclusion.
 
 ## Phase 6 — Frontend transformation `[~]`
 - [x] Design system (shared UI layer `assets/css/adsbooster-ui.css` + `assets/js/adsbooster-ui.js` on every layout; tokens, focus system, scroll-reveal, count-up, tilt, chart draw-in, reduced-motion respected) + honest-content pass (fake-proof purge). Remaining: wholesale per-screen visual overhaul, incremental.
@@ -124,7 +130,7 @@ Last updated: 2026-12-27
 
 1. **Bundle.social removal is authorized and explicit** — all three prompt files demand Zernio as sole infrastructure (writing-block (1).md rule 7). This superseded the earlier dual-gateway design; `CLAUDE.md` now records the single-gateway architecture. Customer data and connected-account rows were preserved (legacy rows expired, never deleted). Decision record: `docs/ZERNIO_INTEGRATION.md`.
 2. **V2-first with documented V1 exceptions** — every V1 call must be migrated or listed with a reason (spec has no V2 equivalent yet).
-3. **No comments/DM/inbox automation** — Zernio offers them; the product spec explicitly forbids building them.
+3. **Comments/DM/inbox automation** — originally excluded by the writing-block spec; later product direction shipped the Unified Inbox, DM replies and comment-to-DM keyword automation (PRs #29–#32). This supersedes the earlier exclusion.
 4. **Gemini added as AI provider** alongside existing Groq; no image/video generation reintroduction (project constraint from prior deletion of the UGC engines).
 5. **Live SQL exports stay out of git** (public repo); DB audit (Phase 11) runs against a copy.
 

@@ -1,5 +1,9 @@
 # AdBooster — Remediation Report (Attached Audit Findings)
 
+> **Historical session report (2026-12-26).** Counts and statuses below are
+> point-in-time; current truth lives in `docs/ENGINEERING_REPORT.md`
+> (canonical block), `README.md` and `CLAUDE.md`. Not rewritten — history stays history.
+
 Date: 2026-12-26
 Scope: Full cross-check of `find-errors.txt` and `found-error.txt` against source, plus the mandatory gaps required by `prompts-md/writing-block*.md`.
 

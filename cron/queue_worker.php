@@ -70,6 +70,32 @@ function maybeRunAutopilot(callable $log): void
     }
 }
 
+// A/B winner declaration (hourly): pure local-DB pass over variant
+// metrics already synced by cron/pull_campaign_metrics.php. No gateway
+// call is made; the winning variant's budget share is a local record.
+function maybeDeclareAbWinners(callable $log): void
+{
+    try {
+        $stamp = db()->fetchOne("SELECT setting_value FROM site_settings WHERE setting_key = 'ab_winner_last_run'");
+        $last = (int)($stamp['setting_value'] ?? 0);
+        if ($last > 0 && (time() - $last) < 3600) {
+            return;
+        }
+        db()->query(
+            "INSERT INTO site_settings (setting_key, setting_value) VALUES ('ab_winner_last_run', ?)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+            [(string)time()]
+        );
+        require_once __DIR__ . '/../modules/ab_test.php';
+        foreach (ABTest::declareDueWinners() as $d) {
+            $log('[ABTest] Winner declared for campaign #' . $d['campaign_id'] . ' (variant #' . $d['winner_id'] . ').');
+        }
+    } catch (\Throwable $e) {
+        error_log('queue_worker AB winner pass failed: ' . $e->getMessage());
+        $log('[ABTest] winner pass failed: ' . $e->getMessage());
+    }
+}
+
 $args = [];
 foreach (array_slice($argv, 1) as $arg) {
     $kv = explode('=', $arg, 2);
@@ -102,6 +128,7 @@ if (isset($args['once'])) {
         $logger('Post reminders failed: ' . $e->getMessage());
     }
     maybeRunAutopilot($logger);
+    maybeDeclareAbWinners($logger);
     exit($stats['failed'] > 0 ? 1 : 0);
 }
 
@@ -143,5 +170,6 @@ while (true) {
         error_log('Post reminders failed: ' . $e->getMessage());
     }
     maybeRunAutopilot($logger);
+    maybeDeclareAbWinners($logger);
     sleep(2); // Rest worker cycle
 }

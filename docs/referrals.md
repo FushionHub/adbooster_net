@@ -52,9 +52,13 @@ Programme settings** (no code change needed).
 | `referral_referred_bonus` | `5` | Ad credits paid to the **new account** as a welcome bonus |
 | `referral_auto_reward` | `1` | `1` = automatic payout on payment · `0` = manual payout only |
 
-The reward amount is **snapshotted onto the referral row** when the referral is created, so
-changing the default later never rewrites rewards that were already agreed. An admin can
-still adjust an individual referral's amount from the admin table.
+Amounts are USD-canonical credit units: the wallet is NGN, so at payout the
+units are converted once (`credit_units_to_ngn()` at the admin-tunable rate —
+at ₦1,550/USD the defaults credit ≈₦15,500 / ≈₦7,750, **not** ₦10/₦5). The
+**referrer** reward is snapshotted onto the referral row at creation
+(`reward_credits`), so later default changes never rewrite agreed rewards;
+the referred-user bonus is read from current settings at payout time. An
+admin can still adjust an individual referral's amount from the admin table.
 
 ---
 
@@ -108,7 +112,9 @@ move.
 | `referral_auto_reward` is off | `Automatic referral rewards are disabled.` — the referral stays `pending` and can be paid manually |
 | Referrer id invalid or self-referral | `Referral row has no valid referrer.` |
 
-In every one of those cases the referral **stays payable by an admin**.
+In the "auto-reward off" case the referral **stays payable by an admin** manually.
+The other rows are hard refusals (no payment row, invalid referrer, already rewarded)
+and nothing is credited — see §4: a **rejected** referral can never be paid.
 
 ---
 
@@ -173,8 +179,10 @@ $settings = ReferralService::settings();
 $stats    = ReferralService::stats($referrerId);
 ```
 
-`modules/referral_engine.php` is kept as a thin facade over `ReferralService` so older
-call sites keep working.
+`modules/referral_engine.php` is a legacy-compatible engine (own
+`generateCode`/`processReferral`/`getReferralStats`); only
+`rewardForPayment()` delegates to `ReferralService`. New code should call
+`ReferralService` directly.
 
 ---
 
@@ -227,7 +235,7 @@ The file is idempotent — running it twice is harmless.
 ## 7. Testing
 
 ```bash
-php -d extension=php_pdo_mysql.dll vendor/bin/phpunit --filter ReferralServiceTest
+php vendor/bin/phpunit --filter ReferralServiceTest
 ```
 
 `tests/Integration/ReferralServiceTest.php` covers the whole lifecycle: recording, the

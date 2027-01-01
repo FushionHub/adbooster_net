@@ -1,6 +1,6 @@
 # Zernio Integration — Architecture Decision & Endpoint Map
 
-Last updated: 2026-12-27 · Hub: [`docs/PROJECT_TRANSFORMATION.md`](PROJECT_TRANSFORMATION.md)
+Last updated: 2027-01-01 (reconciled with code; test counts live in [`docs/ENGINEERING_REPORT.md`](ENGINEERING_REPORT.md) §canonical state) · Hub: [`docs/PROJECT_TRANSFORMATION.md`](PROJECT_TRANSFORMATION.md)
 
 ## 1. Architecture decision: Zernio is the sole gateway
 
@@ -39,11 +39,15 @@ Rules that follow from this decision (also recorded in `CLAUDE.md`):
 | Dispatcher | `ThirdPartyGateway::makeV2Request($endpoint, $method, $body, $opts)` — the single chokepoint for every gateway call |
 | Async jobs | HTTP 202 + job → `awaitV2Job($jobId)` polls `GET /v2/jobs/{id}` (bounded) |
 | Sandbox | Placeholder API key ⇒ `simulateV2Response()` answers flagged `simulated: true` |
+| Rate limits | 429s capture `Retry-After` (error `details` tree, 60s floor) into `ThirdPartyGateway::$lastRetryAfterSeconds`; `AsyncQueue::failJob()` honours it over generic backoff |
+| Pagination | `fetchAllPages()` follows `cursor`/`limit` + `pagination.nextCursor`/`hasMore` (bounded page count); `listExternalPosts(['allPages' => true])` uses it |
+| Service facades | `modules/ZernioServices.php` — `ZernioClient`, `ZernioProfileService`, `ZernioAccountService`, `ZernioPublishingService`, `ZernioSchedulingService`, `ZernioAdvertisingService`, `ZernioCampaignService`, `ZernioAdSetService`, `ZernioAdService`, `ZernioAudienceService`, `ZernioAnalyticsService`, `ZernioConversionService`, `ZernioWhatsAppService`, `ZernioGoogleBusinessService`, `ZernioInboxService`, `ZernioAutomationService`, `ZernioWebhookService` — thin 1:1 delegations over the gateway (single HTTP boundary) |
 
 V2 conventions implemented: `id` (not `_id`), cursor pagination
 (`pagination.nextCursor`/`hasMore`), single-resource responses, one error envelope
-(`error.code/message/retryable/requestId`), `Idempotency-Key` on writes, 202+job
-polling.
+(`error.code/message/retryable/requestId` + `details` preserved),
+explicit per-call-site `Idempotency-Key` on writes (`makeV2Request` adds
+none of its own — it forwards `$opts['headers']` verbatim), 202+job polling.
 
 ## 3. V1-exception list
 
@@ -60,7 +64,7 @@ endpoint has no V2 equivalent, it must be added here with a reason **and** a
 | Purpose | Call |
 |---|---|
 | Connect URL | `POST /v2/connections {platform, profileId, redirectUrl}` → `{authUrl, status}` |
-| Per-user profile | `POST|GET /v2/profiles` with `externalId = adsbooster_user_{id}` (`ensureZernioProfileId($userId, 'organic')`) |
+| Per-user profile | `POST|GET /v2/profiles` with `externalId = adsbooster_user_{id}` (`ensureZernioProfileId($userId, 'organic')`). Agencies: dedicated per-client profiles via `ensureZernioClientProfileId($agencyUserId, $clientAccountId, $journey)` — scope column `zernio_profiles.client_id`, externalId suffix `_client_{id}` |
 | Connected profiles | `GET /v2/accounts` (fail-closed when simulated) |
 | Publish | `POST /v2/posts` (`createOrganicPost`) |
 | Post analytics | `GET /v2/metrics/posts` (`getOrganicPostAnalytics`) |
@@ -79,7 +83,11 @@ endpoint has no V2 equivalent, it must be added here with a reason **and** a
 | Detail / status / budget / delete | `GET|PATCH|DELETE /v2/campaigns/{id}` |
 | Telemetry | `GET /v2/metrics/campaigns` |
 | Targeting suggestions | `GET /v2/ad-accounts/{id}/targeting/search` |
-| Conversions (Meta CAPI / TikTok Events) | `POST /v2/tracking/conversions` (`sendConversionEvent`, V2 SocialAccount + destination id) |
+| Conversions (Meta CAPI / TikTok Events) | `POST /v2/tracking/events` (`sendTrackingEvent`, owner's profileId + `Idempotency-Key: {eventId}-{eventTime}`) — the production path behind `modules/server_tracking.php`. `sendConversionEvent()` (`tracking/conversions`, account+destination) is the legacy helper and is not on the hot path |
+| Campaign patch (name/bidding) | `PATCH /v2/campaigns/{id}` (`updateCampaign`) — worker job `zernio_update_campaign`, local row syncs only on confirmation |
+| Campaign targeting patch | `PATCH /v2/campaigns/{id}/targeting` (`patchCampaignTargeting`, structured fields only) |
+| Bidding / placements / flight | `bidStrategy`/`bidAmount`/`roasAverageFloor`, `placements{publisherPlatforms,facebookPositions,…}`, `startDate`/`endDate` whitelists in `launchPaidCampaign` (create-ad UI + worker spec) |
+| WhatsApp channel | `GET|POST /v2/channels/whatsapp/{accountId}/templates`, `GET …/business-profile`, `GET …/flows` (`listWhatsAppTemplates`/`createWhatsAppTemplate`/`getWhatsAppBusinessProfile`/`listWhatsAppFlows`); creation is worker job `zernio_wa_template` |
 
 ### Data model
 
@@ -88,9 +96,17 @@ endpoint has no V2 equivalent, it must be added here with a reason **and** a
   `account_type='ad_account'`.
 - External ids written only by `cron/queue_worker.php` from confirmed answers:
   `ad_campaigns.zernio_campaign_id`, `scheduled_posts.gateway_post_id`.
-- Queue job types: `organic_publish_post`, `organic_cancel_post`,
-  `organic_promote_ad`, `zernio_launch_ad`, `zernio_toggle_status`,
-  `zernio_send_conversion`.
+- Queue job types (`AsyncQueue::JOB_TYPES`): `organic_publish_post`,
+  `organic_cancel_post`, `organic_promote_ad`, `zernio_launch_ad`,
+  `zernio_toggle_status`, `zernio_set_budget`, `zernio_delete_campaign`,
+  `zernio_update_campaign`, `zernio_send_conversion`,
+  `zernio_google_business_post`, `zernio_review_reply`, `zernio_poll_leads`,
+  `zernio_webhook_event`, `zernio_comment_private_reply`, `zernio_inbox_reply`,
+  `zernio_boost_post`, `zernio_wa_template`.
+- Worker piggybacks (same `cron/queue_worker.php`, throttled via
+  `site_settings` stamps): AI Autopilot evaluation (~20 min,
+  `AiAutopilot::evaluateUser()` — jobs only, never direct gateway calls),
+  A/B winner declaration (hourly, local-DB pass), post reminders (per cycle).
 
 ## 5. Honesty guards (simulated data)
 
@@ -105,10 +121,16 @@ endpoint has no V2 equivalent, it must be added here with a reason **and** a
 ## 6. Verification
 
 ```bash
-DB_PORT=3307 DB_NAME=adsbooster_test php vendor/bin/phpunit   # 224 tests / 633 assertions
-DB_PORT=3307 DB_NAME=adsbooster php database/smoke_gateways.php          # 40 checks
-DB_PORT=3307 DB_NAME=adsbooster php database/smoke_simulated_guards.php  # 5 checks
+# Test DB on the default port (3306) or any isolated mysqld via DB_PORT:
+php vendor/bin/phpunit                                            # full suite (Unit + Integration, DB-backed)
+DB_NAME=adsbooster php database/smoke_gateways.php                # 40 executed checks
+DB_NAME=adsbooster php database/smoke_simulated_guards.php        # 5 checks
+DB_PORT=3307 DB_NAME=adsbooster_test php vendor/bin/phpunit       # same, against an isolated instance
 ```
+
+Current counts are maintained in `docs/ENGINEERING_REPORT.md` (§ canonical
+state) — this file intentionally carries no test totals, so the two can
+never drift apart again.
 
 Journey separation is asserted: an ad-account state can never be consumed by the
 organic journey and vice versa (`zernio_organic` vs `zernio` provider labels).

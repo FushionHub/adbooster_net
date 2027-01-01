@@ -170,6 +170,7 @@ $old = [
     'end_date'          => '',
     'placements'        => [],
     'lead_form_custom_questions' => '',
+    'execution_mode'  => trim((string)($_GET['execution_mode'] ?? 'autopilot')) === 'copilot' ? 'copilot' : 'autopilot',
     'media_url'       => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? '')),
     'media_type'      => 'image',
     'media_thumb'     => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? ''))
@@ -177,6 +178,40 @@ $old = [
 
 // Fetch user's saved audiences (creative media is attached by direct upload)
 $userAudiences = db()->fetchAll("SELECT * FROM audience_segments WHERE user_id = ? ORDER BY name ASC", [$userId]);
+
+// Organic Winner → Paid Ad handoff (audit G): ?post_id=N loads the owner's
+// OWN published post into the launcher — caption→primary text, media URL +
+// detected type (video exts map to video, fixing the old forced-image bug),
+// platform chip mapped to its ad network. Nothing launches until the user
+// reviews and submits the form; foreign/unpublished ids are ignored loudly.
+$winnerHandoff = null;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && (int)($_GET['post_id'] ?? 0) > 0) {
+    $srcPost = db()->fetchOne(
+        "SELECT id, platform, caption, media_url, media_type FROM scheduled_posts WHERE id = ? AND user_id = ? AND status = 'published'",
+        [(int)$_GET['post_id'], $userId]
+    );
+    if ($srcPost) {
+        $winnerHandoff = $srcPost;
+        $old['primary_text'] = trim((string)($srcPost['caption'] ?? '')) !== '' ? (string)$srcPost['caption'] : $old['primary_text'];
+        $srcMedia = trim((string)($srcPost['media_url'] ?? ''));
+        if ($srcMedia !== '') {
+            $old['media_url'] = $srcMedia;
+            $old['media_thumb'] = $srcMedia;
+            $srcExt = strtolower(pathinfo($srcMedia, PATHINFO_EXTENSION));
+            $old['media_type'] = in_array($srcExt, ['mp4', 'mov', 'webm', 'm4v'], true) || ($srcPost['media_type'] ?? '') === 'video' ? 'video' : 'image';
+        }
+        $netMap = ['facebook' => 'meta', 'instagram' => 'meta', 'meta' => 'meta', 'tiktok' => 'tiktok', 'twitter' => 'x', 'x' => 'x', 'linkedin' => 'linkedin', 'pinterest' => 'pinterest', 'youtube' => 'google'];
+        $srcPlatform = strtolower(trim((string)($srcPost['platform'] ?? '')));
+        if (isset($netMap[$srcPlatform])) {
+            $old['platform'] = $netMap[$srcPlatform];
+        }
+        if (trim($old['campaign_name']) === '' || str_contains((string)$old['campaign_name'], 'Summer')) {
+            $old['campaign_name'] = 'Boost: ' . mb_substr(trim((string)$srcPost['caption']), 0, 60);
+        }
+    } else {
+        $errors[] = 'That post could not be loaded for the winner handoff (it must be your own published post).';
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify()) {
@@ -192,6 +227,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $old['campaign_name']   = trim($_POST['campaign_name'] ?? '');
         $old['objective']       = trim($_POST['objective'] ?? 'traffic');
         $old['budget_type']     = trim($_POST['budget_type'] ?? 'daily');
+        $old['execution_mode']  = trim((string)($_POST['execution_mode'] ?? 'autopilot')) === 'copilot' ? 'copilot' : 'autopilot';
         $old['budget_amount']   = trim($_POST['budget_amount'] ?? '');
         $old['campaign_days']   = trim($_POST['campaign_days'] ?? '30');
         $old['age_min']         = trim($_POST['age_min'] ?? '18');
@@ -287,6 +323,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = $selectedPlatform === 'whatsapp'
                 ? 'Connect a verified Meta ad account before launching Click-to-WhatsApp ads.'
                 : 'Connect a verified ' . ($dispatchPlatforms[$selectedPlatform]['label'] ?? $selectedPlatform) . ' ad account before launching.';
+        }
+
+        // Pre-flight policy scan (audit F): text-only PolicyScanner runs
+        // BEFORE any debit/enqueue; a non-compliant score (<70) blocks the
+        // launch with the scanner's own messages. Scanner infra failures
+        // are logged and do not block (the gateway's own /validations
+        // pre-flight still runs at launch in the worker).
+        if ($old['headline'] !== '' || $old['primary_text'] !== '') {
+            try {
+                require_once __DIR__ . '/modules/policy_scanner.php';
+                $scan = PolicyScanner::scan(
+                    trim($old['headline'] . "\n" . $old['primary_text']),
+                    ($old['media_url'] ?? '') !== '' && filter_var($old['media_url'], FILTER_VALIDATE_URL) ? $old['media_url'] : null,
+                    $selectedPlatform !== '' ? $selectedPlatform : 'meta'
+                );
+                try {
+                    PolicyScanner::logScan($userId, null, null, (int)$scan['score'], (array)$scan['issues']);
+                } catch (\Throwable $logErr) {
+                    error_log('PolicyScanner logScan skipped: ' . $logErr->getMessage());
+                }
+                if (empty($scan['compliant'])) {
+                    foreach ((array)$scan['issues'] as $issue) {
+                        $errors[] = 'Policy check (' . (int)$scan['score'] . '/100): ' . (string)($issue['message'] ?? 'content issue');
+                    }
+                    if (($scan['issues'] ?? []) === []) {
+                        $errors[] = 'Policy check scored ' . (int)$scan['score'] . '/100 — please revise the copy before launching.';
+                    }
+                }
+            } catch (\Throwable $scanErr) {
+                error_log('PolicyScanner unavailable in create-ad: ' . $scanErr->getMessage());
+            }
         }
 
         // Destination contract (Meta destinations: WhatsApp / Messenger /
@@ -460,7 +527,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'destination_url'    => $old['destination_url'],
                             'creative_media_url' => $creativePath,
                             'status'             => 'pending',
-                            'autopilot_enabled'  => 1
+                            'autopilot_enabled'  => (($old['execution_mode'] ?? 'autopilot') === 'autopilot' ? 1 : 0),
+                            'execution_mode'     => (($old['execution_mode'] ?? 'autopilot') === 'copilot' ? 'copilot' : 'autopilot')
                         ]);
 
                         db()->insert('transactions', [
@@ -590,6 +658,12 @@ require_once __DIR__ . '/includes/app_header.php';
         </div>
     </div>
 
+    <?php if (!empty($winnerHandoff)): ?>
+        <div class="alert alert-success bg-success bg-opacity-10 border border-success border-opacity-25 rounded-4 p-3 mb-4">
+            <i class="ph ph-trophy"></i> Organic Winner handoff loaded from your published post #<?= (int)$winnerHandoff['id'] ?> on <?= e(ucfirst((string)$winnerHandoff['platform'])) ?> — copy, media<?= $old['media_type'] === 'video' ? ' (video detected)' : '' ?> and network are prefilled below. Review everything, set your budget, then launch; nothing has been queued yet.
+        </div>
+    <?php endif; ?>
+
     <?php if (!empty($errors)): ?>
         <div class="alert alert-danger bg-danger bg-opacity-10 border border-danger border-opacity-25 text-danger rounded-4 p-3 mb-4">
             <ul class="mb-0 ps-3">
@@ -677,6 +751,16 @@ require_once __DIR__ . '/includes/app_header.php';
                                 <?php endforeach; ?>
                             </select>
                         </div>
+                    </div>
+
+                    <!-- Pilot mode (audit D): autopilot acts directly; copilot proposes for approval -->
+                    <div class="mb-4">
+                        <label for="execution_mode" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Automation mode</label>
+                        <select id="execution_mode" name="execution_mode" class="form-select" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                            <option value="autopilot" <?= ($old['execution_mode'] ?? 'autopilot') !== 'copilot' ? 'selected' : '' ?>>Autopilot — AI pauses/scales automatically within your guardrails</option>
+                            <option value="copilot" <?= ($old['execution_mode'] ?? '') === 'copilot' ? 'selected' : '' ?>>Copilot (approve-first) — AI proposes pauses/budget moves; you approve each one</option>
+                        </select>
+                        <span style="font-size:11px;color:var(--fg3);display:block;margin-top:6px;">Copilot campaigns are never mutated automatically: every proposed pause or budget increase waits for your 1-click approval on the dashboard.</span>
                     </div>
 
                     <!-- Bidding, flight window & placements (documented V2 fields) -->

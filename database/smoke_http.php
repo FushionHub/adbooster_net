@@ -163,7 +163,7 @@ try {
     }
 
     $home = $http('GET', '/');
-    check('homepage shows live network counter (no fabricated stats)', str_contains($home['body'], 'Networks Live'));
+    check('homepage shows live network counter (no fabricated stats)', str_contains($home['body'], 'permission-dependent'));
     check('homepage has no invented success-rate/customer-count', !str_contains($home['body'], '45355') && !str_contains($home['body'], '>94%<'));
 
     foreach (['/server-tracking', '/google-business', '/team-manage', '/dashboard'] as $page) {

@@ -17,7 +17,7 @@ This document provides a comprehensive, production-grade guide for deploying, co
 4. [Third-Party Services & API Keys](#4-third-party-services--api-keys)
    - [Groq Cloud AI Engine](#groq-cloud-ai-engine)
    - [SMTP Email Delivery (PHPMailer)](#smtp-email-delivery-phpmailer)
-   - [Payment Gateways (Stripe & Paystack)](#payment-gateways-stripe--paystack)
+   - [Payment Gateways (Paystack & Flutterwave)](#payment-gateways-paystack--flutterwave)
 5. [Core Subsystems Verification](#5-core-subsystems-verification)
    - [Two-Factor Authentication (2FA)](#two-factor-authentication-2fa)
    - [Blog & CKEditor 5 CMS](#blog--ckeditor-5-cms)
@@ -53,7 +53,7 @@ Adsbooster.net is engineered as a high-performance, low-latency, modular PHP pla
                │                              │
 ┌──────────────▼─────────────┐ ┌──────────────▼───────────────┐
 │     MySQL 8.0+ / MariaDB   │ │  External Cloud Services     │
-│   50 Tables (InnoDB, UTF8) │ │  - Groq AI (LLM text)        │
+│   80 Tables (InnoDB, UTF8) │ │  - Groq AI (LLM text)        │
 │   Database: `adsbooster`   │ │  - Groq AI (text) + rules AI │
 │                            │ │  - SMTP Email Gateways       │
 └────────────────────────────┘ └──────────────────────────────┘
@@ -70,7 +70,7 @@ Adsbooster.net is engineered as a high-performance, low-latency, modular PHP pla
 | **RAM**              | 2 GB                                          | 4 GB - 8 GB                   |
 | **Storage**          | 20 GB SSD                                     | 50 GB NVMe                    |
 | **PHP**              | PHP 8.3.38+ or 8.4.29+ (8.2 and older are EOL) | Latest PHP 8.4.x          |
-| **Database**         | MySQL 5.7+ or MariaDB 10.3+                   | MySQL 8.0.36+ or MariaDB 11.x |
+| **Database**         | MySQL 8.0+ or MariaDB 10.3+                   | MySQL 8.0.36+ or MariaDB 11.x |
 
 ### Required PHP Extensions
 Ensure the following extensions are compiled and enabled in `php.ini`:
@@ -82,8 +82,8 @@ extension=mbstring
 extension=fileinfo
 extension=gd
 extension=intl
-extension=zip
 ```
+(`zip` is **not** required — no application code path uses `ZipArchive`.)
 
 ---
 
@@ -135,19 +135,21 @@ CREATE DATABASE `adsbooster`
 ```
 
 3. Configure database credentials (Step 3 below), then open the site once in
-   a browser: the guarded self-installer creates every missing table, seed
-   setting and the gateway configuration by itself. You do **not** import SQL
-   by hand — this is the canonical bootstrap (see `docs/installation.md`).
-   `database/adsbooster_complete.sql` ships only as a reference/manual
-   alternative for operators who prefer phpMyAdmin imports; the guarded
-   installer (`database/install.php`, invoked from the bootstrap) still
-   guarantees any tables still missing afterwards.
+   a browser: the guarded self-installer executes the bundled
+   `database/adsbooster_complete.sql` (the canonical schema dump — 80
+   tables) and then guarantees every missing table, seed setting and the
+   gateway configuration via SchemaGuard. You do **not** import SQL by
+   hand — this is the canonical bootstrap (see `docs/installation.md`).
+   Manual phpMyAdmin import of the same dump is equivalent.
 
 4. (Optional, legacy/manual installs only) Re-run the gateway migration if
    you imported a pre-Zernio-only dump:
 ```bash
 php /var/www/adsbooster/database/migrate_gateways.php
 ```
+   ⚠️ **Destructive:** this script `DROP`s and rebuilds `connected_accounts`.
+   Back up the database first; never run it against a live production DB
+   without a verified restore point.
 
 ---
 
@@ -155,9 +157,10 @@ php /var/www/adsbooster/database/migrate_gateways.php
 
 #### 1. Database Connection (`config/db.php`)
 Credentials resolve in this order (`config/db.php` — class properties, no
-`define()`s to edit): `config/db.local.php` → environment variables →
-localhost defaults (refused on non-local hosts). Either create
-`config/db.local.php` (git-ignored, blocked from web access):
+`define()`s to edit): class defaults → `config/db.local.php` → environment
+variables (env wins, per-field override) → localhost defaults (refused on
+non-local hosts). Either create `config/db.local.php` (git-ignored, blocked
+from web access) or set the env vars:
 
 ```php
 <?php
@@ -174,41 +177,25 @@ return [
 web-server environment. Every PDO connection uses `charset=utf8mb4`.
 
 #### 2. Site URL & Environment Settings (`config/site_setting_and_config.php`)
-Ensure `BASE_URL` reflects your live domain:
-```php
-// Example for local development:
-define('BASE_URL', 'http://localhost/adsbooster');
-
-// Example for production domain:
-define('BASE_URL', 'https://adsbooster.net');
-```
+`BASE_URL` is **derived automatically** from the request host (scheme +
+host allow-list; the bootstrap early-returns if `BASE_URL` is already
+defined, so a stray `define()` wins silently — do not add one). To serve
+multiple hostnames, extend the allow-list via the `ADSBOOSTER_ALLOWED_HOSTS`
+env var (comma-separated); unknown hosts fall back to `adsbooster.net`.
+For local development just browse to your vhost (e.g.
+`http://localhost/adsbooster`) — nothing to configure.
 
 #### 3. API Keys & Third-Party Gateways (`config/apikeys.php`)
-Configure your live API keys in `config/apikeys.php` or via **Admin → Settings** in the dashboard:
-```php
-return [
-    // Unified Gateway (Zernio V2 — the sole provider)
-    // Base URLs are canonical and forced in modules/ThirdPartyGateway.php —
-    // stale DB rows can never point requests at retired endpoints.
-    'zernio_api_key'         => 'zrn_live_your_key_here',
-
-    // AI Engines (text only — image/video generation was retired 2026-12)
-    'groq_api_key'           => 'gsk_your_groq_api_key_here',
-    'nvidia_api_key'         => 'nvapi_your_nvidia_nim_key_here',
-
-    // Transactional Email Delivery (PHPMailer)
-    'smtp_host'              => 'smtp.sendgrid.net',
-    'smtp_port'              => 587,
-    'smtp_user'              => 'apikey',
-    'smtp_pass'              => 'your_smtp_password_here',
-    'smtp_from_email'        => 'no-reply@adsbooster.net',
-    'smtp_from_name'         => 'Adsbooster.net',
-
-    // Payment Gateways
-    'paystack_secret'        => 'sk_live_...',
-    'flutterwave_secret'     => 'FLWSECK_LIVE-...',
-];
-```
+`config/apikeys.php` defines **constants** (`ZERNIO_API_KEY`,
+`PAYSTACK_SECRET_KEY`, `FLUTTERWAVE_SECRET_KEY`, `GROQ_API_KEY`,
+`GEMINI_API_KEY`, `NVIDIA_API_KEY`, `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS`/…)
+— it is **not** a `return [...]` array, and example keys in that shape are
+silently ignored. Provision live keys via, in resolution order:
+environment variables → `config/keys.local.php` (git-ignored) →
+encrypted `site_settings` (admin panel shows gateway/payment keys
+**read-only**; the save loop silently drops `zernio_*`, `paystack_*` and
+`flutterwave_*` keys by deliberate policy — see "Admin Key Policy" below).
+Never commit live keys into `config/apikeys.php`.
 
 ---
 
@@ -316,11 +303,11 @@ sudo systemctl reload nginx
 
 In `/etc/php/8.3/fpm/php.ini` or `/etc/php/8.3/apache2/php.ini`:
 ```ini
-upload_max_filesize = 32M
-post_max_size = 48M
+upload_max_filesize = 50M
+post_max_size = 64M
 memory_limit = 256M
 max_execution_time = 120
-date.timezone = UTC
+date.timezone = Africa/Lagos
 session.cookie_httponly = 1
 session.cookie_samesite = "Lax"
 expose_php = Off
@@ -331,13 +318,13 @@ expose_php = Off
 ## 4. Third-Party Services & API Keys
 
 ### Groq Cloud LPU (text) + NVIDIA NIM fallback
-Adsbooster utilizes Groq's high-speed LPUs for ultra-fast ad copy generation, campaign audits, P2P AI chat, and resume parsing. (Image and video generation engines were retired in December 2026 — creatives are attached by direct upload; the AI now focuses on ads optimization, A/B testing and competitive briefs.)
+Adsbooster utilizes Groq's high-speed LPUs for ultra-fast ad copy generation, campaign audits, and P2P AI chat (text only). (Image and video generation engines were retired in December 2026 — creatives are attached by direct upload; the AI now focuses on ads optimization, A/B testing and competitive briefs. Portfolio/resume features were also retired and must not be re-added.)
 1. Obtain a Groq API key from [Groq Console](https://console.groq.com/keys); NVIDIA NIM is the automatic text fallback.
 2. The system automatically handles model failovers in priority order:
-   - Text (Groq): `openai/gpt-oss-120b` (Default High Performance), `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, `llama-3.3-70b-versatile`
+   - Text (Groq): `llama-3.3-70b-versatile` (first — established model), `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`
    - Text (NVIDIA NIM fallback): `mistralai/mistral-large-4-1t-a52b`, `deepseek-ai/deepseek-v4.1-flash`
-3. Enter keys under `'groq_api_key'` / `'nvidia_api_key'` (Admin → Settings or `config/keys.local.php`), or set the `GROQ_API_KEY` / `NVIDIA_API_KEY` environment variables.
-4. If external AI endpoints suffer transient timeouts, a first-party heuristic fallback keeps the session alive.
+3. Enter keys via `config/keys.local.php` or the `GROQ_API_KEY` / `NVIDIA_API_KEY` / `GEMINI_API_KEY` environment variables (Admin → Settings stores AI-provider keys in the encrypted settings layer; gateway/payment keys remain env/file-only by policy).
+4. If every provider fails, generation fails honestly and the credit is refunded — there is intentionally **no** heuristic/template fallback pretending to be AI.
 
 ### Single-Gateway Integration: Zernio V2
 Adsbooster routes **100% of external platform traffic exclusively through one unified third-party gateway** — Zernio — eliminating the need to register and maintain individual direct platform developer applications (direct Meta Graph, TikTok Marketing, Google Ads API, Snapchat Marketing API). Bundle.social was retired as a provider in 2026: organic publishing, ad campaigns, calendar and conversion tracking all run on Zernio. See `docs/ZERNIO_INTEGRATION.md` for the full endpoint map and the V1-exception list.
@@ -403,14 +390,13 @@ After deployment, test the following endpoints to verify all components:
 | `/index.php`               | Homepage with dynamic Verified Directory & Reviews showcase              | HTTP 200         |
 | `/marketplace.php`         | Business & Product Directory with WhatsApp/Phone filters                 | HTTP 200         |
 | `/post-creator.php`        | Direct media upload with live preview → multi-network publish            | HTTP 200 (login) |
-| `/ugc-generator.php`       | RETIRED — redirects to the Post Composer                                  | HTTP 302         |
-| `/ugc-video-studio.php`    | RETIRED — redirects to the Ad Launcher                                    | HTTP 302         |
+| `/api/v1/ugc.php`          | RETIRED — AI UGC generation deleted 2026-12; shim answers 410 GONE        | HTTP 410         |
 | `/developer-docs.php`      | Encyclopedic A–Z Developer Documentation & code generators               | HTTP 200         |
 | `/api-settings.php`        | Master API Key console, Rate limit monitor & Webhook Tester              | HTTP 200         |
 | `/status.php`              | Live service uptime & network latency telemetry                          | HTTP 200         |
 | `/security-2fa.php`        | Google Authenticator RFC 6238 & Email OTP 2FA setup                      | HTTP 200         |
 | `/admin-login.php`         | Administrative login with TOTP 2FA verification challenge                | HTTP 200         |
-| `/admin/index.php`         | Admin dashboard — 25 modules, user management, maintenance mode          | HTTP 200 (admin) |
+| `/admin/index.php`         | Admin dashboard — 34 admin pages, user management, maintenance mode      | HTTP 200 (admin) |
 | `/portfolio.php?u=demo`    | Dedicated public portfolio view (accessible without login)               | HTTP 200         |
 | `/reviews.php`             | Community review submission portal (Pro vs Free 5-day rule)              | HTTP 200         |
 | `/send-email.php`          | Outbound HTML Email Studio with CKEditor 5                               | HTTP 200         |
@@ -438,31 +424,42 @@ sudo crontab -u www-data -e
 
 Add the following production schedule:
 ```cron
-# 1. Publish due scheduled posts via Zernio Gateway (runs every minute)
-* * * * * php /var/www/adsbooster/cron/publish_scheduled_posts.php >> /var/log/adsbooster_cron.log 2>&1
-
-# 2. Async queue worker — EXECUTES every queued gateway job: organic post
-#    dispatch, campaign launch/pause, conversion events (runs every minute).
+# 1. Async queue worker — EXECUTES every queued gateway job: organic post
+#    dispatch, campaign launch/pause/budget/delete/patch, conversion events,
+#    inbox/boost/WhatsApp-template jobs (runs every minute).
 #    Without this entry NOTHING external ever executes: no scheduled post is
 #    published, no paid campaign launches, and queued jobs sit in
-#    async_job_queue forever.
+#    async_job_queue forever. Piggybacks (throttled, same process): AI
+#    Autopilot evaluation (~20 min), A/B winner declaration (hourly),
+#    post reminders (every cycle).
 * * * * * php /var/www/adsbooster/cron/queue_worker.php --once >> /var/log/adsbooster_cron.log 2>&1
+
+# 2. Safety-net producer: scans for due scheduled_posts rows whose queue
+#    insert was missed and enqueues them (publishing itself is the worker's
+#    job — this script makes no gateway call). Every minute.
+* * * * * php /var/www/adsbooster/cron/publish_scheduled_posts.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 3. Ingest real-time campaign performance metrics from Zernio Ads Gateway (hourly)
 0 * * * * php /var/www/adsbooster/cron/pull_campaign_metrics.php >> /var/log/adsbooster_cron.log 2>&1
 
-# 4. Autonomous AI Media Buyer & Anti-Burn Kill-Switch daemon (every 15 minutes)
+# 4. Legacy AI Media Buyer rules daemon (every 15 minutes). The newer
+#    AiAutopilot SCALE/HOLD/REWORK/KILL pass also runs inside queue_worker
+#    above; both only enqueue jobs and dedupe by queue subject keys.
 */15 * * * * php /var/www/adsbooster/cron/auto_buyer_daemon.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 5. Campaign Doctor — Health analysis & safe autopilot optimizations (daily at 03:00 UTC)
 0 3 * * * php /var/www/adsbooster/cron/campaign_doctor.php >> /var/log/adsbooster_cron.log 2>&1
 
-# 6. A/B Split Test Winner Evaluation & budget reallocation (daily at 04:00 UTC)
+# 6. A/B Split Test Winner Evaluation (daily at 04:00 UTC) — belt-and-braces;
+#    queue_worker already declares due winners hourly.
 0 4 * * * php /var/www/adsbooster/cron/ab_test_winner.php >> /var/log/adsbooster_cron.log 2>&1
 
 # 7. Check wallet auto-refill thresholds and notifications (hourly at :30)
 30 * * * * php /var/www/adsbooster/cron/auto_refill_check.php >> /var/log/adsbooster_cron.log 2>&1
 ```
+
+> This is the canonical schedule. `docs/installation.md` mirrors it —
+> if the two ever disagree, this file (and the cron file headers) win.
 
 ---
 
@@ -486,7 +483,7 @@ Add the following production schedule:
 Directly request a non-existent URL (e.g., `https://your-domain.com/non-existent-page`) to test `404.php`, or visit `/500.php` / `/403.php` to verify dark-mode error styling and redirection buttons.
 
 #### Q: What if Groq AI returns a 404 model error?
-The `AIEngine` class in `modules/ai_engine.php` includes automated model failovers. If `openai/gpt-oss-120b` is unavailable, it cascades to `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, and local heuristic synthesis without terminating user sessions.
+The `AIEngine` class in `modules/ai_engine.php` includes automated model failovers. If `llama-3.3-70b-versatile` is unavailable it cascades to `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, then Gemini/NVIDIA text providers; if all fail, the credit is refunded and the failure is reported — no fabricated fallback text is ever returned.
 
 #### Q: Where are email dispatch audit logs stored?
 All outbound emails sent through `EmailService::sendBrandedMail` or `EmailService::sendDirectEmail` are logged in the `email_logs` MySQL table with status, recipient, and timestamps.

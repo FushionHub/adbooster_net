@@ -1,6 +1,6 @@
 # Adsbooster Test Suite
 
-PHPUnit 11 test suite for Adsbooster.net (PHP 8.4, vanilla PHP app).
+PHPUnit 11 test suite for Adsbooster.net (PHP 8.3.38+ / 8.4.29+, vanilla PHP app).
 
 ## Layout
 
@@ -8,30 +8,41 @@ PHPUnit 11 test suite for Adsbooster.net (PHP 8.4, vanilla PHP app).
 phpunit.xml                     # suite config + DB env for integration tests
 tests/bootstrap.php             # autoload only (DB connects lazily)
 tests/make-test-db.php          # one-time: clones dev schema into adsbooster_test
-tests/Unit/                     # pure logic — no MySQL, no network
+tests/Unit/                     # logic tests (several DO use the test DB — see below)
 tests/Integration/              # real DB against the adsbooster_test clone
-tests/php_pcov.dll              # (local, gitignored) PCOV coverage driver
+tests/php_pcov.dll              # (local, gitignored) PCOV coverage driver, Windows only
 ```
+
+Canonical, current totals live in `docs/ENGINEERING_REPORT.md`
+(§ canonical state) — this file intentionally carries no test counts.
 
 ## Running
 
 ```bash
-composer test              # full suite (loads pdo_mysql for integration tests)
-composer test:unit         # unit suite only (no MySQL needed)
+composer test              # full suite (Unit + Integration)
+composer test:unit         # tests/Unit only
 composer test:coverage     # full suite + line coverage (needs PCOV/Xdebug)
 ```
 
-If the CLI PHP does not load `pdo_mysql` by default (winget PHP does not),
-the `composer test` script already injects it. Manually:
+Both suites run against the isolated `adsbooster_test` database (several
+"Unit" tests are DB-backed — heartbeat, tracking events, webhook custody —
+so a MySQL test DB must be reachable; CI provides a MySQL 8.4 service).
+Point PHPUnit at it via `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` /
+`DB_PASS` (defaults in `phpunit.xml`: 127.0.0.1:3306, `adsbooster_test`,
+root/empty). Example against an isolated instance on 3307:
 
 ```bash
-php -d extension=php_pdo_mysql.dll vendor/bin/phpunit
+DB_PORT=3307 vendor/bin/phpunit
 ```
+
+On Windows winget PHP builds that don't load `pdo_mysql` by default:
+`php -d extension=php_pdo_mysql.dll vendor/bin/phpunit` (Laravel-style
+`.dll` flag is Windows-only — never use it on Linux/cPanel).
 
 ## Coverage
 
 ```bash
-# PCOV driver (already downloaded to tests/php_pcov.dll, gitignored):
+# PCOV driver (Windows local installs; gitignored):
 php -d extension=php_pdo_mysql.dll -d extension=tests/php_pcov.dll \
     -d pcov.enabled=1 vendor/bin/phpunit --coverage-text
 ```
@@ -46,7 +57,7 @@ in `phpunit.xml` (`DB_NAME=adsbooster_test`). The `Database` class honours
 Recreate the clone after schema changes:
 
 ```bash
-php -d extension=php_pdo_mysql.dll tests/make-test-db.php
+php tests/make-test-db.php
 ```
 
 Every test creates its own sandboxed rows and deletes them in `tearDown()`,
@@ -54,7 +65,8 @@ so the test DB stays clean and tests are independent.
 
 ## Conventions
 
-- Unit tests target pure logic: TOTP math, gateway registry, validation contract.
+- Unit tests target pure logic: TOTP math, gateway registry, validation contract
+  (a subset is DB-backed against `adsbooster_test` — see above).
 - Integration tests target DB-backed financial logic: escrow payout math,
   wallet crediting, 2FA persistence/recovery.
 - `initiatePayment()`'s happy path performs a **live gateway HTTP call** and

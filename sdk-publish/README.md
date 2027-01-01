@@ -4,8 +4,10 @@ Official JavaScript / TypeScript client for the **Adsbooster.net REST API v1** �
 campaigns, multi-network social publishing, server-side CAPI conversions,
 credits and webhooks. Zero dependencies, Node ≥ 18 and modern browsers.
 
-> v1.2.0 — the `client.ugc` namespace was removed: the AI UGC image studio was
-> retired. Attach creatives by URL via `posts.create({ media_url })`.
+> v1.2.1 — the `client.ugc` namespace was removed: the AI UGC image studio was
+> retired. Attach creatives by URL via `posts.create({ media_url })`. The
+> build served at `/api/v1/sdk/adsbooster.js` is byte-identical to the npm
+> UMD build (`api/v1/sdk/adsbooster.js` ≙ this package's `adsbooster.js`).
 
 ## Install
 
@@ -48,9 +50,11 @@ All amounts are **Nigerian Naira (₦)** — the platform currency end-to-end.
 | `client.credits` | `balance()` |
 | `client.directory` | `list({category,q,limit})` · `createListing(payload)` |
 | `client.reviews` | `list()` · `submit({rating,review_text})` |
-| `client.capi` | `forward(payload)` — server-side conversion events |
-| `client.webhooks` | `list()` · `create({url})` · `remove(id)` |
+| `client.capi` | `track(payload)` — forward a server-side conversion event (requires `pixel_token`) · `scriptUrl()` — browser tracking script URL |
+| `client.webhooks` | `list()` · `test(url)` — signed test ping to a registered endpoint · `testPingUrl(url)` — deprecated console URL builder |
+| `Adsbooster.webhooks` (module export) | `sign(rawBody, secret)` / `verify(rawBody, signature, secret)` — Node-only HMAC helpers (`require('adsbooster-js-sdk').webhooks`) |
 | `client.publicAnalytics` | `feed(view)` — public aggregate feed, no auth |
+| `client.integrations` | Node.js only, optional deps: `geminiGenerateText({prompt, apiKey})` · `groqChat({messages, apiKey})` · `flutterwaveClient({secretKey})` — uses YOUR provider keys, called from your server |
 
 Retries on 429/5xx are automatic; every error throws `AdsboosterError` with
 `status`, `code` and the last seen `rateLimit` snapshot.

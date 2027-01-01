@@ -506,7 +506,7 @@ app.listen(3000);
                                             <i class="ph-bold ph-megaphone font-size-16"></i>
                                         </div>
                                         <div>
-                                            <div class="text-white fw-bold font-size-13">Zernio Ads Engine (13 networks)</div>
+                                            <div class="text-white fw-bold font-size-13">Zernio Ads Engine (14 networks, permission-dependent)</div>
                                             <div class="text-white-50 font-size-11">All paid advertising · single Zernio API (api.zernio.com/v2)</div>
                                         </div>
                                     </div>
@@ -535,7 +535,7 @@ app.listen(3000);
 
                 <div class="p-3 rounded-3 mt-3" style="background:rgba(56,189,248,0.05);border:1px solid rgba(56,189,248,0.2);">
                     <span class="text-info fw-bold font-size-13"><i class="ph-bold ph-info me-1"></i> Developer Tip:</span>
-                    <span class="text-white-50 font-size-13">All account connections are initiated from <code><?= BASE_URL ?>/social-connect.php</code> (organic and ad accounts alike via Zernio) — no developer-portal app registration is needed on any social platform. The legacy <code><?= BASE_URL ?>/oauth-callback.php?platform=X</code> URI still works as a compatibility shim: it transparently redirects to the correct gateway connect URL. Direct developer-app keys (Meta/TikTok/Snapchat/Twitter/LinkedIn) are deprecated in <code>config/apikeys.php</code>; only <code>ZERNIO_API_KEY</code> is consumed. Organic channels come from Zernio's <code>POST /v2/connections</code> platform enum, ad networks from Zernio's <code>/v1/connect/{platform}/ads</code> (facebook, instagram, linkedin, tiktok, twitter, pinterest, googleads, redditads).</span>
+                    <span class="text-white-50 font-size-13">All account connections are initiated from <code><?= BASE_URL ?>/social-connect.php</code> (organic and ad accounts alike via Zernio) — no developer-portal app registration is needed on any social platform. The legacy <code><?= BASE_URL ?>/oauth-callback.php?platform=X</code> URI still works as a compatibility shim: it transparently redirects to the correct gateway connect URL. Direct developer-app keys (Meta/TikTok/Snapchat/Twitter/LinkedIn) are deprecated in <code>config/apikeys.php</code>; only <code>ZERNIO_API_KEY</code> is consumed. Organic channels come from Zernio's <code>POST /v2/connections</code> platform enum; ad networks use the same V2 connections/ads surface (no V1 endpoints are called). Per-network availability is labelled honestly (Permission-Dependent/Beta) in the Pricing capability matrix, sourced from <code>ThirdPartyGateway::capabilityMatrix()</code>.</span>
                 </div>
             </div>
 

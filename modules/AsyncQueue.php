@@ -40,6 +40,7 @@ class AsyncQueue
         'zernio_delete_campaign', // paid campaign delete via Zernio (DELETE /v2/campaigns/{id})
         'zernio_update_campaign', // live campaign name/bidding/targeting patch via Zernio
         'zernio_wa_template',     // WhatsApp message template creation via Zernio channel API
+        'zernio_admin_action',    // admin/owner gateway mutations formerly synchronous (webhook subs, routing, profile provision, published-post edit)
         'zernio_send_conversion', // server-side conversion-event delivery via Zernio
         'zernio_google_business_post', // Google Business publishing via Zernio V2
         'zernio_review_reply',   // Google Business review reply via Zernio V2
@@ -551,6 +552,9 @@ class AsyncQueue
                 return;
             case 'zernio_wa_template':
                 self::handleZernioWaTemplate($payload, $log);
+                return;
+            case 'zernio_admin_action':
+                self::handleZernioAdminAction($payload, $log);
                 return;
             case 'zernio_send_conversion':
                 self::handleZernioSendConversion($payload, $log);
@@ -1377,6 +1381,147 @@ class AsyncQueue
         $log('[Worker] WhatsApp template "' . (string)($spec['name'] ?? '') . '" created on channel ' . $accountId . '.');
     }
 
+    /**
+     * Admin/owner gateway mutations that used to run synchronously in
+     * request handlers (audit A1–A4). All execute here in the worker;
+     * simulated answers throw SIMULATED holds and local state is written
+     * only from confirmed answers. Ops:
+     *  - edit_post: payload post_id, gateway_post_id, platform, account_id, content
+     *  - create_webhook: name, url, events[] (secret persisted by worker)
+     *  - test_webhook / delete_webhook: webhook_id
+     *  - enable_routing: user_id = owner
+     *  - provision_profile: journey, client_id (nullable)
+     */
+    private static function handleZernioAdminAction(array $payload, callable $log): void
+    {
+        $op = (string)($payload['op'] ?? '');
+        $ownerId = (int)($payload['user_id'] ?? 0);
+        switch ($op) {
+            case 'edit_post': {
+                $postId = (int)($payload['post_id'] ?? 0);
+                $gid = trim((string)($payload['gateway_post_id'] ?? ''));
+                $platform = trim((string)($payload['platform'] ?? ''));
+                $accountId = trim((string)($payload['account_id'] ?? ''));
+                $content = (string)($payload['content'] ?? '');
+                if ($postId <= 0 || $gid === '' || $accountId === '' || trim($content) === '') {
+                    throw new \RuntimeException('edit_post payload missing post/gateway/account/content.');
+                }
+                $owns = $ownerId > 0 ? db()->fetchOne("SELECT id FROM scheduled_posts WHERE id = ? AND user_id = ?", [$postId, $ownerId]) : null;
+                if (!$owns) {
+                    throw new \RuntimeException("Post #{$postId} does not belong to this queue job's user.");
+                }
+                $res = ThirdPartyGateway::editPublishedOrganicPost($gid, $platform, $accountId, $content);
+                if (!empty($res['data']['simulated'])) {
+                    throw new \RuntimeException('SIMULATED: Zernio sandbox published-post edit — nothing changed on the platform.');
+                }
+                if (empty($res['success'])) {
+                    throw new \RuntimeException('Zernio refused the published-post edit: ' . mb_substr((string)($res['error'] ?? 'unknown error'), 0, 300));
+                }
+                db()->update('scheduled_posts', ['caption' => $content], 'id = ?', [$postId]);
+                $log("[Worker] Published post #{$postId} edit submitted to {$platform} (gateway-confirmed).");
+                return;
+            }
+            case 'create_webhook': {
+                $name = trim((string)($payload['name'] ?? 'Adsbooster receiver'));
+                $url = trim((string)($payload['url'] ?? ''));
+                $events = is_array($payload['events'] ?? null) ? array_values(array_map('strval', $payload['events'])) : [];
+                if ($url === '') {
+                    throw new \RuntimeException('create_webhook requires the receiver URL.');
+                }
+                $res = ThirdPartyGateway::createZernioWebhook($name, $url, $events);
+                if (!empty($res['data']['simulated'])) {
+                    throw new \RuntimeException('SIMULATED: Zernio sandbox webhook subscription — no endpoint registered, no secret issued.');
+                }
+                if (empty($res['success'])) {
+                    throw new \RuntimeException('Zernio refused the webhook subscription: ' . mb_substr((string)($res['error'] ?? 'unknown error'), 0, 300));
+                }
+                $secret = (string)($res['data']['secret'] ?? '');
+                if ($secret !== '') {
+                    db()->query(
+                        "INSERT INTO site_settings (setting_key, setting_value) VALUES ('zernio_webhook_secret', ?)
+                         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                        [$secret]
+                    );
+                }
+                $log('[Worker] Inbound webhook subscription created (id ' . (string)($res['data']['id'] ?? 'unavailable') . '); signing secret stored in site_settings.');
+                return;
+            }
+            case 'test_webhook': {
+                $webhookId = trim((string)($payload['webhook_id'] ?? ''));
+                if ($webhookId === '') {
+                    throw new \RuntimeException('test_webhook requires a webhook id.');
+                }
+                $res = ThirdPartyGateway::testZernioWebhook($webhookId);
+                if (!empty($res['data']['simulated'])) {
+                    throw new \RuntimeException('SIMULATED: Zernio sandbox webhook test — no test event delivered.');
+                }
+                if (empty($res['success'])) {
+                    throw new \RuntimeException('Zernio refused the webhook test: ' . mb_substr((string)($res['error'] ?? 'unknown error'), 0, 200));
+                }
+                $log('[Worker] Webhook test for ' . $webhookId . ' delivered=' . (!empty($res['data']['delivered']) ? 'yes' : 'no') . '.');
+                return;
+            }
+            case 'delete_webhook': {
+                $webhookId = trim((string)($payload['webhook_id'] ?? ''));
+                if ($webhookId === '') {
+                    throw new \RuntimeException('delete_webhook requires a webhook id.');
+                }
+                $res = ThirdPartyGateway::deleteZernioWebhook($webhookId);
+                if (!empty($res['data']['simulated'])) {
+                    throw new \RuntimeException('SIMULATED: Zernio sandbox webhook delete — nothing is registered under a placeholder key.');
+                }
+                if (empty($res['success'])) {
+                    throw new \RuntimeException('Zernio refused the webhook deletion: ' . mb_substr((string)($res['error'] ?? 'unknown error'), 0, 200));
+                }
+                $log('[Worker] Webhook subscription ' . $webhookId . ' deleted (gateway-confirmed).');
+                return;
+            }
+            case 'enable_routing': {
+                if ($ownerId <= 0) {
+                    throw new \RuntimeException('enable_routing requires an owner user id.');
+                }
+                require_once __DIR__ . '/server_tracking.php';
+                $report = ServerTrackingEngine::enableAdAccountRouting($ownerId);
+                if (!empty($report['simulated'])) {
+                    throw new \RuntimeException('SIMULATED: Zernio sandbox routing enable — nothing was turned on.');
+                }
+                if (empty($report['success'])) {
+                    throw new \RuntimeException('Routing enable failed: ' . implode(' · ', (array)($report['errors'] ?? [])));
+                }
+                $log('[Worker] Routing enabled for user #' . $ownerId . ': ' . implode(', ', (array)($report['turned_on'] ?? [])) . '.');
+                return;
+            }
+            case 'provision_profile': {
+                if ($ownerId <= 0) {
+                    throw new \RuntimeException('provision_profile requires an owner user id.');
+                }
+                $journey = trim((string)($payload['journey'] ?? 'organic')) === 'ads' ? 'ads' : 'organic';
+                $clientId = isset($payload['client_id']) && $payload['client_id'] !== null && (int)$payload['client_id'] > 0 ? (int)$payload['client_id'] : null;
+                if ($clientId !== null) {
+                    $owned = db()->fetchOne(
+                        "SELECT id FROM agency_client_accounts WHERE id = ? AND agency_user_id = ?",
+                        [$clientId, $ownerId]
+                    );
+                    if (!$owned) {
+                        throw new \RuntimeException("Client #{$clientId} does not belong to this queue job's agency user.");
+                    }
+                    $profileId = ThirdPartyGateway::ensureZernioClientProfileId($ownerId, $clientId, $journey);
+                } else {
+                    $profileId = ThirdPartyGateway::ensureZernioProfileId($ownerId, $journey);
+                }
+                if ($profileId === 'sim_profile') {
+                    throw new \RuntimeException('SIMULATED: Zernio sandbox profile provision — nothing created on the gateway.');
+                }
+                if ($profileId === '') {
+                    throw new \RuntimeException('Zernio refused profile provisioning: ' . (ThirdPartyGateway::lastConnectFailure() ?? 'gateway refused'));
+                }
+                $log('[Worker] Zernio profile provisioned for user #' . $ownerId . ' (' . $journey . ($clientId !== null ? ', client #' . $clientId : '') . ').');
+                return;
+            }
+        }
+        throw new \RuntimeException("Unknown zernio_admin_action op '{$op}'.");
+    }
+
     /** Apply a new budget to a LIVE Zernio campaign (worker-only).
      *  The platform stores budgets in ₦; the gateway amount is converted
      *  here at the dispatch boundary. */
@@ -1842,6 +1987,51 @@ class AsyncQueue
         // "data.object is the resource, as the v2 API returns it").
         $object = is_array($data['data']['object'] ?? null) ? $data['data']['object'] : [];
         $note = '';
+
+        // Truncated deliveries (audit I): Zernio truncates ~125 KB webhook
+        // bodies and marks them dataTruncated. NEVER apply partial state —
+        // refetch the full object by id first (campaign detail / post
+        // analytics); simulated or failed refetches fail the job honestly
+        // (backoff, then terminal) with the event row marked failed.
+        $rawPayload = (string)($event['payload'] ?? '');
+        $truncated = (($data['dataTruncated'] ?? null) === true)
+            || (($data['data']['dataTruncated'] ?? null) === true)
+            || (($object['dataTruncated'] ?? null) === true)
+            || ($rawPayload !== '' && $data === []);
+        if ($truncated) {
+            $objectId = trim((string)($object['id'] ?? ''));
+            $refetched = null;
+            if ($objectId !== '') {
+                $campRow = db()->fetchOne("SELECT id FROM ad_campaigns WHERE zernio_campaign_id = ? LIMIT 1", [$objectId]);
+                if ($campRow) {
+                    $detail = ThirdPartyGateway::getCampaignDetail($objectId);
+                    if (!empty($detail['success']) && empty($detail['data']['simulated']) && is_array($detail['data'] ?? null)) {
+                        $refetched = is_array($detail['data']['campaign'] ?? null) ? $detail['data']['campaign'] : $detail['data'];
+                    }
+                } else {
+                    $postRow = db()->fetchOne("SELECT id FROM scheduled_posts WHERE gateway_post_id = ? LIMIT 1", [$objectId]);
+                    if ($postRow) {
+                        $analytics = ThirdPartyGateway::getOrganicPostAnalytics($objectId);
+                        if (!empty($analytics['success']) && empty($analytics['data']['simulated']) && is_array($analytics['data'] ?? null)) {
+                            $refetched = $object;
+                            $refetched['id'] = $objectId;
+                        }
+                    }
+                }
+            }
+            if ($refetched === null) {
+                $msg = 'truncated webhook payload; full-object refetch unavailable/simulated — partial state not applied';
+                db()->update('zernio_webhook_events', [
+                    'status'          => 'failed',
+                    'processing_note' => mb_substr($msg, 0, 255),
+                    'processed_at'    => date('Y-m-d H:i:s'),
+                ], 'event_id = ?', [$eventId]);
+                throw new \RuntimeException('SIMULATED-or-refetch-failed: ' . $msg);
+            }
+            $object = array_merge($object, $refetched);
+            $note = 'refetched full object after truncation; ';
+            $log("[Worker] Webhook event {$eventId} was truncated — refetched object {$objectId} from Zernio before applying.");
+        }
 
         if (!ZernioWebhook::isHandled($type)) {
             db()->update('zernio_webhook_events', [
