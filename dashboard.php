@@ -259,7 +259,96 @@ $connectedAdPlatforms = array_column($adAccounts, 'platform_name');
 // Backward compatibility array
 $connectedPlatforms = array_merge($connectedOrganicPlatforms, $connectedAdPlatforms);
 
-$recentCampaigns = db()->fetchAll("SELECT id, campaign_name, campaign_type, status, budget_amount, zernio_campaign_id, created_at FROM ad_campaigns WHERE user_id = ? AND status <> 'deleted' ORDER BY created_at DESC LIMIT 6", [$userId]);
+// Workspace switching (real, not decorative): ?workspace=agency scopes the
+// campaign list to this agency's linked client accounts
+// (agency_client_accounts.client_user_id); personal (default) is own data.
+// Team-member seats keep owner scoping in the action handlers above.
+$workspace = ($_GET['workspace'] ?? 'personal') === 'agency' ? 'agency' : 'personal';
+$workspaceOwnerIds = [$userId];
+$workspaceLabel = 'Personal workspace';
+if ($workspace === 'agency') {
+    try {
+        $clientRows = db()->fetchAll(
+            "SELECT DISTINCT client_user_id FROM agency_client_accounts
+              WHERE agency_user_id = ? AND client_user_id IS NOT NULL AND status = 'active'",
+            [$userId]
+        );
+        $workspaceOwnerIds = array_values(array_unique(array_merge(
+            [$userId],
+            array_map(static fn ($r): int => (int)$r['client_user_id'], $clientRows)
+        )));
+        $workspaceLabel = 'Agency workspace (' . count($workspaceOwnerIds) . ' account' . (count($workspaceOwnerIds) === 1 ? '' : 's') . ')';
+    } catch (\Throwable $e) {
+        $workspace = 'personal';
+    }
+}
+$wsMarks = implode(',', array_fill(0, count($workspaceOwnerIds), '?'));
+// Campaign search/filter (name LIKE + status), workspace-scoped.
+$campaignQ = mb_substr(trim((string)($_GET['q'] ?? '')), 0, 100);
+$campaignStatusFilter = (string)($_GET['cstatus'] ?? '');
+if (!in_array($campaignStatusFilter, ['active', 'paused', 'pending', 'completed', 'failed'], true)) {
+    $campaignStatusFilter = '';
+}
+$campaignWhere = "user_id IN ({$wsMarks}) AND status <> 'deleted'";
+$campaignParams = $workspaceOwnerIds;
+if ($campaignQ !== '') {
+    $campaignWhere .= " AND campaign_name LIKE ?";
+    $campaignParams[] = '%' . $campaignQ . '%';
+}
+if ($campaignStatusFilter !== '') {
+    $campaignWhere .= " AND status = ?";
+    $campaignParams[] = $campaignStatusFilter;
+}
+$campaignLimit = ($campaignQ !== '' || $campaignStatusFilter !== '') ? 25 : 6;
+$recentCampaigns = db()->fetchAll("SELECT id, campaign_name, campaign_type, status, budget_amount, zernio_campaign_id, created_at FROM ad_campaigns WHERE {$campaignWhere} ORDER BY created_at DESC LIMIT {$campaignLimit}", $campaignParams);
+
+// Autopilot proof-of-savings (confirmed kills only; see AutopilotSavings).
+$savings = ['total_ngn' => 0.0, 'total_usd' => 0.0, 'days_paused' => 0, 'kills' => 0, 'recent' => []];
+try {
+    require_once __DIR__ . '/modules/autopilot_savings.php';
+    $savings = AutopilotSavings::forUser($userId);
+} catch (\Throwable $e) {
+    error_log('Dashboard savings card failed: ' . $e->getMessage());
+}
+// Organic-winner suggestion (top-decile engagement among recent posts).
+$winnerSuggestion = null;
+try {
+    $winnerRows = db()->fetchAll(
+        "SELECT id, caption, gateway_post_id FROM scheduled_posts
+          WHERE user_id = ? AND status = 'published' AND gateway_post_id IS NOT NULL AND gateway_post_id <> ''
+          ORDER BY created_at DESC LIMIT 10",
+        [$userId]
+    );
+    if (count($winnerRows) >= 3) {
+        $metricsRes = ThirdPartyGateway::getOrganicPostsMetrics(array_column($winnerRows, 'gateway_post_id'));
+        if (!empty($metricsRes['success']) && !empty($metricsRes['data']['simulated']) === false && is_array($metricsRes['data']['data'] ?? null)) {
+            require_once __DIR__ . '/modules/ai_autopilot.php';
+            $engById = [];
+            foreach ($metricsRes['data']['data'] as $mRow) {
+                if (!is_array($mRow)) {
+                    continue;
+                }
+                $pid = trim((string)($mRow['postId'] ?? ($mRow['externalPostId'] ?? '')));
+                $eng = AiAutopilot::engagementOf(is_array($mRow['metrics'] ?? null) ? $mRow['metrics'] : []);
+                if ($pid !== '' && $eng !== null) {
+                    $engById[$pid] = $eng;
+                }
+            }
+            $threshold = AiAutopilot::topDecileThreshold(array_values($engById));
+            if ($threshold !== null && $threshold > 0) {
+                foreach ($winnerRows as $wRow) {
+                    $eng = $engById[(string)$wRow['gateway_post_id']] ?? null;
+                    if ($eng !== null && $eng >= $threshold) {
+                        $winnerSuggestion = ['post_id' => (int)$wRow['id'], 'engagement' => $eng];
+                        break;
+                    }
+                }
+            }
+        }
+    }
+} catch (\Throwable $e) {
+    $winnerSuggestion = null;
+}
 $recentTransactions = db()->fetchAll("SELECT id, type, amount, currency, gateway, gateway_reference, status, created_at FROM transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 6", [$userId]);
 
 $hour = (int)date('H');
@@ -295,6 +384,44 @@ $referralUrl = BASE_URL . '/register.php?ref=' . urlencode($referralCode);
             </a>
         </div>
     </div>
+</div>
+
+<?php if ($savings['kills'] > 0): ?>
+<div class="card-dark" style="padding:18px 22px;margin-bottom:20px">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+        <div>
+            <div style="font-size:12px;color:var(--fg3);text-transform:uppercase;letter-spacing:.06em">Autopilot Savings</div>
+            <div style="font-size:1.6rem;font-weight:800;color:var(--accent)">+$<?= number_format((float)$savings['total_usd'], 2) ?></div>
+            <div style="font-size:12.5px;color:var(--fg3)">Estimated avoided spend: <?= (int)$savings['kills'] ?> underperforming campaign(s) paused by autopilot, held paused for <?= (int)$savings['days_paused'] ?> day(s) total at their previous daily budgets (capped 30 days each). Calculated only from gateway-confirmed autopilot kills in your audit log.</div>
+        </div>
+        <button type="button" class="btn-outline-dark btn-sm" onclick="navigator.clipboard&&navigator.clipboard.writeText('Adsbooster Autopilot saved me an estimated $<?= number_format((float)$savings['total_usd'], 2) ?> in wasted ad spend by pausing underperformers.').then(function(){this.textContent='Copied';}.bind(this))"><i class="ph ph-share-network"></i> Share</button>
+    </div>
+    <?php if (!empty($savings['recent'])): ?>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
+        <?php foreach ($savings['recent'] as $sv): ?>
+        <span class="badge-status" title="<?= e('Paused ' . $sv['killed_at']) ?>"><?= e($sv['campaign_name']) ?> — paused<?= $sv['cpa_usd'] !== null ? ' at $' . number_format((float)$sv['cpa_usd'], 2) . ' CPA' : '' ?><?= $sv['still_paused'] ? '' : ' (resumed)' ?></span>
+        <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
+
+<?php if ($winnerSuggestion !== null): ?>
+<div class="card-dark" style="padding:14px 20px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+    <div style="display:flex;align-items:center;gap:10px">
+        <i class="ph-fill ph-trophy" style="color:var(--accent);font-size:20px"></i>
+        <div>
+            <div style="font-weight:600;font-size:14px;color:var(--fg)">Organic winner detected <span class="badge-status badge-active">Top 10% engagement</span></div>
+            <div style="font-size:12.5px;color:var(--fg3)">One of your recent posts is outperforming 90% of your others. Boost it as a paid ad with Autopilot guardrails.</div>
+        </div>
+    </div>
+    <a href="<?= url('post-history') ?>" class="btn-accent btn-sm">Boost Winning Post</a>
+</div>
+<?php endif; ?>
+
+<div style="font-size:12px;color:var(--fg3);margin-bottom:16px">Workspace: <strong style="color:var(--fg)"><?= e($workspaceLabel) ?></strong>
+    · <a href="<?= url('dashboard') ?>?workspace=personal" style="color:var(--accent)">Personal</a>
+    · <a href="<?= url('dashboard') ?>?workspace=agency" style="color:var(--accent)">Agency</a>
 </div>
 
 <?php
@@ -521,12 +648,26 @@ if (time() > $promptDismissed) {
                 <i class="ph ph-plus"></i> New
             </a>
         </div>
+        <form method="GET" action="<?= url('dashboard') ?>" style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--border)">
+            <input type="hidden" name="workspace" value="<?= e($workspace) ?>">
+            <input type="search" name="q" value="<?= e($campaignQ) ?>" placeholder="Search campaigns…" class="form-control" style="flex:1;min-width:140px">
+            <select name="cstatus" class="form-control" style="width:auto">
+                <option value="">All statuses</option>
+                <?php foreach (['active','paused','pending','completed','failed'] as $cs): ?>
+                <option value="<?= e($cs) ?>" <?= $campaignStatusFilter === $cs ? 'selected' : '' ?>><?= e(ucfirst($cs)) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <button type="submit" class="btn-outline-dark btn-sm"><i class="ph ph-magnifying-glass"></i> Filter</button>
+            <?php if ($campaignQ !== '' || $campaignStatusFilter !== ''): ?>
+            <a href="<?= url('dashboard', ['workspace' => $workspace]) ?>" class="btn-outline-dark btn-sm">Clear</a>
+            <?php endif; ?>
+        </form>
         <div style="flex:1">
             <?php if (empty($recentCampaigns)): ?>
                 <div class="empty-state" style="padding:40px 20px">
                     <i class="ph ph-megaphone"></i>
-                    <p style="font-weight:600;color:var(--fg);margin-bottom:4px">No campaigns launched yet</p>
-                    <p style="font-size:13px;color:var(--fg3);margin-bottom:16px">Create your first ad to begin generating impressions and clicks.</p>
+                    <p style="font-weight:600;color:var(--fg);margin-bottom:4px"><?= ($campaignQ !== '' || $campaignStatusFilter !== '') ? 'No campaigns match that filter' : 'No campaigns launched yet' ?></p>
+                    <p style="font-size:13px;color:var(--fg3);margin-bottom:16px"><?= ($campaignQ !== '' || $campaignStatusFilter !== '') ? 'Try clearing the search or choosing a different status.' : 'Create your first ad to begin generating impressions and clicks.' ?></p>
                     <a href="<?= url('create-ad') ?>" class="btn-accent btn-sm">Create First Ad</a>
                 </div>
             <?php else: ?>

@@ -63,7 +63,16 @@ final class AIAgent
         }
 
         $runId  = bin2hex(random_bytes(8));
-        $result = self::runWithProviders($userId, $message, $runId);
+        // Confirmation gate: mutating tool calls become proposals; the
+        // chat UI stores them and executes only on the user's 1 click.
+        AgentTools::$requireConfirmation = true;
+        AgentTools::$pendingActions = [];
+        try {
+            $result = self::runWithProviders($userId, $message, $runId);
+        } finally {
+            AgentTools::$requireConfirmation = false;
+            $result['pending_actions'] = AgentTools::$pendingActions;
+        }
 
         if (($result['success'] ?? false) !== true) {
             AIEngine::refundCreditsPublic($userId);

@@ -162,6 +162,50 @@ if (!$sandbox && $publishedIds !== []) {
     }
 }
 
+// ── Organic-winner detection (top decile of engagement) ─────────────────
+$winnerGatewayIds = [];
+$bestTimeByHour = [];
+try {
+    require_once __DIR__ . '/modules/ai_autopilot.php';
+    $engagementByGateway = [];
+    foreach ($metricsByPostId as $gid => $mm) {
+        $eng = AiAutopilot::engagementOf(is_array($mm) ? $mm : []);
+        if ($eng !== null) {
+            $engagementByGateway[(string)$gid] = $eng;
+        }
+    }
+    $winnerThreshold = AiAutopilot::topDecileThreshold(array_values($engagementByGateway));
+    if ($winnerThreshold !== null && $winnerThreshold > 0) {
+        foreach ($engagementByGateway as $gid => $eng) {
+            if ($eng >= $winnerThreshold) {
+                $winnerGatewayIds[$gid] = true;
+            }
+        }
+    }
+    // Best-time-to-post signal from real published-post engagement by hour
+    // of the local scheduled/published timestamp (honest empty state when
+    // fewer than 3 posts carry engagement data).
+    if (count($engagementByGateway) >= 3) {
+        foreach ($posts as $bp) {
+            $bgid = trim((string)($bp['gateway_post_id'] ?? ''));
+            if ($bgid === '' || !isset($engagementByGateway[$bgid])) {
+                continue;
+            }
+            $ts = strtotime((string)($bp['scheduled_time'] ?? $bp['created_at'] ?? ''));
+            if ($ts === false) {
+                continue;
+            }
+            $hour = (int)date('G', $ts);
+            $bestTimeByHour[$hour] = ($bestTimeByHour[$hour] ?? 0) + $engagementByGateway[$bgid];
+        }
+        arsort($bestTimeByHour);
+        $bestTimeByHour = array_slice($bestTimeByHour, 0, 3, true);
+    }
+} catch (\Throwable $e) {
+    $winnerGatewayIds = [];
+    $bestTimeByHour = [];
+}
+
 // ── Posts discovered on the connected platforms (external sync) ──────────
 $organicAccounts = db()->fetchAll(
     "SELECT external_account_id, platform_name, display_name FROM connected_accounts
@@ -210,6 +254,16 @@ require_once __DIR__ . '/includes/app_header.php';
 ?>
 
 <h1 class="page-title">Post history</h1>
+<?php if (!empty($bestTimeByHour)): ?>
+<div class="card-dark" style="padding:12px 18px;margin-bottom:18px;font-size:13px;color:var(--fg2)">
+    <i class="ph ph-clock-user" style="color:var(--accent)"></i>
+    <strong style="color:var(--fg)">Best posting windows (from your real engagement):</strong>
+    <?php foreach ($bestTimeByHour as $hour => $total): ?>
+    <span class="badge-status" style="margin-left:6px"><?= e(sprintf('%02d:00', $hour)) ?></span>
+    <?php endforeach; ?>
+    <span style="color:var(--fg3)">— hours with the strongest engagement on your published posts so far.</span>
+</div>
+<?php endif; ?>
 <p class="page-subtitle">Everything you have created through Adsbooster — what went out, what is queued, and what failed and why.</p>
 
 <?php if ($flash = get_flash('success')): ?>
@@ -279,6 +333,9 @@ require_once __DIR__ . '/includes/app_header.php';
                 <span class="badge-status <?= $badgeClass ?>"><i class="ph <?= $badgeIcon ?>" style="margin-right:4px"></i><?= e($badgeLabel) ?></span>
                 <span class="text-white-50 tw-text-xs"><?= e($platformLabel((string)$p['platform'])) ?></span>
                 <span class="text-white-50 tw-text-xs">&middot; <?= e($whenLabel) ?></span>
+                <?php if (!empty($winnerGatewayIds[$gid])): ?>
+                <span class="badge-status badge-active"><i class="ph ph-trophy" style="margin-right:4px"></i>Organic Winner — top 10% · boost below</span>
+                <?php endif; ?>
             </div>
             <p style="margin:0 0 6px;white-space:pre-wrap;word-break:break-word"><?= e(mb_substr((string)($p['caption'] ?? ''), 0, 280)) . (mb_strlen((string)($p['caption'] ?? '')) > 280 ? '…' : '') ?></p>
             <?php if ($st === 'failed' && !empty($p['publish_error'])): ?>

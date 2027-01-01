@@ -222,6 +222,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 set_flash('success', 'Account unlinked successfully.');
             }
         }
+
+        if ($action === 'create_wa_template') {
+            require_once __DIR__ . '/modules/AsyncQueue.php';
+            $accountId = trim((string)($_POST['wa_account_id'] ?? ''));
+            $owned = $accountId !== '' ? db()->fetchOne(
+                "SELECT id FROM connected_accounts WHERE user_id = ? AND external_account_id = ? AND status = 'connected' LIMIT 1",
+                [$userId, $accountId]
+            ) : null;
+            if (!$owned) {
+                set_flash('error', 'Select one of your connected WhatsApp channel accounts.');
+            } else {
+                $jobId = AsyncQueue::push($userId, 'zernio_wa_template', [
+                    'account_id' => $accountId,
+                    'spec' => [
+                        'name' => trim((string)($_POST['template_name'] ?? '')),
+                        'category' => trim((string)($_POST['template_category'] ?? 'UTILITY')),
+                        'language' => trim((string)($_POST['template_language'] ?? 'en_US')) ?: 'en_US',
+                        'body_text' => trim((string)($_POST['template_body'] ?? '')),
+                    ],
+                ], null, 'wa-template:' . $accountId . ':' . preg_replace('/[^a-z0-9_]/', '_', strtolower(trim((string)($_POST['template_name'] ?? '')))));
+                set_flash($jobId > 0 ? 'success' : 'error', $jobId > 0
+                    ? 'WhatsApp template creation queued (job #' . $jobId . ') — the worker creates it on your channel and reports the gateway answer.'
+                    : 'Could not queue the template creation. Nothing was sent.');
+                if (function_exists('audit_write')) {
+                    require_once __DIR__ . '/modules/audit_log.php';
+                    audit_write('user', $userId, $userId, 'wa_template_queued', 'whatsapp_account', $accountId, ['job_id' => $jobId]);
+                }
+            }
+        }
     }
     redirect(url('social-connect'));
 }
@@ -250,7 +279,52 @@ $organicList = [
     'linkedin'  => ['label' => 'LinkedIn',       'icon' => 'ph-linkedin-logo', 'color' => '#0A66C2', 'desc' => 'Professional thought leadership & articles'],
     'pinterest' => ['label' => 'Pinterest',      'icon' => 'ph-pinterest-logo','color' => '#E60023', 'desc' => 'Product pins, lifestyle boards & traffic'],
     'youtube'   => ['label' => 'YouTube Shorts', 'icon' => 'ph-youtube-logo',  'color' => '#FF0000', 'desc' => 'Vertical Shorts automated publishing'],
+    'whatsapp'  => ['label' => 'WhatsApp Business', 'icon' => 'ph-whatsapp-logo', 'color' => '#25D366', 'desc' => 'Click-to-WhatsApp ads, inbox and message templates (via Meta connection)'],
 ];
+
+$whatsappAccounts = array_values(array_filter($allConnected, fn($a) => in_array(strtolower((string)($a['platform_name'] ?? '')), ['whatsapp', 'meta', 'facebook', 'instagram', 'metaads'], true) && ($a['status'] ?? '') === 'connected'));
+$waTemplateJobs = [];
+try {
+    $waTemplateJobs = db()->fetchAll(
+        "SELECT id, status, error_log, created_at FROM async_job_queue
+          WHERE user_id = ? AND job_type = 'zernio_wa_template' ORDER BY id DESC LIMIT 5",
+        [$userId]
+    );
+} catch (\Throwable $e) {
+    $waTemplateJobs = [];
+}
+
+// WhatsApp channel viewer (read-only GETs on explicit ?wa_view=<accountId>).
+$waViewTemplates = null;
+$waViewProfile = null;
+$waViewSimulated = false;
+$waViewError = '';
+$waViewAccountId = trim((string)($_GET['wa_view'] ?? ''));
+if ($waViewAccountId !== '') {
+    $waOwned = null;
+    foreach ($whatsappAccounts as $waRow) {
+        if ((string)$waRow['external_account_id'] === $waViewAccountId) {
+            $waOwned = $waRow;
+            break;
+        }
+    }
+    if ($waOwned === null) {
+        $waViewError = 'That WhatsApp channel account is not connected to your account.';
+    } else {
+        $tplRes = ThirdPartyGateway::listWhatsAppTemplates($waViewAccountId);
+        if (!empty($tplRes['data']['simulated'])) {
+            $waViewSimulated = true;
+        } elseif (!empty($tplRes['success'])) {
+            $waViewTemplates = is_array($tplRes['data']['data'] ?? null) ? $tplRes['data']['data'] : (is_array($tplRes['data'] ?? null) ? $tplRes['data'] : []);
+        } else {
+            $waViewError = mb_substr(ThirdPartyGateway::describeFailure('zernio', is_array($tplRes) ? $tplRes : []), 0, 200);
+        }
+        $profRes = ThirdPartyGateway::getWhatsAppBusinessProfile($waViewAccountId);
+        if (!empty($profRes['success']) && empty($profRes['data']['simulated']) && is_array($profRes['data'] ?? null)) {
+            $waViewProfile = $profRes['data'];
+        }
+    }
+}
 
 $adList = [
     'meta'      => ['label' => 'Meta Ads (FB & IG)', 'icon' => 'ph-facebook-logo',  'color' => '#1877F2', 'desc' => 'Advantage+ shopping, dynamic creative feeds, and retargeting'],
@@ -307,6 +381,98 @@ require_once __DIR__ . '/includes/app_header.php';
                 </p>
             </div>
         </div>
+    </div>
+
+    <!-- WhatsApp Business Channel -->
+    <div class="card-dark" style="margin-bottom:32px;padding:24px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:12px">
+            <div style="display:flex;align-items:center;gap:12px">
+                <div style="width:40px;height:40px;border-radius:10px;background:rgba(37,211,102,0.12);display:flex;align-items:center;justify-content:center;color:#25D366;font-size:20px">
+                    <i class="ph ph-whatsapp-logo"></i>
+                </div>
+                <div>
+                    <h4 style="margin:0;font-size:16px;font-weight:700;color:#fff">WhatsApp Business (Zernio channel)</h4>
+                    <p style="margin:2px 0 0;font-size:12.5px;color:var(--fg3)">Click-to-WhatsApp attribution (ctwa_clid) flows into conversion tracking automatically. Create outbound message templates here — the worker submits them to your channel.</p>
+                </div>
+            </div>
+        </div>
+        <?php if ($whatsappAccounts === []): ?>
+            <p style="font-size:13px;color:var(--fg2);margin:0">No WhatsApp/Meta account is connected yet. Connect WhatsApp Business (or Meta) in the organic hub below, then come back to create templates.</p>
+        <?php else: ?>
+        <form method="POST" action="<?= url('social-connect') ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="create_wa_template">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px">
+                <div>
+                    <label class="form-label" for="wa_account_id">Channel account</label>
+                    <select id="wa_account_id" name="wa_account_id" class="form-control" required>
+                        <?php foreach ($whatsappAccounts as $wa): ?>
+                        <option value="<?= e((string)$wa['external_account_id']) ?>"><?= e((string)($wa['display_name'] ?: $wa['platform_name'])) ?> (<?= e((string)$wa['platform_name']) ?>)</option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label class="form-label" for="template_name">Template name (snake_case)</label>
+                    <input type="text" id="template_name" name="template_name" class="form-control" required pattern="[a-z0-9_]+" placeholder="order_update">
+                </div>
+                <div>
+                    <label class="form-label" for="template_category">Category</label>
+                    <select id="template_category" name="template_category" class="form-control">
+                        <option value="UTILITY">Utility</option>
+                        <option value="MARKETING">Marketing</option>
+                        <option value="AUTHENTICATION">Authentication</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="form-label" for="template_language">Language</label>
+                    <input type="text" id="template_language" name="template_language" class="form-control" value="en_US">
+                </div>
+            </div>
+            <div style="margin-top:14px">
+                <label class="form-label" for="template_body">Body text (use {{1}} for variables)</label>
+                <textarea id="template_body" name="template_body" class="form-control" rows="2" maxlength="1024" required placeholder="Hi {{1}}, your order is on its way."></textarea>
+            </div>
+            <button type="submit" class="btn-accent btn-sm" style="margin-top:14px"><i class="ph ph-plus"></i> Queue template creation</button>
+        </form>
+        <?php endif; ?>
+        <form method="GET" action="<?= url('social-connect') ?>" style="margin-top:18px;display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+            <div>
+                <label class="form-label" for="wa_view">View channel templates &amp; profile</label>
+                <select id="wa_view" name="wa_view" class="form-control" required>
+                    <?php foreach ($whatsappAccounts as $wa): ?>
+                    <option value="<?= e((string)$wa['external_account_id']) ?>" <?= $waViewAccountId === (string)$wa['external_account_id'] ? 'selected' : '' ?>><?= e((string)($wa['display_name'] ?: $wa['platform_name'])) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <button type="submit" class="btn-outline-dark btn-sm">View</button>
+        </form>
+        <?php if ($waViewError !== ''): ?>
+            <div class="alert alert-danger" style="margin-top:14px;font-size:13px"><?= e($waViewError) ?></div>
+        <?php elseif ($waViewSimulated): ?>
+            <div class="alert alert-info" style="margin-top:14px;font-size:13px">Sandbox answer (placeholder Zernio key) — real channel data appears with live credentials.</div>
+        <?php elseif ($waViewAccountId !== ''): ?>
+            <div style="margin-top:14px;font-size:13px;color:var(--fg2)">
+                <?php if (is_array($waViewProfile)): ?>
+                <div><strong style="color:var(--fg)">Business profile:</strong> <?= e((string)($waViewProfile['name'] ?? ($waViewProfile['businessName'] ?? '—'))) ?><?= !empty($waViewProfile['about']) ? ' — ' . e(mb_substr((string)$waViewProfile['about'], 0, 160)) : '' ?></div>
+                <?php endif; ?>
+                <div style="margin-top:8px"><strong style="color:var(--fg)">Templates:</strong> <?= is_array($waViewTemplates) ? count($waViewTemplates) : 0 ?> found</div>
+                <?php if (is_array($waViewTemplates) && $waViewTemplates !== []): ?>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+                    <?php foreach (array_slice($waViewTemplates, 0, 20) as $tpl): if (!is_array($tpl)) { continue; } ?>
+                    <span class="badge-status"><?= e((string)($tpl['name'] ?? 'template')) ?> · <?= e((string)($tpl['status'] ?? ($tpl['category'] ?? ''))) ?></span>
+                    <?php endforeach; ?>
+                </div>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+        <?php if ($waTemplateJobs !== []): ?>
+        <div style="margin-top:16px;font-size:12.5px;color:var(--fg3)">
+            Recent template jobs:
+            <?php foreach ($waTemplateJobs as $wj): ?>
+            <span class="badge-status" style="margin-left:6px">#<?= (int)$wj['id'] ?> <?= e((string)$wj['status']) ?></span>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
     </div>
 
     <!-- Gateway 1: Zernio Organic Hub -->

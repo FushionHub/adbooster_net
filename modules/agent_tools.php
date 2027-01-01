@@ -23,6 +23,15 @@ require_once __DIR__ . '/AsyncQueue.php';
 
 final class AgentTools
 {
+    /**
+     * When true (interactive chat runs), mutating tools do NOT execute:
+     * they return a pending_confirmation proposal the user must accept
+     * with one click (ai-agent.php confirm_pending). Reads always run.
+     */
+    public static bool $requireConfirmation = false;
+
+    /** Pending proposals collected during the current run. */
+    public static array $pendingActions = [];
     /** Tool registry: name => [risk, description, params]. */
     public const TOOLS = [
         'get_connected_accounts' => [
@@ -176,7 +185,7 @@ final class AgentTools
                     'tool'         => substr($tool, 0, 64),
                     'input_json'   => json_encode($input, JSON_UNESCAPED_UNICODE),
                     'output_json'  => json_encode($result, JSON_UNESCAPED_UNICODE),
-                    'status'       => ($result['refused'] ?? false) ? 'refused' : (($result['success'] ?? false) ? 'ok' : 'error'),
+                    'status'       => !empty($result['pending_confirmation']) ? 'pending_confirmation' : (($result['refused'] ?? false) ? 'refused' : (($result['success'] ?? false) ? 'ok' : 'error')),
                     'error'        => isset($result['error']) ? mb_substr((string)$result['error'], 0, 255) : null,
                     'duration_ms'  => (int)round((microtime(true) - $startedAt) * 1000),
                 ]);
@@ -204,6 +213,22 @@ final class AgentTools
             }
         }
 
+        // Confirmation gate: mutating proposals are recorded and returned
+        // for the user's 1-click confirmation; nothing executes yet.
+        if (self::$requireConfirmation && (self::TOOLS[$tool]['risk'] ?? 'read') !== 'read') {
+            $proposal = ['tool' => $tool, 'input' => $input];
+            self::$pendingActions[] = $proposal;
+            if (function_exists('audit_write')) {
+                require_once __DIR__ . '/audit_log.php';
+                audit_write('user', $userId, $userId, 'agent_action_proposed', 'agent_tool', $tool, ['input' => $input]);
+            }
+            return $log([
+                'success' => false, 'pending_confirmation' => true,
+                'error' => 'This action needs the user\'s 1-click confirmation before it runs.',
+                'data' => $proposal + ['note' => 'Present this exact action to the user and ask them to confirm. Do NOT claim it was done.'],
+            ]);
+        }
+
         try {
             $result = match ($tool) {
                 'get_connected_accounts'  => self::tConnectedAccounts($userId),
@@ -221,6 +246,17 @@ final class AgentTools
             };
         } catch (\Throwable $e) {
             return $log(['success' => false, 'error' => 'Tool execution failed: ' . $e->getMessage(), 'data' => null]);
+        }
+
+        // Unified audit trail for executed mutations (spec §5).
+        if (($result['success'] ?? false) === true && (self::TOOLS[$tool]['risk'] ?? 'read') !== 'read' && function_exists('audit_write')) {
+            require_once __DIR__ . '/audit_log.php';
+            $entityType = str_contains($tool, 'campaign') ? 'ad_campaign' : 'scheduled_post';
+            $entityId = (string)($input['campaign_id'] ?? ($input['post_id'] ?? ($result['data']['campaign_id'] ?? ($result['data']['post_id'] ?? ''))));
+            audit_write('user', $userId, $userId, 'agent_tool_' . $tool, $entityType, $entityId !== '' ? $entityId : null, [
+                'input' => $input,
+                'reason' => 'Executed by AI Growth Copilot after executor policy checks' . (!empty($result['data']['queued']) ? ' (queued; gateway confirmation pending)' : '') . '.',
+            ]);
         }
 
         return $log($result);
@@ -437,9 +473,9 @@ final class AgentTools
         AsyncQueue::push(
             $userId,
             'zernio_toggle_status',
-            ['campaign_id' => $campaignId, 'status' => $target],
+            ['internal_campaign_id' => $campaignId, 'zernio_campaign_id' => (string)$campaign['zernio_campaign_id'], 'target_status' => $target],
             null,
-            'campaign:' . $campaignId
+            'campaign-toggle:' . $campaignId
         );
         return ['success' => true, 'data' => [
             'campaign_id' => $campaignId,
@@ -476,9 +512,15 @@ final class AgentTools
         AsyncQueue::push(
             $userId,
             'zernio_set_budget',
-            ['campaign_id' => $campaignId, 'budget_amount' => $newBudgetNgn, 'budget_type' => (string)$campaign['budget_type']],
+            [
+                'internal_campaign_id' => $campaignId,
+                'zernio_campaign_id' => (string)$campaign['zernio_campaign_id'],
+                'new_budget_ngn' => $newBudgetNgn,
+                'new_budget_type' => (string)$campaign['budget_type'],
+                'change_token' => bin2hex(random_bytes(8)),
+            ],
             null,
-            'campaign:' . $campaignId
+            'campaign-budget:' . $campaignId
         );
         return ['success' => true, 'data' => [
             'campaign_id' => $campaignId,

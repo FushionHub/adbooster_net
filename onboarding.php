@@ -14,6 +14,7 @@ if (!empty($user['onboarding_completed'])) {
 }
 
 require_once __DIR__ . '/modules/firecrawl_scraper.php';
+require_once __DIR__ . '/modules/url_campaign_plan.php';
 
 $step = max(1, min(4, (int)($_GET['step'] ?? 1)));
 $message = '';
@@ -182,15 +183,78 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $message = '<div class="alert alert-info">' . ucfirst(str_replace('_', ' ', $platform)) . ' disconnected.</div>';
         } elseif ($action === 'scrape_website') {
             $url = trim($_POST['website_url'] ?? '');
-            if (!filter_var($url, FILTER_VALIDATE_URL)) {
-                $message = '<div class="alert alert-danger">Please enter a valid URL.</div>';
+            $briefText = '';
+            // Optional PDF brief alongside the URL (validated like uploads).
+            if (!empty($_FILES['brief_pdf']['tmp_name']) && ($_FILES['brief_pdf']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $briefMime = (string)(@mime_content_type((string)$_FILES['brief_pdf']['tmp_name']) ?: '');
+                $briefExt = strtolower(pathinfo((string)($_FILES['brief_pdf']['name'] ?? ''), PATHINFO_EXTENSION));
+                if (($briefMime === 'application/pdf' || $briefExt === 'pdf') && (int)($_FILES['brief_pdf']['size'] ?? 0) <= 20 * 1024 * 1024) {
+                    $briefText = UrlCampaignPlan::extractPdfText((string)$_FILES['brief_pdf']['tmp_name']);
+                    if ($briefText === '') {
+                        $message = '<div class="alert alert-warning">We could not extract readable text from that PDF — continuing with the website only.</div>';
+                    }
+                } else {
+                    $message = '<div class="alert alert-danger">The brief must be a PDF under 20MB.</div>';
+                }
+            }
+            if ($url !== '' && !filter_var($url, FILTER_VALIDATE_URL)) {
+                $message = '<div class="alert alert-danger">Please enter a valid URL (or upload a PDF brief).</div>';
+            } elseif ($url === '' && $briefText === '') {
+                if ($message === '') {
+                    $message = '<div class="alert alert-danger">Enter your website URL or upload a PDF brief.</div>';
+                }
             } else {
-                $scrapeResult = FirecrawlScraper::scrapeUrl($url, ['onlyMainContent' => true]);
-                if ($scrapeResult['success']) {
-                    $message = '<div class="alert alert-success">Website scraped! We found content from: ' . e($scrapeResult['metadata']['title'] ?? $url) . '</div>';
+                $scrapeOk = false;
+                if ($url !== '') {
+                    $scrapeResult = FirecrawlScraper::scrapeUrl($url, ['onlyMainContent' => true]);
+                    $scrapeOk = !empty($scrapeResult['success']);
+                }
+                $title = (string)($scrapeResult['metadata']['title'] ?? '');
+                $description = (string)($scrapeResult['metadata']['description'] ?? '');
+                $content = (string)($scrapeResult['content'] ?? '');
+                if ($briefText !== '') {
+                    $content .= "\n" . $briefText;
+                    if ($title === '') {
+                        $title = 'Your brand brief';
+                    }
+                }
+                if ($scrapeOk || $briefText !== '') {
+                    $plan = UrlCampaignPlan::buildPlan($url !== '' ? $url : 'https://example.com', $title, $description, $content);
+                    $_SESSION['magic_plan'] = $plan;
+                    $successMsg = '<div class="alert alert-success">Magic plan drafted from ' . e($title ?: $url) . ' — review it below, then launch or save the 30-day calendar as drafts.</div>';
+                    $message = $message !== '' ? $message . $successMsg : $successMsg;
                 } else {
                     $message = '<div class="alert alert-warning">' . e($scrapeResult['message'] ?? 'Scraping failed.') . '</div>';
                 }
+            }
+        } elseif ($action === 'create_magic_drafts') {
+            $plan = $_SESSION['magic_plan'] ?? null;
+            if (!is_array($plan) || empty($plan['calendar'])) {
+                $message = '<div class="alert alert-danger">No magic plan yet — scrape your website first.</div>';
+            } else {
+                $platform = strtolower(trim((string)($_POST['draft_platform'] ?? 'facebook')));
+                $allowed = ['facebook','instagram','tiktok','twitter','linkedin','pinterest','youtube','meta'];
+                if (!in_array($platform, $allowed, true)) {
+                    $platform = 'facebook';
+                }
+                $created = 0;
+                foreach ((array)$plan['calendar'] as $item) {
+                    try {
+                        db()->insert('scheduled_posts', [
+                            'user_id' => $userId,
+                            'platform' => $platform,
+                            'post_type' => 'magic_onboarding_draft',
+                            'caption' => (string)($item['caption'] ?? ''),
+                            'media_type' => 'text_only',
+                            'scheduled_time' => (string)($item['date'] ?? date('Y-m-d')) . ' 09:00:00',
+                            'status' => 'draft',
+                        ]);
+                        $created++;
+                    } catch (\Throwable $e) {
+                        error_log('magic draft insert failed: ' . $e->getMessage());
+                    }
+                }
+                $message = '<div class="alert alert-success">' . $created . ' draft post(s) saved to your calendar on ' . e(ucfirst($platform)) . '. Review and schedule them anytime.</div>';
             }
         } elseif ($action === 'next_step') {
             $step = min(4, $step + 1);
@@ -314,14 +378,18 @@ $businessPlatforms = [
             <h4 class="text-white fw-bold tw-mb-2">Scrape Your Website <span class="badge bg-white-06 text-white-50 tw-text-xs fw-normal">Optional</span></h4>
             <p class="text-white-50 tw-text-sm tw-mb-6">Enter your website URL to extract content for AI-powered ad generation. This helps us create better ad copy and targeting.</p>
 
-            <form method="POST">
+            <form method="POST" enctype="multipart/form-data">
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="scrape_website">
                 <div class="d-flex tw-gap-3">
-                    <input type="url" name="website_url" class="form-control bg-dark-900 text-white border-neutral-700 tw-p-3" placeholder="https://yourwebsite.com" required>
+                    <input type="url" name="website_url" class="form-control bg-dark-900 text-white border-neutral-700 tw-p-3" placeholder="https://yourwebsite.com">
                     <button type="submit" class="btn btn-main rounded-pill tw-px-5 tw-text-sm fw-semibold flex-shrink-0">
                         <i class="ph-bold ph-spider tw-me-1"></i>Scrape
                     </button>
+                </div>
+                <div class="tw-mt-3">
+                    <label class="text-white-50 tw-text-sm">…or upload a brand brief (PDF, optional)</label>
+                    <input type="file" name="brief_pdf" accept="application/pdf" class="form-control bg-dark-900 text-white border-neutral-700 tw-p-3">
                 </div>
             </form>
 
@@ -331,6 +399,37 @@ $businessPlatforms = [
                     <p class="text-white-50 tw-text-sm tw-mb-1"><strong>Title:</strong> <?= e($scrapeResult['metadata']['title'] ?? 'N/A') ?></p>
                     <p class="text-white-50 tw-text-sm tw-mb-1"><strong>Description:</strong> <?= e(mb_substr($scrapeResult['metadata']['description'] ?? '', 0, 200)) ?></p>
                     <p class="text-white-50 tw-text-sm tw-mb-0"><strong>Content preview:</strong> <?= e(mb_substr($scrapeResult['content'] ?? '', 0, 300)) ?>...</p>
+                </div>
+            <?php endif; ?>
+
+            <?php $magicPlan = $_SESSION['magic_plan'] ?? null; ?>
+            <?php if (is_array($magicPlan)): ?>
+                <div class="tw-mt-4 tw-p-4 bg-dark-900 border border-neutral-700 rounded-lg">
+                    <h6 class="text-white fw-bold tw-mb-2"><i class="ph-bold ph-sparkle tw-me-1"></i>Your campaign plan (draft — review before launching)</h6>
+                    <p class="text-white-50 tw-text-sm tw-mb-1"><strong>Keywords:</strong> <?= e(implode(', ', (array)($magicPlan['keywords'] ?? []))) ?></p>
+                    <p class="text-white-50 tw-text-sm tw-mb-1"><strong>Headline:</strong> <?= e((string)($magicPlan['headline'] ?? '')) ?></p>
+                    <p class="text-white-50 tw-text-sm tw-mb-1"><strong>Primary text:</strong> <?= e((string)($magicPlan['primary_text'] ?? '')) ?></p>
+                    <p class="text-white-50 tw-text-sm tw-mb-1"><strong>WhatsApp opener:</strong> <?= e((string)($magicPlan['whatsapp_script'] ?? '')) ?></p>
+                    <p class="text-white-50 tw-text-sm tw-mb-3"><strong>Comment-to-DM keywords:</strong> <?= e(implode(', ', (array)($magicPlan['comment_dm_keywords'] ?? []))) ?> (add them as an inbox rule after connecting)</p>
+                    <div class="d-flex tw-gap-3 flex-wrap">
+                        <a class="btn btn-main rounded-pill tw-px-5 tw-py-2 fw-semibold" href="<?= url('create-ad') . '?' . e(http_build_query(['headline' => $magicPlan['headline'] ?? '', 'primary_text' => $magicPlan['primary_text'] ?? '', 'destination_url' => $magicPlan['source_url'] ?? '', 'destination_type' => 'website'])) ?>">Review &amp; launch ad <i class="ph-bold ph-arrow-right tw-ms-1"></i></a>
+                        <form method="POST" class="d-flex tw-gap-2 align-items-center">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="create_magic_drafts">
+                            <select name="draft_platform" class="form-control bg-dark-900 text-white border-neutral-700" style="width:auto">
+                                <?php foreach (['facebook','instagram','tiktok','linkedin','youtube'] as $dp): ?><option value="<?= e($dp) ?>"><?= e(ucfirst($dp)) ?></option><?php endforeach; ?>
+                            </select>
+                            <button type="submit" class="btn bg-white-06 border border-neutral-700 text-white rounded-pill tw-px-5 tw-py-2 fw-semibold">Save 30-day calendar as drafts</button>
+                        </form>
+                    </div>
+                    <details class="tw-mt-3">
+                        <summary class="text-white-50 tw-text-sm">Preview the 30-day calendar</summary>
+                        <ol class="text-white-50 tw-text-sm tw-mt-2" style="max-height:240px;overflow:auto">
+                            <?php foreach ((array)($magicPlan['calendar'] ?? []) as $cal): ?>
+                            <li><?= e((string)($cal['date'] ?? '')) ?> — <?= e(mb_substr((string)($cal['caption'] ?? ''), 0, 160)) ?></li>
+                            <?php endforeach; ?>
+                        </ol>
+                    </details>
                 </div>
             <?php endif; ?>
         </div>

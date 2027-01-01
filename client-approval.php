@@ -23,6 +23,35 @@ $agencyId = (int)$client['agency_user_id'];
 $portal = AgencyEngine::getAgencyPortal($agencyId);
 $approvals = db()->fetchAll("SELECT * FROM agency_client_approvals WHERE client_account_id = ? ORDER BY created_at DESC", [(int)$client['id']]);
 
+// Live read-only report for the linked client account (last 30 days of
+// gateway-synced metrics). Empty honestly when no Adsbooster user is
+// linked or no metrics exist yet — never fabricated numbers.
+$liveReport = null;
+$liveReportCampaigns = [];
+$clientUserId = (int)($client['client_user_id'] ?? 0);
+if ($clientUserId > 0) {
+    try {
+        $liveReport = db()->fetchOne(
+            "SELECT COALESCE(SUM(m.impressions),0) AS impressions, COALESCE(SUM(m.clicks),0) AS clicks,
+                    COALESCE(SUM(m.spend),0) AS spend, COALESCE(SUM(m.conversions),0) AS conversions, SUM(m.revenue) AS revenue
+               FROM campaign_metrics_daily m JOIN ad_campaigns c ON c.id = m.campaign_id
+              WHERE c.user_id = ? AND m.date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)",
+            [$clientUserId]
+        );
+        $liveReportCampaigns = db()->fetchAll(
+            "SELECT c.campaign_name, c.campaign_type, c.status, COALESCE(SUM(m.spend),0) AS spend,
+                    COALESCE(SUM(m.conversions),0) AS conversions, SUM(m.revenue) AS revenue
+               FROM campaign_metrics_daily m JOIN ad_campaigns c ON c.id = m.campaign_id
+              WHERE c.user_id = ? AND m.date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+              GROUP BY c.id ORDER BY spend DESC LIMIT 10",
+            [$clientUserId]
+        );
+    } catch (\Throwable $e) {
+        $liveReport = null;
+        $liveReportCampaigns = [];
+    }
+}
+
 // Handle Client Action (Approve / Request Revision)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['approval_id'])) {
     // A failed CSRF check is a 403, not a silent no-op: the old code
@@ -149,6 +178,41 @@ $primaryColor = $portal['brand_primary_color'] ?? '#c8ff00';
   <div class="card bg-surface-card rounded-4 p-4 mb-4">
     <h5 class="fw-bold mb-1" style="color: <?= e($primaryColor) ?>;"><?= e($portal['welcome_headline']) ?></h5>
     <p class="text-secondary small mb-0">Please review the creative drafts and campaign schedules prepared by your marketing team below. You can approve in 1 click or request specific revisions.</p>
+  </div>
+
+  <!-- Live report (read-only, last 30 days) -->
+  <div class="card bg-surface-card rounded-4 p-4 mb-4">
+    <h5 class="fw-bold mb-2" style="color: <?= e($primaryColor) ?>;"><i class="ph ph-chart-line-up me-1"></i>Live Performance (last 30 days)</h5>
+    <?php if ($liveReport === null): ?>
+      <p class="text-secondary small mb-0">No live Adsbooster account is linked to this portal yet, so there is no performance data to show. Your agency can link your account to enable this report.</p>
+    <?php elseif ((float)($liveReport['spend'] ?? 0) <= 0 && (int)($liveReport['impressions'] ?? 0) <= 0): ?>
+      <p class="text-secondary small mb-0">No ad metrics have synced in the last 30 days yet. Numbers will appear here automatically once campaigns run through the connected ad accounts.</p>
+    <?php else: ?>
+      <div class="row g-3 mb-3">
+        <?php foreach ([
+          'Impressions' => number_format((int)$liveReport['impressions']),
+          'Clicks' => number_format((int)$liveReport['clicks']),
+          'Ad Spend' => '$' . number_format((float)$liveReport['spend'], 2),
+          'Conversions' => number_format((int)$liveReport['conversions']),
+          'Revenue' => isset($liveReport['revenue']) && $liveReport['revenue'] !== null ? '$' . number_format((float)$liveReport['revenue'], 2) : 'Not reported',
+          'ROAS' => (isset($liveReport['revenue']) && $liveReport['revenue'] !== null && (float)$liveReport['spend'] > 0) ? number_format((float)$liveReport['revenue'] / (float)$liveReport['spend'], 2) . '×' : 'Not reported',
+        ] as $label => $value): ?>
+        <div class="col-6 col-md-4"><div class="border border-secondary border-opacity-25 rounded-3 p-3 h-100"><div class="fs-5 fw-bold text-white"><?= e((string)$value) ?></div><div class="text-secondary small"><?= e($label) ?></div></div></div>
+        <?php endforeach; ?>
+      </div>
+      <?php if ($liveReportCampaigns !== []): ?>
+      <div class="table-responsive">
+        <table class="table table-dark table-sm align-middle small mb-0">
+          <thead><tr><th>Campaign</th><th>Network</th><th>Status</th><th>Spend</th><th>Conv.</th><th>Revenue</th></tr></thead>
+          <tbody>
+          <?php foreach ($liveReportCampaigns as $lc): ?>
+            <tr><td class="text-white"><?= e((string)$lc['campaign_name']) ?></td><td class="text-secondary"><?= e(ucfirst((string)$lc['campaign_type'])) ?></td><td class="text-secondary"><?= e(ucfirst((string)$lc['status'])) ?></td><td class="text-secondary">$<?= number_format((float)$lc['spend'], 2) ?></td><td class="text-secondary"><?= number_format((int)$lc['conversions']) ?></td><td class="text-secondary"><?= isset($lc['revenue']) && $lc['revenue'] !== null ? '$' . number_format((float)$lc['revenue'], 2) : '—' ?></td></tr>
+          <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+      <?php endif; ?>
+    <?php endif; ?>
   </div>
 
   <!-- Approvals List -->

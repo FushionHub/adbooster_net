@@ -31,6 +31,10 @@ $dispatchPlatforms = [
     'x' => ['label' => 'X Ads', 'icon' => 'ph-x-logo', 'color' => '#ffffff'],
     'reddit' => ['label' => 'Reddit Ads', 'icon' => 'ph-reddit-logo', 'color' => '#FF4500'],
     'openai' => ['label' => 'OpenAI / ChatGPT Ads', 'icon' => 'ph-robot', 'color' => '#10A37F'],
+    // Snapchat Ads IS in the Zernio V2 enum (verified in the live OpenAPI);
+    // availability still depends on the connected account holding Snapchat
+    // ads permission — without it Zernio rejects the launch and the worker
+    // refunds the fee. It is never simulated as supported.
     'snapchat' => ['label' => 'Snapchat Ads', 'icon' => 'ph-ghost', 'color' => '#FFFC00'],
     'microsoft_ads' => ['label' => 'Microsoft Ads', 'icon' => 'ph-windows-logo', 'color' => '#00A4EF'],
     'amazon' => ['label' => 'Amazon Ads', 'icon' => 'ph-amazon-logo', 'color' => '#FF9900'],
@@ -159,6 +163,13 @@ $old = [
     'utm_source'        => '',
     'utm_medium'        => '',
     'utm_campaign'      => '',
+    'bid_strategy'      => '',
+    'bid_amount'        => '',
+    'roas_average_floor' => '',
+    'start_date'        => '',
+    'end_date'          => '',
+    'placements'        => [],
+    'lead_form_custom_questions' => '',
     'media_url'       => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? '')),
     'media_type'      => 'image',
     'media_thumb'     => trim($_GET['media_url'] ?? ($_GET['image_url'] ?? ''))
@@ -214,6 +225,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $old['utm_source']   = is_scalar($_POST['utm_source'] ?? null) ? trim((string)$_POST['utm_source']) : '';
         $old['utm_medium']   = is_scalar($_POST['utm_medium'] ?? null) ? trim((string)$_POST['utm_medium']) : '';
         $old['utm_campaign'] = is_scalar($_POST['utm_campaign'] ?? null) ? trim((string)$_POST['utm_campaign']) : '';
+        $bsRaw = is_scalar($_POST['bid_strategy'] ?? null) ? strtoupper(trim((string)$_POST['bid_strategy'])) : '';
+        $old['bid_strategy'] = in_array($bsRaw, ThirdPartyGateway::BID_STRATEGIES, true) ? $bsRaw : '';
+        $old['bid_amount'] = is_scalar($_POST['bid_amount'] ?? null) ? trim((string)$_POST['bid_amount']) : '';
+        $old['roas_average_floor'] = is_scalar($_POST['roas_average_floor'] ?? null) ? trim((string)$_POST['roas_average_floor']) : '';
+        $old['start_date'] = is_scalar($_POST['start_date'] ?? null) ? trim((string)$_POST['start_date']) : '';
+        $old['end_date'] = is_scalar($_POST['end_date'] ?? null) ? trim((string)$_POST['end_date']) : '';
+        $old['placements'] = ThirdPartyGateway::normalizePlacements(is_array($_POST['placements'] ?? null) ? $_POST['placements'] : []);
+        $old['lead_form_custom_questions'] = is_scalar($_POST['lead_form_custom_questions'] ?? null)
+            ? mb_substr(trim((string)$_POST['lead_form_custom_questions']), 0, 1000) : '';
+        if ((float)$old['bid_amount'] < 0 || (float)$old['roas_average_floor'] < 0) {
+            $errors[] = 'Bid amount and ROAS floor cannot be negative.';
+        }
+        if ($old['start_date'] !== '' && $old['end_date'] !== '' && strtotime($old['end_date']) < strtotime($old['start_date'])) {
+            $errors[] = 'The end date cannot be before the start date.';
+        }
         $old['media_url']       = trim($_POST['existing_media_url'] ?? '');
         $old['media_type']      = trim($_POST['selected_media_type'] ?? 'image');
 
@@ -379,10 +405,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         foreach (AdDestination::specBlock($old['destination_type'], $old) as $destKey => $destValue) {
                             $targetingSpec[$destKey] = $destValue;
                         }
+                        // Custom lead-form questions (one label per line):
+                        // appended as {label} entries; the gateway derives
+                        // the CUSTOM key and sends key+label.
+                        if (($targetingSpec['destination_type'] ?? '') === 'lead_form' && trim((string)$old['lead_form_custom_questions']) !== '') {
+                            $custom = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', (string)$old['lead_form_custom_questions']) ?: [])));
+                            if ($custom !== []) {
+                                $targetingSpec['lead_form']['questions'] = array_merge(
+                                    (array)($targetingSpec['lead_form']['questions'] ?? []),
+                                    array_map(static fn (string $label): array => ['label' => mb_substr($label, 0, 120)], array_slice($custom, 0, 10))
+                                );
+                            }
+                        }
                         // CTA button + UTM tags ride the spec; the launch
                         // worker normalizes the CTA and applies the UTM
                         // parameters to the destination URL at dispatch.
                         $targetingSpec['call_to_action'] = $old['call_to_action'];
+                        if ($old['bid_strategy'] !== '') {
+                            $targetingSpec['bid_strategy'] = $old['bid_strategy'];
+                        }
+                        if ((float)($old['bid_amount'] ?? 0) > 0) {
+                            $targetingSpec['bid_amount'] = (float)$old['bid_amount'];
+                        }
+                        if ((float)($old['roas_average_floor'] ?? 0) > 0) {
+                            $targetingSpec['roas_average_floor'] = (float)$old['roas_average_floor'];
+                        }
+                        if ($old['start_date'] !== '') {
+                            $targetingSpec['start_date'] = $old['start_date'];
+                        }
+                        if ($old['end_date'] !== '') {
+                            $targetingSpec['end_date'] = $old['end_date'];
+                        }
+                        if ($old['placements'] !== []) {
+                            $targetingSpec['placements'] = $old['placements'];
+                        }
                         $utmBlock = AdDestination::utmParams($old);
                         if ($utmBlock !== []) {
                             $targetingSpec['utm'] = $utmBlock;
@@ -623,6 +679,49 @@ require_once __DIR__ . '/includes/app_header.php';
                         </div>
                     </div>
 
+                    <!-- Bidding, flight window & placements (documented V2 fields) -->
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-3">
+                            <label for="bid_strategy" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Bid Strategy <span class="text-white-50">(optional)</span></label>
+                            <select id="bid_strategy" name="bid_strategy" class="form-select" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                                <option value="">Automatic (network default)</option>
+                                <?php foreach (ThirdPartyGateway::BID_STRATEGIES as $bs): ?>
+                                <option value="<?= e($bs) ?>" <?= ($old['bid_strategy'] ?? '') === $bs ? 'selected' : '' ?>><?= e(ucwords(strtolower(str_replace('_', ' ', $bs)))) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label for="bid_amount" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Bid / Cost Cap <span class="text-white-50">(ad-account currency)</span></label>
+                            <input type="number" id="bid_amount" name="bid_amount" step="0.01" min="0" class="form-control" value="<?= e((string)$old['bid_amount']) ?>" placeholder="e.g. 5.00" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="start_date" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Start Date <span class="text-white-50">(optional)</span></label>
+                            <input type="datetime-local" id="start_date" name="start_date" class="form-control" value="<?= e((string)$old['start_date']) ?>" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="end_date" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">End Date <span class="text-white-50">(optional)</span></label>
+                            <input type="datetime-local" id="end_date" name="end_date" class="form-control" value="<?= e((string)$old['end_date']) ?>" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:10px 14px;">
+                        </div>
+                        <div class="col-12">
+                            <span class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;">Placements <span class="text-white-50">(Meta only — leave all unchecked for automatic placements)</span></span>
+                            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;">
+                                <?php
+                                $placementOptions = [
+                                    'publisherPlatforms' => ['facebook' => 'Facebook', 'instagram' => 'Instagram', 'threads' => 'Threads', 'messenger' => 'Messenger', 'audience_network' => 'Audience Network', 'whatsapp' => 'WhatsApp'],
+                                ];
+                                foreach ($placementOptions['publisherPlatforms'] as $pKey => $pLabel):
+                                    $pChecked = in_array($pKey, (array)($old['placements']['publisherPlatforms'] ?? []), true);
+                                ?>
+                                <label style="display:flex;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;cursor:pointer;border:1px solid rgba(255,255,255,0.10);background:var(--bg, #0e0e10);font-size:12.5px;color:#fff;font-weight:600;">
+                                    <input type="checkbox" name="placements[publisherPlatforms][]" value="<?= e($pKey) ?>" <?= $pChecked ? 'checked' : '' ?> style="accent-color:var(--accent);">
+                                    <?= e($pLabel) ?>
+                                </label>
+                                <?php endforeach; ?>
+                            </div>
+                            <span style="font-size:11px;color:var(--fg3);display:block;margin-top:6px;">ROAS floor for MIN_ROAS bidding: <input type="number" name="roas_average_floor" step="0.1" min="0" value="<?= e((string)$old['roas_average_floor']) ?>" placeholder="e.g. 2.0" style="width:110px;background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;border-radius:6px;padding:4px 8px;"> (multiplier: 2.0 = 2× return)</span>
+                        </div>
+                    </div>
+
                     <!-- Targeting Details -->
                     <div style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.06);border-radius:12px;padding:18px;margin-bottom:28px;">
                         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
@@ -766,6 +865,8 @@ require_once __DIR__ . '/includes/app_header.php';
                                         <?php endforeach; ?>
                                     </div>
                                     <span style="font-size:11px;color:var(--fg3);display:block;margin-top:6px;">Leads are collected inside Meta — people never leave the feed. Submissions appear in your Leads inbox once the campaign is live.</span>
+                                    <label for="lead_form_custom_questions" class="form-label" style="font-weight:600;color:var(--fg);font-size:13px;margin-top:14px;">Custom Questions <span class="text-white-50">(one per line, optional — max 10)</span></label>
+                                    <textarea id="lead_form_custom_questions" name="lead_form_custom_questions" rows="3" maxlength="1000" class="form-control" placeholder="e.g. What is your monthly ad budget?&#10;Which city are you based in?" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;"><?= e((string)($old['lead_form_custom_questions'] ?? '')) ?></textarea>
                                 </div>
                             </div>
                         </div>
@@ -773,8 +874,11 @@ require_once __DIR__ . '/includes/app_header.php';
 
                     <!-- WhatsApp template (Click-to-WhatsApp network only) -->
                     <div style="margin-bottom:24px;" id="waTemplateGroup">
-                        <label for="wa_message_template_id" class="form-label" style="font-weight:700;color:#fff;font-size:13px;">WhatsApp Message Template ID <span class="text-white-50">(optional)</span></label>
-                        <input type="text" id="wa_message_template_id" name="wa_message_template_id" maxlength="255" class="form-control" value="<?= e($old['wa_message_template_id']) ?>" placeholder="Only needed when your WhatsApp ad uses a message template" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
+                        <div class="alert alert-info" style="font-size:13px;margin:0">
+                            Zernio V2 Click-to-WhatsApp ads open the chat with your welcome message (set in the destination block above) — the messaging-ads endpoint has no template-id field, so this field is kept for your records only and is <strong>not</strong> sent to WhatsApp. Manage real WhatsApp message templates for outbound messaging in the WhatsApp channel section (templates are created via Zernio <code>POST /channels/whatsapp/{accountId}/templates</code>).
+                        </div>
+                        <label for="wa_message_template_id" class="form-label" style="font-weight:700;color:#fff;font-size:13px;margin-top:12px;">WhatsApp Message Template ID <span class="text-white-50">(record only — not sent to the ad network)</span></label>
+                        <input type="text" id="wa_message_template_id" name="wa_message_template_id" maxlength="255" class="form-control" value="<?= e($old['wa_message_template_id']) ?>" placeholder="Reference only — the ad opens with your welcome message instead" style="background:var(--bg, #0e0e10);border:1px solid rgba(255,255,255,0.12);color:#fff;padding:12px 16px;">
                     </div>
 
                     <!-- Creative Media Selector (direct upload) -->

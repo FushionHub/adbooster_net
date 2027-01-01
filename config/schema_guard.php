@@ -679,6 +679,12 @@ class SchemaGuard
         'social_inbox_messages' => [
             'uq_inbox_external_id' => 'UNIQUE KEY `uq_inbox_external_id` (`external_id`)',
         ],
+        // Idempotent conversion ingestion: one event row per
+        // (pixel, client-supplied event_id). Server-generated ids are
+        // already unique, so this only dedupes honest client retries.
+        'server_tracking_events' => [
+            'uq_tracking_pixel_event' => 'UNIQUE KEY `uq_tracking_pixel_event` (`pixel_id`, `event_id`)',
+        ],
     ];
 
     /**
