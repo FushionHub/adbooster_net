@@ -51,6 +51,12 @@ class SchemaGuard
         'ai_autopilot_configs' => [
             'auto_boost_budget_usd' => 'DECIMAL(12,2) NULL',
         ],
+        // Per-client agency profile scope (zernio_profiles client_id):
+        // agencies provision isolated Zernio profiles per client brand;
+        // the user+journey unique key still covers owner-level profiles.
+        'zernio_profiles' => [
+            'client_id' => 'INT NULL DEFAULT NULL',
+        ],
         // Inbox provider identity for rows created by the older
         // migrate_features.php DDL (guard TABLES only fires when absent).
         'social_inbox_messages' => [
@@ -270,10 +276,12 @@ class SchemaGuard
             `user_id` INT NOT NULL,
             `journey` ENUM('organic','ads') NOT NULL,
             `profile_id` VARCHAR(191) NOT NULL,
+            `client_id` INT NULL DEFAULT NULL,
             `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (`id`),
-            UNIQUE KEY `uq_zernio_profiles_user_journey` (`user_id`, `journey`)
+            UNIQUE KEY `uq_zernio_profiles_user_journey` (`user_id`, `journey`),
+            KEY `idx_zernio_profiles_client` (`user_id`, `client_id`, `journey`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
         // Unified append-only audit trail (master prompt §6): user, admin,
@@ -315,6 +323,26 @@ class SchemaGuard
             `updated_at` TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
+        // A/B Test Studio variants (modules/ab_test.php, ab-test.php):
+        // exists only in the SQL dumps — guaranteed here so the hourly
+        // winner pass and Studio work on SchemaGuard-only installs too.
+        'ad_campaign_variants' => "CREATE TABLE IF NOT EXISTS `ad_campaign_variants` (
+            `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+            `campaign_id` int NOT NULL,
+            `variant_name` varchar(120) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'Variant 1',
+            `description` text COLLATE utf8mb4_general_ci,
+            `media_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL,
+            `budget_share` decimal(5,2) NOT NULL DEFAULT '0.00',
+            `status` varchar(20) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active',
+            `created_at` datetime DEFAULT NULL,
+            `variant_label` varchar(120) COLLATE utf8mb4_general_ci DEFAULT NULL,
+            `headline` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL,
+            `traffic_split_pct` decimal(5,2) NOT NULL DEFAULT '0.00',
+            `is_winner` tinyint(1) NOT NULL DEFAULT '0',
+            PRIMARY KEY (`id`),
+            KEY `idx_ad_campaign_variants_campaign` (`campaign_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_general_ci",
 
         // Inbound API idempotency (api/v1/bootstrap.php): first response
         // per (key_id, Idempotency-Key) stored for byte-identical replay.
@@ -712,6 +740,10 @@ class SchemaGuard
         'social_inbox_messages' => [
             'uq_inbox_external_id' => 'UNIQUE KEY `uq_inbox_external_id` (`external_id`)',
         ],
+        // Per-client agency profile lookups (user + client + journey).
+        'zernio_profiles' => [
+            'idx_zernio_profiles_client' => 'KEY `idx_zernio_profiles_client` (`user_id`, `client_id`, `journey`)',
+        ],
         // Idempotent conversion ingestion: one event row per
         // (pixel, client-supplied event_id). Server-generated ids are
         // already unique, so this only dedupes honest client retries.
@@ -742,7 +774,9 @@ class SchemaGuard
     {
         // TABLES is part of the fingerprint: a table added to the map must
         // be created even on a deployment whose cache is warm.
-        return sha1(serialize([self::COLUMNS, self::TABLES, self::BACKFILL, self::MIGRATIONS_VERSION]));
+        // INDEXES is part of the fingerprint too: an index added to the map
+        // must be created on boot even when a warm marker otherwise hides it.
+        return sha1(serialize([self::COLUMNS, self::TABLES, self::BACKFILL, self::INDEXES, self::MIGRATIONS_VERSION]));
     }
 
     /**

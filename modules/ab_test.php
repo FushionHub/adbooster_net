@@ -188,4 +188,67 @@ class ABTest
             throw $e;
         }
     }
+
+    /**
+     * Hourly winner pass (queue_worker piggyback): declares winners for
+     * every active A/B campaign whose variants have >=100 impressions and
+     * no winner yet, with an append-only audit row per decision.
+     *
+     * @return array<int,array{campaign_id:int,variant_id:int,ctr:float}>
+     */
+    public static function declareDueWinners(): array
+    {
+        $campaigns = db()->fetchAll(
+            "SELECT c.id, c.user_id
+             FROM ad_campaigns c
+             WHERE c.status = 'active'
+               AND EXISTS (
+                    SELECT 1 FROM ad_campaign_variants v
+                    JOIN campaign_metrics_daily m ON m.variant_id = v.id
+                    WHERE v.campaign_id = c.id AND v.status = 'active'
+                    GROUP BY v.id
+                    HAVING SUM(m.impressions) >= 100
+               )
+               AND NOT EXISTS (
+                    SELECT 1 FROM ad_campaign_variants v
+                    WHERE v.campaign_id = c.id AND v.is_winner = 1
+               )
+               AND NOT EXISTS (
+                    SELECT 1 FROM audit_logs a
+                    WHERE a.entity_type = 'ad_campaign' AND CAST(a.entity_id AS UNSIGNED) = c.id
+                      AND a.action = 'ab_winner_declared'
+                      AND a.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+               )
+             ORDER BY c.id ASC"
+        );
+
+        $declared = [];
+        foreach ($campaigns as $campaign) {
+            try {
+                $variantId = self::declareWinner((int)$campaign['id']);
+                if ($variantId <= 0) {
+                    continue;
+                }
+                // CTR from the winning variant's metrics (no ctr column exists).
+                $mrow = db()->fetchOne(
+                    'SELECT CASE WHEN COALESCE(SUM(m.impressions),0) > 0 THEN ROUND((SUM(m.clicks)/SUM(m.impressions))*100,2) ELSE 0 END AS ctr
+                     FROM campaign_metrics_daily m WHERE m.variant_id = ?',
+                    [$variantId]
+                );
+                $ctr = (float)($mrow['ctr'] ?? 0);
+                if (function_exists('audit_write')) {
+                    audit_write('system', null, (int)$campaign['user_id'], 'ab_winner_declared', 'ad_campaign', (string)$campaign['id'], [
+                        'variant_id' => $variantId,
+                        'ctr' => $ctr,
+                        'reason' => 'A/B variant reached >=100 impressions — highest CTR wins; losers release their budget share to the winner.',
+                    ]);
+                }
+                $declared[] = ['campaign_id' => (int)$campaign['id'], 'variant_id' => $variantId, 'ctr' => $ctr];
+            } catch (\Throwable $e) {
+                // Campaigns without eligible variants are skipped, not fatal.
+                error_log('[ab-winner-pass] campaign ' . $campaign['id'] . ' skipped: ' . $e->getMessage());
+            }
+        }
+        return $declared;
+    }
 }

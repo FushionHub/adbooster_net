@@ -39,6 +39,33 @@ require_once __DIR__ . '/../modules/AsyncQueue.php';
  */
 require_once __DIR__ . '/../modules/post_reminders.php';
 
+// A/B winner declaration piggyback (hourly, site_settings-stamped like the
+// autopilot pass): audit-logged, no gateway call — variant metrics are
+// already synced by cron/pull_campaign_metrics.php.
+require_once __DIR__ . '/../modules/ab_test.php';
+
+function maybeDeclareAbWinners(callable $log): void
+{
+    try {
+        $stamp = db()->fetchOne("SELECT setting_value FROM site_settings WHERE setting_key = 'ab_winner_last_run'");
+        $last = (int)($stamp['setting_value'] ?? 0);
+        if ($last > 0 && (time() - $last) < 3600) {
+            return;
+        }
+        db()->query(
+            "INSERT INTO site_settings (setting_key, setting_value) VALUES ('ab_winner_last_run', ?)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+            [(string)time()]
+        );
+        foreach (ABTest::declareDueWinners() as $d) {
+            $log('[ABTest] Winner declared for campaign #' . $d['campaign_id'] . ' (variant #' . $d['variant_id'] . ', CTR ' . $d['ctr'] . '%).');
+        }
+    } catch (\Throwable $e) {
+        error_log('queue_worker AB winner pass failed: ' . $e->getMessage());
+        $log('[ABTest] winner pass failed: ' . $e->getMessage());
+    }
+}
+
 // AI Autopilot piggyback (spec §B/§5): SCALE/HOLD/REWORK/KILL evaluation
 // runs inside this worker on a ~20-minute throttle (site_settings stamp),
 // creating jobs only — gateway mutations still happen via AsyncQueue.
@@ -102,6 +129,7 @@ if (isset($args['once'])) {
         $logger('Post reminders failed: ' . $e->getMessage());
     }
     maybeRunAutopilot($logger);
+    maybeDeclareAbWinners($logger);
     exit($stats['failed'] > 0 ? 1 : 0);
 }
 
@@ -143,5 +171,6 @@ while (true) {
         error_log('Post reminders failed: ' . $e->getMessage());
     }
     maybeRunAutopilot($logger);
+    maybeDeclareAbWinners($logger);
     sleep(2); // Rest worker cycle
 }
