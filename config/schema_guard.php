@@ -316,6 +316,19 @@ class SchemaGuard
             PRIMARY KEY (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
+        // Inbound API idempotency (api/v1/bootstrap.php): first response
+        // per (key_id, Idempotency-Key) stored for byte-identical replay.
+        'api_idempotency_keys' => "CREATE TABLE IF NOT EXISTS `api_idempotency_keys` (
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `key_id` INT NOT NULL,
+            `idem_key` VARCHAR(191) NOT NULL,
+            `response_code` INT NULL,
+            `response_body` LONGTEXT NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_api_idem` (`key_id`, `idem_key`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+
         // Unified inbox storage (master prompt §7F): comment/DM/mention
         // events ingested from Zernio webhooks by the queue worker.
         // Schema extends the orphaned migrate_features.php shape with the

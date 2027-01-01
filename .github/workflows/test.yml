@@ -70,7 +70,9 @@ jobs:
       - name: Node syntax check for served JS
         run: |
           node --check api/v1/sdk/adsbooster.js
+          node --check sdk-publish/adsbooster.js
           node --check assets/js/adsbooster-ui.js
+          python3 -c "import json; json.load(open('api/v1/openapi.json'))"
 
   security:
     runs-on: ubuntu-latest

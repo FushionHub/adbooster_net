@@ -46,6 +46,7 @@
     this.code = opts.code || null;
     this.details = opts.details || null;
     this.rateLimit = opts.rateLimit || null;
+    this.retryAfter = opts.retryAfter || null;
     this.isRateLimit = this.code === 'RateLimitExceeded' || this.status === 429;
     var stackFn = Error.captureStackTrace;
     if (stackFn) {
@@ -179,6 +180,9 @@
         'X-API-Key': self.apiKey,
         'Accept': 'application/json'
       };
+      if (options.idempotencyKey) {
+        headers['Idempotency-Key'] = String(options.idempotencyKey);
+      }
       var payload;
       if (body !== undefined && body !== null && method !== 'GET') {
         if (typeof FormData !== 'undefined' && body instanceof FormData) {
@@ -202,15 +206,18 @@
           try { data = text ? JSON.parse(text) : null; } catch (e) { /* non-JSON */ }
 
           // Capture quota telemetry on every response.
+          var retryAfterHeader = null;
           if (res.headers && res.headers.get) {
             var limit = parseInt(res.headers.get('x-ratelimit-limit'), 10);
             var remaining = parseInt(res.headers.get('x-ratelimit-remaining'), 10);
             var reset = parseInt(res.headers.get('x-ratelimit-reset'), 10);
+            retryAfterHeader = res.headers.get('retry-after');
             if (!isNaN(limit)) {
               self.lastRateLimit = {
                 limit: limit,
                 remaining: isNaN(remaining) ? null : remaining,
-                reset: isNaN(reset) ? null : reset
+                reset: isNaN(reset) ? null : reset,
+                retryAfter: retryAfterHeader
               };
             }
           }
@@ -219,13 +226,13 @@
             // 2xx with success:false — treat as an API error (rare).
             throw new AdsboosterError(data.message || data.error || 'Request failed', {
               status: res.status, code: data.error || null, details: data,
-              rateLimit: self.lastRateLimit
+              rateLimit: self.lastRateLimit, retryAfter: retryAfterHeader
             });
           }
           if (!res.ok) {
             throw new AdsboosterError(
               (data && (data.message || data.error)) || ('HTTP ' + res.status),
-              { status: res.status, code: data && data.error || null, details: data, rateLimit: self.lastRateLimit }
+              { status: res.status, code: data && data.error || null, details: data, rateLimit: self.lastRateLimit, retryAfter: retryAfterHeader }
             );
           }
           return data;
@@ -246,8 +253,12 @@
         var retryable = err.isRateLimit || (err.status >= 500 && err.status < 600) || err.status === 0;
         if (retryable && attempt < self.maxRetries) {
           attempt += 1;
+          var retryAfterRaw = err.retryAfter
+            || (err.details && err.details.retry_after)
+            || (err.rateLimit && err.rateLimit.retryAfter)
+            || (err.rateLimit && err.rateLimit.reset ? Math.max(0, Math.ceil((err.rateLimit.reset * 1000 - Date.now()) / 1000)) : null);
           var wait = err.isRateLimit
-            ? (parseRetryAfter(err.details && err.details.__headers) || 5000 * attempt)
+            ? Math.min(60000, parseRetryAfter(retryAfterRaw) || 5000 * attempt)
             : Math.min(8000, 400 * Math.pow(2, attempt - 1));
           return sleep(wait).then(run);
         }
@@ -271,12 +282,12 @@
     return this._c.request('GET', '/campaigns.php?id=' + encodeURIComponent(id));
   };
 
-  /** POST /campaigns.php — create a campaign. */
-  CampaignsResource.prototype.create = function (payload) {
+  /** POST /campaigns.php — create a campaign. options: { idempotencyKey } */
+  CampaignsResource.prototype.create = function (payload, options) {
     if (!isObject(payload)) {
       return Promise.reject(new AdsboosterError('campaigns.create() expects a payload object.'));
     }
-    return this._c.request('POST', '/campaigns.php', payload);
+    return this._c.request('POST', '/campaigns.php', payload, options || {});
   };
 
   /** PUT /campaigns.php?id=N — update (status, budget, targeting…). */
@@ -311,12 +322,12 @@
     return this._c.request('GET', '/posts.php?id=' + encodeURIComponent(id));
   };
 
-  /** POST /posts.php — create / publish / schedule a post. */
-  PostsResource.prototype.create = function (payload) {
+  /** POST /posts.php — create / publish / schedule a post. options: { idempotencyKey } */
+  PostsResource.prototype.create = function (payload, options) {
     if (!isObject(payload)) {
       return Promise.reject(new AdsboosterError('posts.create() expects a payload object.'));
     }
-    return this._c.request('POST', '/posts.php', payload);
+    return this._c.request('POST', '/posts.php', payload, options || {});
   };
 
   /** DELETE /posts.php?id=N — remove a scheduled post. */

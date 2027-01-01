@@ -147,7 +147,7 @@ X-API-Key: adsb_live_your_api_key_here
 # Option 2: Standard Bearer Token
 Authorization: Bearer adsb_live_your_api_key_here
 
-# Option 3: Query Parameter
+# Option 3 (legacy, HTTPS only — rejected over HTTP 400): Query Parameter
 GET <?= BASE_URL ?>/api/v1/credits.php?api_key=adsb_live_your_api_key_here
                 </div>
                 <div class="p-3 rounded-3" style="background:rgba(200,255,0,0.05);border:1px solid rgba(200,255,0,0.2);">
@@ -563,11 +563,18 @@ curl -X GET "<?= BASE_URL ?>/api/v1/credits.php" \
   "success": true,
   "user": {
     "id": 1,
-    "full_name": "Admin User",
-    "ad_credits": 250.00,
+    "name": "Admin User",
+    "email": "admin@example.com",
+    "plan_id": 2,
+    "plan_expiry": "2027-02-01 00:00:00"
+  },
+  "balances": {
+    "ad_credits_ngn": 250000.00,
+    "ad_credits_usd": 161.29,
     "ai_credits": 480
   },
-  "plan": { "name": "Growth Pro", "status": "active" }
+  "auto_refill": { "enabled": false, "threshold_ngn": 15500.00, "amount_ngn": 77500.00 },
+  "recent_transactions": []
 }
                         </div>
                     </div>
@@ -602,21 +609,21 @@ curl -X GET "<?= BASE_URL ?>/api/v1/credits.php" \
                         </div>
                     </div>
                     <div class="col-md-6">
-                        <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Response (201 Created)</div>
+                        <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Response (202 Accepted — queued)</div>
                         <div class="code-block">
 {
   "success": true,
-  "message": "Campaign created and launched via the Zernio Ads Gateway.",
+  "message": "Campaign queued. Background workers are provisioning the launch via the Zernio Ads Gateway; the campaign becomes active when Zernio confirms it.",
+  "job_id": 1234,
   "campaign_id": 42,
   "campaign": {
     "id": 42,
     "name": "Summer D2C Scale",
     "type": "meta",
-    "budget_amount": 100.00,
-    "status": "active",
-    "zernio_campaign_id": "zern_cmp_04224aad65a8a8fb",
-    "zernio_ad_account_id": "zern_act_1",
-    "zernio_simulated": false
+    "budget_amount": 150000.00,
+    "committed_ngn": 4500000.00,
+    "status": "pending",
+    "zernio_ad_account_id": "act_1"
   }
 }
                         </div>
@@ -677,7 +684,7 @@ curl -X GET "<?= BASE_URL ?>/api/v1/credits.php" \
   "success": true,
   "message": "Post scheduled successfully via Zernio.",
   "post_id": 85,
-  "gateway_post_id": "bndl_post_b7a0e45b954644fc",
+  "gateway_post_id": null,
   "scheduled_time": "<?= date('Y-m-d H:i:s', strtotime('+2 hours')) ?>",
   "platform": "instagram"
 }
@@ -791,7 +798,7 @@ curl -X GET "<?= BASE_URL ?>/api/v1/directory.php?category=Retail&limit=5" \
 
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
-                        <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Generate an AI post image (JSON, 5 credits)</div>
+                        <div class="text-white-50 font-size-11 fw-bold text-uppercase mb-1">Generate an AI caption (text only, credits apply)</div>
                         <div class="code-block">action=generate_ai
 csrf_token=…
 ai_prompt=Write a launch caption for our
@@ -896,6 +903,34 @@ media_type=video
                 </div>
             </div>
 
+            <!-- Endpoint inventory generated from api/v1/openapi.json (single source) -->
+            <?php
+            $apiSpecPath = __DIR__ . '/api/v1/openapi.json';
+            $apiSpec = is_file($apiSpecPath) ? json_decode((string)file_get_contents($apiSpecPath), true) : null;
+            if (is_array($apiSpec) && isset($apiSpec['paths']) && is_array($apiSpec['paths'])):
+            ?>
+            <div class="card-dark p-4 rounded-4 mb-4" id="openapi" style="background:#0d1524 !important; border:1px solid rgba(255,255,255,0.08) !important;">
+                <h3 class="text-white fw-bold h5 mb-2">
+                    <i class="ph-bold ph-brackets-curly text-accent me-1"></i> Endpoint inventory (OpenAPI)
+                </h3>
+                <p class="text-white-50 font-size-13">Generated from <code>api/v1/openapi.json</code> (OpenAPI <?= e((string)($apiSpec['openapi'] ?? '')) ?>, spec v<?= e((string)($apiSpec['info']['version'] ?? '')) ?>) — the same file SDKs and tooling should consume. <a href="<?= BASE_URL ?>/api/v1/openapi.json">openapi.json</a></p>
+                <div class="table-responsive">
+                    <table class="table table-dark table-bordered border-secondary border-opacity-15 font-size-13 mb-0">
+                        <thead><tr><th>Method</th><th>Path</th><th>Summary</th></tr></thead>
+                        <tbody>
+                        <?php foreach ($apiSpec['paths'] as $specPath => $specOps): if (!is_array($specOps)) continue; foreach ($specOps as $specMethod => $specOp): if (!is_array($specOp)) continue; ?>
+                            <tr>
+                                <td><span class="method-pill method-<?= e(strtolower((string)$specMethod)) ?>"><?= e(strtoupper((string)$specMethod)) ?></span></td>
+                                <td><code><?= e((string)$specPath) ?></code></td>
+                                <td><?= e((string)($specOp['summary'] ?? '')) ?></td>
+                            </tr>
+                        <?php endforeach; endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <!-- Section: Errors & Troubleshooting -->
             <div id="errors" class="card-dark p-4 rounded-4 mb-4" style="background:#0d1524 !important; border:1px solid rgba(255,255,255,0.08) !important;">
                 <h3 class="text-white fw-bold h5 mb-2">
@@ -912,9 +947,10 @@ media_type=video
                             <tr><td><code class="text-danger">402</code></td><td>Insufficient credits</td><td><code>ai_credits</code> or <code>ad_credits</code> below the operation cost. Top up or subscribe to a plan.</td></tr>
                             <tr><td><code class="text-danger">403</code></td><td>Forbidden</td><td>Trying to mutate another user's resource, or directory posting blocked by policy rules. Check ownership and the content policy.</td></tr>
                             <tr><td><code class="text-danger">404</code></td><td>Resource not found</td><td>Wrong campaign/post/listing id. Re-list with <code>GET ?page=1</code> to confirm ids.</td></tr>
-                            <tr><td><code class="text-danger">422</code></td><td>Validation error</td><td>Missing required fields (<code>product_name</code>, <code>caption</code>, <code>budget_amount</code>…). The <code>error</code> message names the field.</td></tr>
+                            <tr><td><code class="text-danger">400</code></td><td>Validation error</td><td>Missing/invalid fields, policy-preflight refusal, or a query-string API key over HTTP. The <code>error</code> message names the problem.</td></tr>
+                            <tr><td><code class="text-warning">409</code></td><td>Conflict</td><td>An <code>Idempotency-Key</code> request is still in flight, or a budget change is already processing. Retry with the same key shortly.</td></tr>
                             <tr><td><code class="text-warning">429</code></td><td>Rate limit exceeded</td><td>Over 60 req/min. Honour <code>Retry-After</code>; the official SDK auto-retries with backoff.</td></tr>
-                            <tr><td><code class="text-warning">503</code></td><td>Queue / upstream unavailable</td><td>Ad gateway or social gateway momentarily down. The request is queued automatically (<code>async_job_queue</code>) — retry safely, operations are idempotent per reference.</td></tr>
+                            <tr><td><code class="text-warning">503</code></td><td>Queue / upstream unavailable</td><td>The job could not be queued — NOTHING was created or changed. Retry; on <code>POST /campaigns.php</code> and <code>POST /posts.php</code> send an <code>Idempotency-Key</code> so a retry replays instead of duplicating.</td></tr>
                             <tr><td><code class="text-danger">500</code></td><td>Server error</td><td>Unexpected failure. Retry with the same payload; if it persists, email <span class="text-accent">jmauricennadi@gmail.com</span> with the request id.</td></tr>
                         </tbody>
                     </table>
