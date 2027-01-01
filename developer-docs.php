@@ -77,7 +77,7 @@ require_once __DIR__ . '/includes/app_header.php';
                 <i class="ph ph-key me-1"></i> Developer Console
             </a>
             <a href="<?= url('status') ?>" class="btn btn-outline-light btn-sm rounded-pill px-3">
-                <i class="ph ph-activity me-1"></i> System Status (99.99%)
+                <i class="ph ph-activity me-1"></i> System Status
             </a>
         </div>
     </div>
@@ -1175,6 +1175,30 @@ curl -X POST "<?= BASE_URL ?>/api/v1/posts.php" \
                 </div>
             </div>
 
+        </div>
+    </div>
+</div>
+
+    <!-- Capability matrix (single source: modules/capability_matrix.php) -->
+    <?php require_once __DIR__ . '/modules/capability_matrix.php'; ?>
+    <div class="card-dark p-4 rounded-4 mt-4" id="capabilities">
+        <h2 class="h5 fw-bold text-white mb-3">Network capability matrix</h2>
+        <p class="text-white-50" style="font-size:13px">Verified against the Zernio V2 OpenAPI spec. <strong>Permission-dependent</strong> = your connected account must hold that network's ads permission; a permanent network rejection refunds the committed launch fee to the wallet automatically. <strong>Coming soon</strong> = announced by Zernio, not yet open (managed Meta accounts).</p>
+        <div style="overflow-x:auto">
+        <table class="table" style="font-size:13px">
+            <thead><tr><th>Network</th><th>Organic</th><th>Ads (own account)</th><th>Managed by Zernio</th><th>Note</th></tr></thead>
+            <tbody>
+            <?php foreach (CapabilityMatrix::networks() as $row): ?>
+                <tr>
+                    <td><?= e($row['network']) ?></td>
+                    <td><?= e(CapabilityMatrix::label((string)$row['organic'])) ?></td>
+                    <td><?= e(CapabilityMatrix::label((string)$row['own_ads'])) ?></td>
+                    <td><?= e(CapabilityMatrix::label((string)$row['managed_ads'])) ?></td>
+                    <td style="color:var(--fg3)"><?= e((string)$row['note']) ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
         </div>
     </div>
 </div>

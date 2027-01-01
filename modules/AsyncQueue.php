@@ -53,6 +53,7 @@ class AsyncQueue
         'organic_edit_post',      // edit a published post's content via Zernio
         'zernio_webhook_subscription', // admin create/delete/test of inbound webhook subscription
         'tracking_routing_enable', // server-tracking ad-account routing setup
+        'zernio_create_managed_onboarding', // open managed ad account (Ads by Zernio)
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -593,6 +594,9 @@ class AsyncQueue
                 return;
             case 'tracking_routing_enable':
                 self::handleTrackingRoutingEnable($payload, $log);
+                return;
+            case 'zernio_create_managed_onboarding':
+                self::handleZernioCreateManagedOnboarding($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -2481,6 +2485,46 @@ class AsyncQueue
             'skipped' => (array)($report['skipped'] ?? []),
         ]);
         $log('[Worker] Tracking routing enabled for user ' . $userId . ': ' . ((string)($report['message'] ?? '') ?: 'done') . '.');
+    }
+
+    /**
+     * zernio_create_managed_onboarding → POST /v2/ads/managed-onboardings
+     * (worker-only). Profile resolved from the queue owner; body rebuilt
+     * through the spec builder (invalid input consumes the job audited,
+     * simulating nothing). Simulated answers HELD — no application is
+     * ever claimed submitted offline.
+     */
+    private static function handleZernioCreateManagedOnboarding(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/audit_log.php';
+        $userId = (int)($payload['user_id'] ?? 0);
+        $in = is_array($payload['onboarding'] ?? null) ? $payload['onboarding'] : [];
+        if ($userId <= 0) {
+            throw new \RuntimeException('zernio_create_managed_onboarding payload missing user_id.');
+        }
+        $profileId = ThirdPartyGateway::userZernioProfileId($userId, 'ads');
+        if ($profileId === '' || $profileId === 'sim_profile') {
+            throw new \RuntimeException('SIMULATED: managed onboarding held — no live Zernio profile (job retained for --retry-failed).');
+        }
+        try {
+            $body = ThirdPartyGateway::buildManagedOnboardingBody($in, $profileId);
+        } catch (\InvalidArgumentException $e) {
+            $log('[Worker] Managed onboarding refused (invalid input): ' . $e->getMessage());
+            audit_write('user', $userId, $userId, 'managed_onboarding_refused', 'managed_account', null, ['reason' => $e->getMessage()]);
+            return;
+        }
+        $res = ThirdPartyGateway::createManagedOnboarding($body);
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: managed onboarding held — no live Zernio key (job retained for --retry-failed, nothing submitted).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Managed onboarding refused by Zernio: ' . ThirdPartyGateway::describeFailure('zernio', $res));
+        }
+        $enrollmentId = (string)($res['data']['enrollment']['id'] ?? ($res['data']['id'] ?? ''));
+        audit_write('user', $userId, $userId, 'managed_onboarding_created', 'managed_account', $enrollmentId ?: null, [
+            'platform' => $body['platform'], 'legal_name' => $body['legalName'],
+        ]);
+        $log("[Worker] Managed onboarding submitted for {$body['platform']} (enrollment {$enrollmentId}).");
     }
 
     /** post.published / post.platform.published → flip the local row to published. */
