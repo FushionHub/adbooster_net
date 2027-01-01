@@ -115,7 +115,9 @@ class SeoMeta
             'og_type'      => self::override($slug, 'og_type') ?: 'website',
             'canonical'    => self::canonical(),
             'robots'       => self::override($slug, 'robots')
-                ?: (string)get_setting('seo_default_robots', 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1'),
+                ?: (in_array($slug, ['login', 'register'], true)
+                    ? 'noindex, follow'
+                    : (string)get_setting('seo_default_robots', 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1')),
             'twitter_site' => (string)get_setting('seo_twitter_site', '@adsbooster'),
         ];
     }

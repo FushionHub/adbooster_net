@@ -251,6 +251,10 @@ function lead_pack_card(array $plan, string $cur, string $symbol): void
         <div>
             <h1>Pricing plans</h1>
             <p class="rate-sub">All prices in Nigerian naira (₦). Every plan includes direct-API publishing to all connected networks.</p>
+            <div class="rate-aeo" style="max-width:760px;margin-top:10px;font-size:13.5px;color:var(--fg3)">
+                <p><strong style="color:var(--fg)">What is Adsbooster?</strong> Adsbooster is an advertising automation platform that launches and manages paid campaigns across Meta, Google, TikTok, LinkedIn, Pinterest, X, Reddit, Microsoft, Amazon, Apple, The Trade Desk, OpenAI and Snapchat ads through one Zernio connection, and publishes organic posts to Facebook, Instagram, TikTok, X, LinkedIn, Pinterest and YouTube. Availability per network depends on your connected account's permissions, and there is no percentage-of-ad-spend platform fee.</p>
+                <p><strong style="color:var(--fg)">How does pricing work?</strong> Plans are priced in naira, billed via Paystack or Flutterwave. Your ad-credits wallet is also naira-denominated — 1 credit equals ₦1 of committed campaign budget, debited when a launch queues and automatically refunded in full if the ad network permanently rejects it. Managed ad accounts opened by Zernio carry Zernio's advertised 0% fee on ad spend.</p>
+            </div>
         </div>
         <div class="rate-head-actions">
             <a href="<?= url('billing') ?>" class="btn-outline-dark btn-sm">

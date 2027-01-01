@@ -49,7 +49,7 @@ X-API-Key: adsb_live_xxxxxxxxxxxxxxxx
 Authorization: Bearer adsb_live_xxxxxxxxxxxxxxxx
 ```
 
-Keys are created in the developer console at `/api-settings`. A key can carry scopes (for example `campaigns:read`, `posts:write`).
+Keys are created in the developer console at `/api-settings`. Keys are master keys: one key carries all capabilities (read/write/ads/ai/social/directory/wallet) — there are no per-key scopes.
 
 ### Rate limits
 
@@ -79,11 +79,9 @@ Successful responses are JSON objects with `"success": true`. Errors are JSON ob
 | Method | Path | Purpose | Required input |
 | --- | --- | --- | --- |
 | GET | `/api/v1/campaigns.php` | List campaigns | optional `page`, `limit`, `status` |
-| POST | `/api/v1/campaigns.php` | Create (and queue the launch of) a campaign | `campaign_name`, `objective`, `budget_amount`, `platforms[]`, `headline`, `primary_text`, `destination_url` |
+| POST | `/api/v1/campaigns.php` | Create (and queue the launch of) a campaign — one network per campaign; returns 202 with `job_id`, local status `pending` until Zernio confirms | `campaign_name`, `campaign_type` (one network), `budget_amount` (₦); optional `objective`, `headline`, `primary_text`, `destination_url`, `execution_mode` |
 | GET | `/api/v1/campaigns.php?id={id}` | Fetch one campaign | `id` |
-| PUT | `/api/v1/campaigns.php?id={id}` | Update a campaign | `id` plus any field |
-| POST | `/api/v1/campaigns.php?action=pause` | Pause a campaign | `id` |
-| POST | `/api/v1/campaigns.php?action=resume` | Resume a campaign | `id` |
+| PUT | `/api/v1/campaigns.php?id={id}` | Update a campaign; pause/resume via `status: "paused"\|"active"` (queued, applied on gateway confirmation) | `id` plus any field |
 | GET | `/api/v1/posts.php` | List scheduled/published posts | optional `status`, `limit` |
 | POST | `/api/v1/posts.php` | Create a scheduled post | `platform`, `caption`, `media_url`, `media_type`, `scheduled_time` |
 | GET | `/api/v1/posts.php?id={id}` | Fetch one post | `id` |
@@ -92,13 +90,12 @@ Successful responses are JSON objects with `"success": true`. Errors are JSON ob
 | GET | `/updates` | Public changelog — shipped/in-progress/planned + vote counts | optional 'limit' |
 | GET | `/api/v1/credits.php` | Credit balances (ad credits + AI credits) | — |
 | GET | `/api/v1/directory.php` | Browse directory/marketplace listings | optional `category`, `q`, `limit` |
-| POST | `/api/v1/directory.php` | Create a listing | `title`, `category`, `description`, `contact_email` |
+| POST | `/api/v1/directory.php` | Create a listing (no self-assigned rating) | `title` (required); optional `category`, `address`, `phone`, `whatsapp`, `description`, `website_url` |
 | GET | `/api/v1/reviews.php` | List reviews | optional `limit` |
-| POST | `/api/v1/reviews.php` | Submit a review | `rating`, `review_text` |
+| POST | `/api/v1/reviews.php` | Submit a review | `rating` (1–5), `title` (both required); optional `review_text` |
 | GET | `/api/v1/capi-bridge.php?js=1` | Return the drop-in browser tracking script | — |
 | POST | `/api/v1/capi-bridge.php` | Record a server-side conversion | `pixel_token`, `event_name`, `custom_data` |
-| GET | `/api/v1/webhooks.php` | List the account's webhook endpoints | — |
-| POST | `/api/v1/webhooks.php` | Register or test a webhook endpoint | `target_url`, `secret` |
+| GET | `/api/v1/webhooks.php` | List the account's webhook endpoints; `?ping=<registered https url>` fires a signed test ping | optional `ping` |
 | GET | `/api/v1/public-analytics.php` | Public aggregate counters (no auth) | optional `view` = `all`, `campaigns`, `users`, `platforms`, `success` |
 
 Example request:
@@ -364,9 +361,10 @@ const scriptUrl = client.capi.scriptUrl();
 
 ## 6. Credits and limits
 
-- 100 AI credits per USD.
-- Ad credits are consumed when a paid campaign launches.
-- API rate limit: 60 requests/minute per key; 30/minute per IP for public analytics.
+- The ad-credits wallet is naira-denominated: 1 ad credit = ₦1 of committed campaign budget (daily budget × timeline days, or lifetime). The debit happens at launch queue time; a permanent network rejection refunds the exact committed amount automatically. Plan prices are shown in ₦ on the pricing page.
+- AI text generation consumes AI credits per generation (check `balances.ai_credits` via `/api/v1/credits.php`); failed generations refund automatically.
+- API rate limit: 60 requests/minute per key; 30/minute per IP for public analytics. `POST /campaigns.php` and `POST /posts.php` honour `Idempotency-Key` (retry replays the first response).
+- Canonical endpoint spec: `https://adsbooster.net/api/v1/openapi.json` (OpenAPI 3.1). JS SDK: `npm install adsbooster-js-sdk`.
 
 ---
 

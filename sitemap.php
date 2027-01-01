@@ -71,7 +71,16 @@ foreach ([
     ['/status', '0.5', 'hourly'],
     ['/search', '0.5', 'weekly'],
 ] as [$loc, $prio, $freq]) {
-    sitemap_add($urls, $loc, $prio, $freq, $today);
+    // Honest lastmod: static pages use their source file's mtime instead
+    // of "today" (which perpetually claimed every page changed daily).
+    $staticFiles = [
+        '/' => 'index.php', '/about' => 'about.php', '/pricing-plan' => 'pricing-plan.php',
+        '/faq' => 'faq.php', '/contact' => 'contact.php', '/blog' => 'blog.php',
+        '/marketplace' => 'marketplace.php', '/jobs' => 'jobs.php', '/bounties' => 'bounties.php',
+        '/developer-docs' => 'developer-docs.php', '/status' => 'status.php', '/search' => 'search.php',
+    ];
+    $mtime = isset($staticFiles[$loc]) ? @filemtime(__DIR__ . '/' . $staticFiles[$loc]) : false;
+    sitemap_add($urls, $loc, $prio, $freq, $mtime ? date('c', $mtime) : $today);
 }
 
 // ── blog posts ───────────────────────────────────────────────────────────

@@ -25,6 +25,10 @@
 - [Marketplace](https://adsbooster.net/marketplace): verified business and product directory with WhatsApp/call actions.
 - [Jobs & Bounties](https://adsbooster.net/jobs): paid gigs and escrow-backed creator bounties.
 
+## Pricing & currency
+- [Pricing](https://adsbooster.net/pricing-plan): plan prices in ₦; the ad-credits wallet is naira-denominated (1 credit = ₦1 of committed campaign budget, debited at launch, auto-refunded in full on a permanent network rejection). No percentage-of-ad-spend fee. Capability availability per network (Live / Permission-dependent / Coming soon) is tabulated on the pricing page.
+- JS SDK: `npm install adsbooster-js-sdk` — also served at https://adsbooster.net/api/v1/sdk/adsbooster.js. Canonical API spec: https://adsbooster.net/api/v1/openapi.json
+
 ## Company
 - [Terms](https://adsbooster.net/terms)
 - [Privacy](https://adsbooster.net/privacy)
