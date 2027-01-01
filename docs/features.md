@@ -28,6 +28,9 @@ Screenshots are captured from the running platform. For installation, see
 20. [Two-factor login & account safety](#20-two-factor-login--account-safety)
 21. [Developer API & webhooks](#21-developer-api--webhooks)
 22. [Admin control suite](#22-admin-control-suite)
+23. [AI Autopilot, Proof of Savings & Revenue Attribution](#23-ai-autopilot-proof-of-savings--revenue-attribution)
+24. [Campaign lifecycle completeness](#24-campaign-lifecycle-completeness)
+25. [WhatsApp Business, Google Business & AI Growth Copilot](#25-whatsapp-business-google-business--ai-growth-copilot)
 
 ---
 
@@ -273,6 +276,64 @@ Everything is managed from one sidebar: platform overview and health, users
 jobs & reviews moderation, campaign inspection, transactions with the payment
 webhook URLs, referral programme controls, fraud watch, support tickets, SEO,
 translations, policies and translations.
+
+## 23. AI Autopilot, Proof of Savings & Revenue Attribution
+
+- **Autopilot** (opt-in per workspace, `ai_autopilot_configs`): every ~20
+  minutes inside `queue_worker.php` each live campaign is classified
+  SCALE / HOLD / REWORK / KILL against your guardrails (target CPA/ROAS,
+  kill-spend floor, max daily budget, scale step). Kills pause and scales
+  re-budget through the queue only, every action written to `audit_logs`
+  in plain English with the dollar shift. Optional top-decile auto-boost
+  and weekly AI auto-post run under the same fail-closed guards.
+- **Proof of Savings** (dashboard card): estimated avoided spend from
+  gateway-confirmed autopilot kills only — previous daily budget × days
+  held paused (cap 30 days per kill, stops on resume), with a one-click
+  share text. Labelled an estimate wherever it appears.
+- **Revenue & Profit** (Analytics): gateway-reported purchase value vs ad
+  spend → net profit, real ROAS (revenue ÷ spend), cost per collected
+  lead and cost per conversion. Missing revenue reads "not reported",
+  never $0 profit. The ad-fatigue detector flags declining CTR + rising
+  frequency over 7 days.
+
+## 24. Campaign lifecycle completeness
+
+- **Duplicate** (dashboard): clones a campaign as a fresh launch — new
+  committed-budget debit and queued launch, exactly like a new campaign.
+- **Delete**: queued `DELETE /v2/campaigns/{id}`; local status flips only
+  on gateway confirmation (never-launched campaigns retire locally with
+  their queued launch cancelled). No silent refunds.
+- **Live patch**: name, bid strategy/cap, ROAS floor and structured
+  targeting patch the live campaign through the worker; creative copy has
+  no campaign-level V2 patch, so copy edits are labelled record-only.
+- **Create-ad fields**: CTA button picker, UTM tags (applied at dispatch),
+  bid strategy/cap/ROAS floor, start/end dates, Meta placements
+  (publisher platforms), custom lead-form questions.
+- **Search/filter**: dashboard campaign list filters by name/status within
+  your (or your agency workspace's) campaigns.
+- **Winner→ad handoff**: "Turn into ad" on a published post (or the
+  dashboard organic-winner card) loads your own post into the Ad Launcher
+  prefilled — copy, media (video detected) and network chip.
+
+## 25. WhatsApp Business, Google Business & AI Growth Copilot
+
+- **WhatsApp**: templates can be created from Channel Connections (queued
+  to your Zernio channel) and existing templates/business profile viewed
+  read-only. Click-to-WhatsApp ad attribution (`ctwa_clid`) flows into
+  server-side conversion tracking. (The campaign form's template-id field
+  is record-only: messaging-ads sends the welcome message instead.)
+- **Google Business**: multi-location posts (STANDARD/EVENT/OFFER),
+  reviews with queued replies, **AI-drafted reply text** you edit before
+  queuing, and per-location insights when the gateway returns them.
+- **AI Growth Copilot**: ask about your real data ("which campaign wasted
+  the most this week?"); mutating actions are **proposed, not executed**,
+  until you click Confirm — every proposal and execution lands in
+  `audit_logs`. The agent can read, queue posts, pause and only ever
+  *lower* budgets; launching campaigns or raising spend is impossible.
+- **Agency portal**: per-client isolated Zernio profiles (provisioned per
+  brand via the queue), workspace switching that really scopes the
+  dashboard, and live 30-day read-only reports behind client token links
+  (linked accounts).
 
 
 ---

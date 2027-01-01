@@ -25,7 +25,7 @@ Zernio gateway — and let the background worker do the waiting.
 | **Launch ads** | Pick the network, budget (₦), audience and creative. Zernio launches it out-of-band and Adsbooster only flips the status when the network confirms. |
 | **Cross-post automatically** | The moment a campaign is live, its creative and copy are posted to your connected social channels on the same networks — through the Zernio gateway. |
 | **Publish organically** | Write once, publish or schedule to every connected profile. Per-user profiles mean your accounts never mix with anyone else's. |
-| **Optimize** | A/B testing with automatic budget moving, AI Media Buyer kill-switch rules (naira thresholds), campaign health checks, and live Zernio status sync (pauses/completions on the network reflect locally, with notifications). |
+| **Optimize** | Opt-in AI Autopilot in the queue worker (SCALE/HOLD/REWORK/KILL per campaign, approve-first Copilot mode available, plain-English audit log with 1-click Undo, proof-of-savings card), A/B testing with hourly winner declaration, AI Media Buyer kill-switch rules (naira thresholds), campaign health checks, and live Zernio status sync. |
 | **Track conversions** | Server-side CAPI/TikTok events routed through the gateway — no platform tokens ever stored locally. |
 | **Get paid** | Naira wallet, Paystack + Flutterwave, invoices, referrals with automatic rewards, escrow-backed creator bounties. |
 
@@ -72,11 +72,14 @@ a confirmed, non-simulated answer ever updates your data.
 ### Ads engine
 | Feature | What it does |
 |---|---|
-| Ad Launcher | Budget in ₦ with the network minimum enforced in naira, targeting (age/geo/interests), headline + copy AI assistance. |
-| Campaign Manager | One-click pause/resume (gateway-first), budget scaling, spend pulled hourly. |
+| Ad Launcher | Budget in ₦ with the network minimum enforced in naira, targeting (age/geo/interests), Meta destinations (website/WhatsApp/Messenger/IG Direct/call/lead forms), CTA + UTM, bidding/placements/flight dates, headline + copy AI assistance, pre-flight policy scan before any debit. |
+| Campaign Manager | One-click pause/resume, duplicate, delete, live name/bidding/targeting patch — all async via the queue, gateway-first; budget scaling, spend pulled hourly. |
 | Zernio status sync | A paused or completed campaign on the network becomes paused/completed locally — with an email, automatically. |
 | A/B Test Studio | Split variants; the winner is declared and the budget moves by itself. |
-| AI Media Buyer | Naira-threshold rules (pause/scale/reduce) with an automatic kill-switch. |
+| AI Media Buyer / Autopilot | Per-workspace and per-campaign (Autopilot vs approve-first Copilot) modes, +25%-max steps with 24h per-campaign cooldown, 7-day fatigue detector, audited decisions with Undo. Analytics shows true revenue/ROAS/profit (revenue ÷ spend), never vanity conversions-per-dollar. |
+| WhatsApp & Google Business | WhatsApp templates created/queued from Channel Connections, CTWA attribution into conversion tracking; GBP multi-location posts, reviews with AI-drafted replies, per-location insights. |
+| AI Growth Copilot | Chat over your real metrics; mutations are proposed and need your 1-click confirmation, everything in `audit_logs`. URL-to-Campaign onboarding drafts a plan + 30-day calendar from your site/PDF for review. |
+| Capability matrix | Honest per-network availability (Permission-Dependent / Beta) from one shared source — rendered on Pricing; refused launches are refunded, never faked. |
 | Ad Spy | Competitive briefs from proven ad templates. |
 | Audience Builder | Segments and lookalike audiences from your best customers. |
 
@@ -177,7 +180,9 @@ adsbooster/
 | [`docs/features.md`](docs/features.md) | Every feature, step by step |
 | [`docs/payments-webhooks.md`](docs/payments-webhooks.md) | Payment verification & webhook URLs |
 | [`docs/referrals.md`](docs/referrals.md) | The referral programme |
-| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Apache/Nginx, SSL, key provisioning |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Apache/Nginx, SSL, key provisioning (canonical cron schedule) |
+| [`docs/openapi-v1.yaml`](docs/openapi-v1.yaml) | OpenAPI 3.1 description of REST API v1 |
+| [`CLAUDE.md`](CLAUDE.md) | Agent/project invariants: async boundary, money path, gateway rules |
 | [`error-found-prompt.txt`](error-found-prompt.txt) | Full audit: errors found + solutions |
 | [`llms.txt`](llms.txt) | Answer-engine (AEO/GEO) index of the product |
 

@@ -1,6 +1,6 @@
 # Adsbooster.net
 
-> Adsbooster.net is an all-in-one, naira-denominated advertising automation platform for businesses, creators and agencies in Nigeria and beyond. Launch paid campaigns across Meta (Facebook & Instagram), TikTok, Google Ads and Snapchat through the Zernio ad engine; publish organic social posts to every connected profile through your own dedicated Zernio profile; track conversions server-side; and list your business in a verified directory and marketplace — from one dashboard, one API key and one SDK. Timezone: Africa/Lagos. Currency: Nigerian Naira (₦).
+> Adsbooster.net is an all-in-one, naira-denominated advertising automation platform for businesses, creators and agencies in Nigeria and beyond. Launch paid campaigns across Meta (Facebook & Instagram), TikTok, Google Ads, LinkedIn, Pinterest, X, Reddit, Microsoft Ads, Amazon, Apple, OpenAI, The Trade Desk and Snapchat through the Zernio ad engine (one network per campaign; each network is permission-dependent on your connected account — see the capability matrix on the Pricing page); publish organic social posts to every connected profile through your own dedicated Zernio profile; track conversions server-side (idempotent CAPI bridge); and list your business in a verified directory and marketplace — from one dashboard, one API key and one SDK. AI is text-only (copywriting + an approve-first copilot; autonomous autopilot is opt-in per workspace/campaign). Timezone: Africa/Lagos. Currency: Nigerian Naira (₦) — wallet credits are ₦1 = 1 credit, plan prices are ₦ as listed, and there is no percentage-of-ad-spend fee.
 
 ## Docs
 - [Developer Documentation](https://adsbooster.net/developer-docs): REST API v1 reference, authentication, rate limits, webhooks, CAPI, step-by-step integration guides, and runnable code snippets.
@@ -10,7 +10,7 @@
 - [System Architecture](https://github.com/FushionHub/adbooster_net/blob/main/docs/architecture.md): wireframed graphs of the request path, async boundary, data domains and money path.
 
 ## Platform
-- [Create Ad](https://adsbooster.net/create-ad): build and launch a multi-network paid campaign; confirmed launches cross-post the creative to your organic channels automatically.
+- [Create Ad](https://adsbooster.net/create-ad): build and launch a paid campaign on one network (Meta destinations incl. WhatsApp/lead forms, bidding, placements, flight dates, CTA/UTM); confirmed launches cross-post the creative to your organic channels automatically.
 - [Post Creator](https://adsbooster.net/post-creator): compose, preview and schedule organic social posts with direct image/video upload and live phone preview.
 - [What's New](https://adsbooster.net/updates): changelog with voting and feedback.
 - [Audience Builder](https://adsbooster.net/audience-builder): demographic and interest targeting cohorts.
