@@ -57,22 +57,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 
     if ($action === 'enable_routing') {
-        // API version of the dashboard's "Turn on": profile → ad account →
-        // destination → forwarding rule. Sandbox answers change nothing and
-        // are reported as such.
-        $report = ServerTrackingEngine::enableAdAccountRouting($userId);
-        if (!empty($report['simulated'])) {
-            set_flash('info', (string)($report['message'] ?? 'Sandbox answer: nothing was turned on.'));
-        } elseif (!empty($report['success'])) {
-            $msg = (string)($report['message'] ?? '');
-            if ($msg === '') {
-                $msg = $report['turned_on'] !== []
-                    ? 'Turned on: ' . implode(', ', $report['turned_on']) . '.'
-                    : 'Nothing new to turn on.';
-            }
-            set_flash('success', 'Ad-account routing: ' . $msg);
+        // Async boundary: the worker runs profile → ad account →
+        // destination → forwarding rule; sandbox answers turn nothing on.
+        require_once __DIR__ . '/modules/AsyncQueue.php';
+        $jobId = AsyncQueue::push($userId, 'tracking_routing_enable', [], null, 'tracking-routing:' . $userId);
+        if ($jobId > 0) {
+            set_flash('success', 'Routing setup queued (job #' . $jobId . ') — the worker configures destinations on Zernio; statuses below update only on confirmation.');
         } else {
-            set_flash('error', 'Routing failed: ' . implode(' · ', $report['errors']));
+            set_flash('error', 'Routing setup could NOT be queued.');
         }
         redirect(url('server-tracking'));
     }

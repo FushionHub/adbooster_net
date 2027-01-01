@@ -28,69 +28,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $act = (string)($_POST['act'] ?? '');
 
+    // Async boundary: subscription mutations run only in the CLI worker;
+    // this page only queues them (the list below stays a read-only GET).
+    require_once __DIR__ . '/../modules/AsyncQueue.php';
+    $queueSubscription = static function (array $payload, string $label) use ($receiverUrl): int {
+        $payload['receiver_url'] = $receiverUrl;
+        return AsyncQueue::push((int)current_user_id(), 'zernio_webhook_subscription', $payload);
+    };
+
     if ($act === 'create') {
         $name = trim((string)($_POST['name'] ?? 'Adsbooster receiver'));
         $events = array_values(array_intersect(
             array_map('strval', (array)($_POST['events'] ?? [])),
             array_keys($handledEvents)
         ));
-        $res = ThirdPartyGateway::createZernioWebhook($name, $receiverUrl, $events);
-        if (!empty($res['data']['simulated'])) {
-            set_flash('error', 'Subscription held by the gateway sandbox (placeholder API key) — no endpoint was registered and no secret was issued. Configure the live Zernio key first.');
-        } elseif (!empty($res['success'])) {
-            $newId = (string)($res['data']['id'] ?? '');
-            $secret = (string)($res['data']['secret'] ?? '');
-            if ($secret !== '') {
-                // Persist through the documented credential chain so the
-                // receiver verifies immediately; masked on every later view.
-                try {
-                    db()->query(
-                        "INSERT INTO site_settings (setting_key, setting_value) VALUES ('zernio_webhook_secret', ?)
-                         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
-                        [$secret]
-                    );
-                } catch (\Throwable $e) {
-                    error_log('zernio-webhook secret persistence failed: ' . $e->getMessage());
-                }
-            }
-            $_SESSION['zernio_webhook_secret_once'] = $secret;
-            set_flash('success', 'Subscription created (' . ($newId !== '' ? 'id ' . $newId : 'id unavailable') . ').'
-                . ($secret !== '' ? ' The signing secret was stored for the receiver and is shown below once.' : ' The gateway did not return a signing secret — set ZERNIO_WEBHOOK_SECRET manually.'));
+        $jobId = $queueSubscription(['op' => 'create', 'name' => $name, 'events' => $events], 'create');
+        if ($jobId > 0) {
+            set_flash('success', 'Subscription creation queued (job #' . $jobId . ') — the worker registers it on Zernio and stores the signing secret for the receiver (masked here; never re-displayed). Reload to see it once confirmed.');
         } else {
-            set_flash('error', 'The gateway refused the subscription: ' . mb_substr((string)($res['error'] ?? ($res['data']['error'] ?? 'unknown gateway error')), 0, 300));
+            set_flash('error', 'Subscription could NOT be queued.');
         }
         redirect(url('admin/zernio-webhooks.php'));
     }
 
     if ($act === 'test') {
         $webhookId = trim((string)($_POST['webhook_id'] ?? ''));
-        $res = ThirdPartyGateway::testZernioWebhook($webhookId);
-        if (!empty($res['data']['simulated'])) {
-            set_flash('warning', (string)($res['data']['errorMessage'] ?? 'Sandbox — no test event was delivered.'));
-        } elseif (!empty($res['success'])) {
-            $delivered = !empty($res['data']['delivered']);
-            $err = trim((string)($res['data']['errorMessage'] ?? ''));
-            if ($delivered) {
-                set_flash('success', 'Test event delivered — the receiver answered 2xx.');
-            } else {
-                set_flash('error', 'Test event was NOT delivered' . ($err !== '' ? ': ' . mb_substr($err, 0, 200) : '.'));
-            }
-        } else {
-            set_flash('error', 'The gateway refused the test: ' . mb_substr((string)($res['error'] ?? 'unknown gateway error'), 0, 200));
-        }
+        $jobId = $queueSubscription(['op' => 'test', 'webhook_id' => $webhookId], 'test');
+        set_flash($jobId > 0 ? 'success' : 'error', $jobId > 0
+            ? 'Test event queued (job #' . $jobId . ') — the worker delivers it and logs whether the receiver answered 2xx.'
+            : 'Test could NOT be queued.');
         redirect(url('admin/zernio-webhooks.php'));
     }
 
     if ($act === 'delete') {
         $webhookId = trim((string)($_POST['webhook_id'] ?? ''));
-        $res = ThirdPartyGateway::deleteZernioWebhook($webhookId);
-        if (!empty($res['data']['simulated'])) {
-            set_flash('error', 'Sandbox — the endpoint was not deleted (nothing is registered under a placeholder key).');
-        } elseif (!empty($res['success'])) {
-            set_flash('success', 'Subscription deleted. Remember to remove the stored signing secret if you no longer use webhooks.');
-        } else {
-            set_flash('error', 'The gateway refused the deletion: ' . mb_substr((string)($res['error'] ?? 'unknown gateway error'), 0, 200));
-        }
+        $jobId = $queueSubscription(['op' => 'delete', 'webhook_id' => $webhookId], 'delete');
+        set_flash($jobId > 0 ? 'success' : 'error', $jobId > 0
+            ? 'Deletion queued (job #' . $jobId . ') — the worker removes it on Zernio. Remember to remove the stored signing secret if you no longer use webhooks.'
+            : 'Deletion could NOT be queued.');
         redirect(url('admin/zernio-webhooks.php'));
     }
 
@@ -131,11 +106,8 @@ if ($selectedId !== '' && $webhookError === '') {
     }
 }
 
-$secretOnce = '';
-if (!empty($_SESSION['zernio_webhook_secret_once'])) {
-    $secretOnce = (string)$_SESSION['zernio_webhook_secret_once'];
-    unset($_SESSION['zernio_webhook_secret_once']);
-}
+// The signing secret is stored by the worker on creation and never
+// rendered after that (masked below) — no once-display path.
 $secretMasked = $storedSecret !== ''
     ? substr($storedSecret, 0, 7) . '…' . substr($storedSecret, -4)
     : '(not configured)';
@@ -174,11 +146,11 @@ require_once __DIR__ . '/../includes/admin_guard.php'; // keeps guards consisten
 </div>
 <?php endif; ?>
 
-<?php if ($secretOnce !== ''): ?>
+<?php if ($storedSecret !== ''): ?>
 <div class="alert alert-warning">
-    <strong>Signing secret — shown once.</strong> It is already stored for the receiver
-    (site_settings <span class="zwh-code">zernio_webhook_secret</span>). To keep it in configuration instead, put
-    <span class="zwh-code">'zernio_webhook_secret' => '<?= e($secretOnce) ?>'</span> in <span class="zwh-code">config/keys.local.php</span> and clear the setting. This value is never displayed again.
+    <strong>Signing secret stored.</strong> The worker stores it through the credential chain
+    (encrypted <span class="zwh-code">zernio_config</span> when a master key is configured, otherwise the legacy
+    <span class="zwh-code">site_settings</span> row, then env/constants). It is masked below and never displayed again.
 </div>
 <?php endif; ?>
 

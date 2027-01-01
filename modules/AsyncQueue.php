@@ -50,6 +50,9 @@ class AsyncQueue
         'zernio_boost_post',      // boost an existing post via POST /v2/ad-accounts/{id}/boosts
         'zernio_create_creator_campaign', // POST /v2/creator-campaigns
         'zernio_creator_action',  // creator-campaign lifecycle/moderation actions
+        'organic_edit_post',      // edit a published post's content via Zernio
+        'zernio_webhook_subscription', // admin create/delete/test of inbound webhook subscription
+        'tracking_routing_enable', // server-tracking ad-account routing setup
     ];
 
     /** Seconds between attempts (2^attempts * base, capped) */
@@ -581,6 +584,15 @@ class AsyncQueue
                 return;
             case 'zernio_creator_action':
                 self::handleZernioCreatorAction($payload, $log);
+                return;
+            case 'organic_edit_post':
+                self::handleOrganicEditPost($payload, $log);
+                return;
+            case 'zernio_webhook_subscription':
+                self::handleZernioWebhookSubscription($payload, $log);
+                return;
+            case 'tracking_routing_enable':
+                self::handleTrackingRoutingEnable($payload, $log);
                 return;
         }
         throw new \RuntimeException("Unknown job type '{$job['job_type']}'.");
@@ -2319,6 +2331,156 @@ class AsyncQueue
             'path' => (string)($res['path'] ?? ''),
         ]);
         $log("[Worker] Creator action {$action} applied to campaign {$campaignId}" . ($subjectId !== '' ? " (subject {$subjectId})" : '') . '.');
+    }
+
+    /**
+     * organic_edit_post → edit a published post's content (worker-only).
+     * Re-verifies row ownership + confirmed gateway id + account
+     * ownership from current DB state; simulated answers HELD, local
+     * caption updates only on confirmed success.
+     */
+    private static function handleOrganicEditPost(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/audit_log.php';
+        $userId = (int)($payload['user_id'] ?? 0);
+        $postId = (int)($payload['post_id'] ?? 0);
+        $content = trim((string)($payload['content'] ?? ''));
+        $accountId = trim((string)($payload['account_id'] ?? ''));
+        if ($postId <= 0 || $content === '' || $accountId === '') {
+            throw new \RuntimeException('organic_edit_post payload missing post/content/account.');
+        }
+        $post = db()->fetchOne('SELECT id, user_id, platform, gateway_post_id, status FROM scheduled_posts WHERE id = ?', [$postId]);
+        if (!$post || (int)$post['user_id'] !== $userId) {
+            throw new \RuntimeException("Post {$postId} does not belong to user {$userId} — refused (permanent).");
+        }
+        $gid = trim((string)($post['gateway_post_id'] ?? ''));
+        if ($gid === '') {
+            throw new \RuntimeException("Post {$postId} has no confirmed gateway id — cannot edit (permanent).");
+        }
+        $acct = db()->fetchOne(
+            "SELECT user_id FROM connected_accounts WHERE external_account_id = ? AND user_id = ? AND account_type = 'organic_profile' AND status = 'connected' LIMIT 1",
+            [$accountId, $userId]
+        );
+        if (!$acct) {
+            throw new \RuntimeException("Account {$accountId} is not this user's connected organic account — refused (permanent).");
+        }
+        $platform = (string)$post['platform'] === 'meta' ? 'facebook' : (string)$post['platform'];
+        $res = ThirdPartyGateway::editPublishedOrganicPost($gid, $platform, $accountId, $content);
+        if (!empty($res['data']['simulated'])) {
+            throw new \RuntimeException('SIMULATED: post edit held — no live Zernio key (job retained for --retry-failed, nothing changed).');
+        }
+        if (empty($res['success'])) {
+            throw new \RuntimeException('Platform refused the edit: ' . ThirdPartyGateway::describeFailure('zernio', $res));
+        }
+        db()->update('scheduled_posts', ['caption' => $content, 'updated_at' => date('Y-m-d H:i:s')], 'id = ? AND user_id = ?', [$postId, $userId]);
+        audit_write('user', $userId, $userId, 'published_post_edited', 'scheduled_post', $postId);
+        $log("[Worker] Published post #{$postId} edit applied via Zernio.");
+    }
+
+    /**
+     * zernio_webhook_subscription → admin create/delete/test of the INBOUND
+     * subscription (worker-only). Actor must still be admin/superadmin at
+     * execution time. On create success the signing secret is persisted
+     * through the credential chain (encrypted layer first, then the
+     * legacy site_settings row) — it is never rendered by this worker.
+     */
+    private static function handleZernioWebhookSubscription(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/audit_log.php';
+        $actorId = (int)($payload['user_id'] ?? 0);
+        $op = trim((string)($payload['op'] ?? ''));
+        $actor = $actorId > 0 ? db()->fetchOne("SELECT id, role FROM users WHERE id = ? AND status = 'active'", [$actorId]) : null;
+        if (!$actor || !in_array((string)$actor['role'], ['admin', 'superadmin'], true)) {
+            throw new \RuntimeException("Webhook subscription actor {$actorId} is not an active admin — refused (permanent).");
+        }
+
+        if ($op === 'create') {
+            $name = trim((string)($payload['name'] ?? 'Adsbooster receiver')) ?: 'Adsbooster receiver';
+            $receiverUrl = trim((string)($payload['receiver_url'] ?? ''));
+            $events = is_array($payload['events'] ?? null) ? array_values(array_map('strval', $payload['events'])) : [];
+            if ($receiverUrl === '') {
+                throw new \RuntimeException('zernio_webhook_subscription create missing receiver_url (permanent).');
+            }
+            $res = ThirdPartyGateway::createZernioWebhook($name, $receiverUrl, $events);
+            if (!empty($res['data']['simulated'])) {
+                throw new \RuntimeException('SIMULATED: webhook subscription held — no live Zernio key (nothing registered, no secret issued).');
+            }
+            if (empty($res['success'])) {
+                throw new \RuntimeException('Zernio refused the subscription: ' . ThirdPartyGateway::describeFailure('zernio', $res));
+            }
+            $secret = (string)($res['data']['secret'] ?? '');
+            $stored = false;
+            if ($secret !== '') {
+                $cipherFile = __DIR__ . '/config_cipher.php';
+                if (is_file($cipherFile)) {
+                    require_once $cipherFile;
+                    $stored = function_exists('config_secret_set') && config_secret_set('zernio_webhook_secret', $secret);
+                }
+                if (!$stored) {
+                    db()->query(
+                        "INSERT INTO site_settings (setting_key, setting_value) VALUES ('zernio_webhook_secret', ?)
+                         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                        [$secret]
+                    );
+                }
+            }
+            audit_write('admin', $actorId, $actorId, 'zernio_webhook_created', 'zernio_webhook', (string)($res['data']['id'] ?? null), [
+                'name' => $name, 'secret_stored' => $stored || $secret !== '',
+            ]);
+            $log('[Worker] Zernio webhook subscription created (id ' . (string)($res['data']['id'] ?? '?') . '), signing secret stored=' . ($secret !== '' ? 'yes' : 'none-returned') . '.');
+            return;
+        }
+
+        if ($op === 'delete' || $op === 'test') {
+            $webhookId = trim((string)($payload['webhook_id'] ?? ''));
+            if ($webhookId === '') {
+                throw new \RuntimeException("zernio_webhook_subscription {$op} missing webhook_id (permanent).");
+            }
+            $res = $op === 'delete'
+                ? ThirdPartyGateway::deleteZernioWebhook($webhookId)
+                : ThirdPartyGateway::testZernioWebhook($webhookId);
+            if (!empty($res['data']['simulated'])) {
+                throw new \RuntimeException("SIMULATED: webhook {$op} held — no live Zernio key (nothing changed).");
+            }
+            if (empty($res['success'])) {
+                throw new \RuntimeException("Zernio refused the webhook {$op}: " . ThirdPartyGateway::describeFailure('zernio', $res));
+            }
+            audit_write('admin', $actorId, $actorId, 'zernio_webhook_' . $op, 'zernio_webhook', $webhookId, [
+                'delivered' => !empty($res['data']['delivered']),
+            ]);
+            $log("[Worker] Zernio webhook {$op} applied to {$webhookId}" . ($op === 'test' ? ' (delivered=' . (!empty($res['data']['delivered']) ? 'yes' : 'no') . ')' : '') . '.');
+            return;
+        }
+
+        throw new \RuntimeException("Unknown webhook subscription op '{$op}' (permanent).");
+    }
+
+    /**
+     * tracking_routing_enable → ServerTrackingEngine::enableAdAccountRouting
+     * executed by the worker (the engine dials Zernio; request handlers
+     * only enqueue). Simulated reports are HELD so nothing claims routing
+     * was turned on offline.
+     */
+    private static function handleTrackingRoutingEnable(array $payload, callable $log): void
+    {
+        require_once __DIR__ . '/server_tracking.php';
+        require_once __DIR__ . '/audit_log.php';
+        $userId = (int)($payload['user_id'] ?? 0);
+        if ($userId <= 0) {
+            throw new \RuntimeException('tracking_routing_enable payload missing user_id.');
+        }
+        $report = ServerTrackingEngine::enableAdAccountRouting($userId);
+        if (!empty($report['simulated'])) {
+            throw new \RuntimeException('SIMULATED: ad-account routing held — no live Zernio key (nothing turned on; job retained for --retry-failed).');
+        }
+        if (empty($report['success'])) {
+            throw new \RuntimeException('Routing enable failed: ' . implode(' · ', (array)($report['errors'] ?? [])));
+        }
+        audit_write('user', $userId, $userId, 'tracking_routing_enabled', 'user', $userId, [
+            'turned_on' => (array)($report['turned_on'] ?? []),
+            'skipped' => (array)($report['skipped'] ?? []),
+        ]);
+        $log('[Worker] Tracking routing enabled for user ' . $userId . ': ' . ((string)($report['message'] ?? '') ?: 'done') . '.');
     }
 
     /** post.published / post.platform.published → flip the local row to published. */
