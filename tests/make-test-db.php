@@ -40,6 +40,8 @@ $tables = [
     'scheduled_posts',
     // Developer API tables (bootstrap auth + idempotency tests).
     'api_keys', 'api_idempotency_keys', 'api_rate_limits',
+    // A/B Studio variants (hourly winner pass).
+    'ad_campaign_variants',
 ];
 
 $pdo->exec("SET FOREIGN_KEY_CHECKS = 0");

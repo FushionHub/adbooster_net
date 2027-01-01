@@ -324,6 +324,26 @@ class SchemaGuard
             PRIMARY KEY (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
 
+        // A/B Test Studio variants (modules/ab_test.php, ab-test.php):
+        // exists only in the SQL dumps — guaranteed here so the hourly
+        // winner pass and Studio work on SchemaGuard-only installs too.
+        'ad_campaign_variants' => "CREATE TABLE IF NOT EXISTS `ad_campaign_variants` (
+            `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+            `campaign_id` int NOT NULL,
+            `variant_name` varchar(120) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'Variant 1',
+            `description` text COLLATE utf8mb4_general_ci,
+            `media_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL,
+            `budget_share` decimal(5,2) NOT NULL DEFAULT '0.00',
+            `status` varchar(20) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active',
+            `created_at` datetime DEFAULT NULL,
+            `variant_label` varchar(120) COLLATE utf8mb4_general_ci DEFAULT NULL,
+            `headline` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL,
+            `traffic_split_pct` decimal(5,2) NOT NULL DEFAULT '0.00',
+            `is_winner` tinyint(1) NOT NULL DEFAULT '0',
+            PRIMARY KEY (`id`),
+            KEY `idx_ad_campaign_variants_campaign` (`campaign_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_general_ci",
+
         // Inbound API idempotency (api/v1/bootstrap.php): first response
         // per (key_id, Idempotency-Key) stored for byte-identical replay.
         // Developer API keys (api/v1/bootstrap.php authenticates against
